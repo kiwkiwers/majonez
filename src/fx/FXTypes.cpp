@@ -177,6 +177,9 @@ std::vector<std::vector<FXParamDef>> buildAll()
         t.f ("width", "width", 0.f, 1.f, 1.f, "%", 0.f, "width", "stereo spread of the echoes");
         t.f ("duck", "ducking", 0.f, 1.f, 0.f, "%", 0.f, "duck", "echoes get quieter while you play");
         t.b ("freeze", "freeze", false, "freeze", "loops what is in the delay forever");
+        // majonez: the times in ms while free, the note values while synced
+        for (int k : { (int) DlyP::TimeL, (int) DlyP::TimeR }) { t.v[(size_t) k].showIf = DlyP::Sync; t.v[(size_t) k].showMask = 1u; }
+        for (int k : { (int) DlyP::DivL, (int) DlyP::DivR }) { t.v[(size_t) k].showIf = DlyP::Sync; t.v[(size_t) k].showMask = 2u; }
         addEffectTrims (t);                              // 2.13
         all[FXDelay] = t.v;
     }

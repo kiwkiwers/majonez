@@ -800,6 +800,7 @@ FxPanel::FxPanel (UiHost& h)
     view.setViewedComponent (&holder, false);
     view.setScrollBarsShown (true, false);
     view.setScrollBarThickness (6);
+    view.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, mute (0.35f));
 }
 
 juce::String FxPanel::signature() const
@@ -966,7 +967,6 @@ void FxPanel::build()
 void FxPanel::paint (juce::Graphics& g)
 {
     const auto& Pl = pal();
-    auto& pr = host.proc();
     panel (g, getLocalBounds().toFloat());
     if (slot < 0 || type <= 0)
     {

@@ -61,6 +61,7 @@ void Engine::readParams() noexcept
 
 void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, const HostInfo& host) noexcept
 {
+    if (aL.empty() || n > (int) aL.size()) { std::fill (L, L + n, 0.f); std::fill (R, R + n, 0.f); return; }   // not prepared
     const auto t0 = juce::Time::getHighResolutionTicks();
     readParams();
     links.fetch();

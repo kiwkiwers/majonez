@@ -450,6 +450,7 @@ ModEditor::ModEditor (UiHost& h) : host (h), curve (h)
     rowsView.setViewedComponent (&rowsHolder, false);
     rowsView.setScrollBarsShown (true, false);
     rowsView.setScrollBarThickness (6);
+    rowsView.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, mute (0.35f));
     addAndMakeVisible (curve);
     const CurveKind kinds[] = { CurveKind::Linear, CurveKind::Exp, CurveKind::Log, CurveKind::S, CurveKind::Steps };
     for (auto k : kinds)

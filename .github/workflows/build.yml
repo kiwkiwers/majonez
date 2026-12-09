@@ -44,3 +44,12 @@ jobs:
         with:
           name: test-pictures
           path: test-out/
+
+      # the plugin in a real VST3 host: loading, state, automation, processing (Tracktion's pluginval)
+      - name: Validate the VST3 with pluginval
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval -Force
+          & pluginval/pluginval.exe --strictness-level 5 --skip-gui-tests --timeout-ms 600000 --validate "build/majonez_artefacts/Release/VST3/majonez.vst3"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
