@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "Params.h"
+#include "Wavetable.h"
 #include "../fx/FXTypes.h"
 
 namespace mz
@@ -26,6 +27,7 @@ Engine::~Engine() = default;
 
 void Engine::prepare (double sampleRate, int block)
 {
+    Wavetable::get();                         // built here, not on the audio thread at the first note
     sr = sampleRate;
     maxBlock = std::max (64, block);
     synth.prepare (sr, std::max (maxBlock, 4096));

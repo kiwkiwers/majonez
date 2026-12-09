@@ -419,7 +419,8 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         else
         {
             lvl = (lerpf (1.f, w, focus) + 1e-3f) * gainNorm;
-            if (c.trig) lvl *= sus + (1.f - sus) * hit[(size_t) i];
+            // trigger: only a few nodes sound at once, so each is a little louder (the swarm stays about as loud)
+            if (c.trig) lvl *= (sus + (1.f - sus) * hit[(size_t) i]) * (1.f + 1.2f * (1.f - sus));
         }
         L->level[i] = lvl;
         const float px = isAnchor ? 0.f : clampf (sw.n[(size_t) i].x / scl, -1.f, 1.f) * 0.85f;
