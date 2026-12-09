@@ -163,13 +163,13 @@ class GranularProcessor {
     } else {
       size_t d_size = size / size_t(ratio);
 
-      bool d_freeze[d_size];
-      TriggerGenerator::Output d_triggers[d_size];
-      DelayController::Output d_taps[d_size];
-      FloatFrame d_in[d_size];
-      FloatFrame d_out[d_size];
-      float downsampled[d_size];
-      float upsampled[size];
+      bool d_freeze[kBeadsMaxBlock];
+      TriggerGenerator::Output d_triggers[kBeadsMaxBlock];
+      DelayController::Output d_taps[kBeadsMaxBlock];
+      FloatFrame d_in[kBeadsMaxBlock];
+      FloatFrame d_out[kBeadsMaxBlock];
+      float downsampled[kBeadsMaxBlock];
+      float upsampled[kBeadsMaxBlock];
 
       DownsampleGate(freeze, d_freeze, size);
       

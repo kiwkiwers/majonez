@@ -193,7 +193,12 @@ int main (int argc, char** argv)
             };
             drive (0.5, {});
             shot (*e, out.getChildFile ("01 sound idle.png"));
-            drive (1.2, chord ({ 48, 55, 60, 64 }, 0.01, 30.0));
+            bool started = false;
+            drive (1.2, [&started] (juce::MidiBuffer& m, int) {
+                if (started) return;
+                started = true;
+                for (int n : { 48, 55, 60, 64 }) m.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100), 0);
+            });
             shot (*e, out.getChildFile ("02 sound playing.png"));
             e->selectSource (Src::Field);
             drive (0.3, {});

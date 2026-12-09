@@ -72,7 +72,7 @@ public:
 
     // the editor
     Shared<SynthView> view;
-    std::array<std::atomic<float>, Src::Count> uiSrc {};     // the shared sources, and the newest voice's own
+    std::array<std::atomic<float>, kSrcSlots> uiSrc {};     // the shared sources, and the newest voice's own
     std::atomic<float> uiWheel { 0.f }, uiBend { 0.f };
     float spinAngle() const noexcept { return spinA; }
 private:
@@ -84,7 +84,7 @@ private:
     bool mpeOn = false; int bendRange = -1;
     std::vector<float> osL, osR, gateVec;
     std::vector<uint8_t> gateBuf;
-    std::array<float, Src::Count> gsrc {};
+    std::array<float, kSrcSlots> gsrc {};
     std::array<float, kNumLFOs> lfoPh {}, lfoHold {}, lfoPrev {};
     float wheel = 0.f, at = 0.f, expr = 0.f;
     float spinA = 0.f;

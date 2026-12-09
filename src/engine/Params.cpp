@@ -81,11 +81,7 @@ std::vector<ParamInfo> build()
     juce::StringArray sync { "free" }; sync.addArray (syncNames());
     const juce::StringArray shapes { "circle", "triangle", "square", "star" };
 
-    b.f ("shape", "shape", "boundary", 0.f, 3.f, 0.55f, Scope::Voice, [shapes] (float v) {
-            const int a = juce::jlimit (0, 2, (int) v); const float t = v - (float) a;
-            if (t < 0.12f) return shapes[a];
-            if (t > 0.88f) return shapes[a + 1];
-            return shapes[a] + " / " + shapes[a + 1]; },
+    b.f ("shape", "shape", "boundary", 0.f, 3.f, 0.55f, Scope::Voice, [shapes] (float v) { return shapes[juce::jlimit (0, 3, juce::roundToInt (v))]; },
          "shape: the Boundary the swarm moves inside, from circle through triangle and square to star");
     b.f ("scale", "scale", "boundary", 0.2f, 1.f, 0.86f, Scope::Voice, pct, "scale: how big the Boundary is");
     b.f ("spin", "spin", "boundary", -1.f, 1.f, 0.12f, Scope::Voice, bip, "spin: turns the Boundary, left or right").bipolar = true;

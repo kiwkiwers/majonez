@@ -293,6 +293,7 @@ juce::ValueTree MajonezProcessor::linksToTree() const
         e.setProperty ("hi", l.hi, nullptr);
         e.setProperty ("curve", curveName (l.kind), nullptr);
         e.setProperty ("bypass", l.bypass, nullptr);
+        if (l.quad) e.setProperty ("quad", true, nullptr);
         if (l.kind == CurveKind::Custom)
         {
             juce::StringArray pts;
@@ -316,6 +317,7 @@ void MajonezProcessor::linksFromTree (const juce::ValueTree& t)
         l.lo = juce::jlimit (-1.f, 1.f, (float) e.getProperty ("lo", 0.f));
         l.hi = juce::jlimit (-1.f, 1.f, (float) e.getProperty ("hi", 0.25f));
         l.bypass = (bool) e.getProperty ("bypass", false);
+        l.quad = (bool) e.getProperty ("quad", false);
         const auto cn = e["curve"].toString();
         CurveKind k = CurveKind::Linear;
         for (auto c : { CurveKind::Linear, CurveKind::Exp, CurveKind::Log, CurveKind::S, CurveKind::Steps, CurveKind::Custom })
@@ -371,7 +373,7 @@ juce::String MajonezProcessor::signature (const juce::ValueTree& t) const
 void MajonezProcessor::timerCallback()
 {
     engine.syncSlots();
-    if (applying) return;
+    if (applying || (++undoTick % 6) != 0) return;
     if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return;      // a gesture is still going
     auto snap = captureSound();
     auto sig = signature (snap);
@@ -384,6 +386,7 @@ void MajonezProcessor::timerCallback()
 
 void MajonezProcessor::undo()
 {
+    undoTick = 5;
     timerCallback();
     if (undoStack.empty()) return;
     redoStack.push_back (current);

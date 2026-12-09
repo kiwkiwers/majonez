@@ -161,7 +161,7 @@ void Knob::paint (juce::Graphics& g)
         }
         else
         {
-            const auto p = polar (c, ro, aOf (n + l.apply (host.sourceValue (l.src))));
+            const auto p = polar (c, ro, aOf (n + l.apply (host.sourceValue (l.slot()))));
             g.setColour (col);
             g.fillEllipse (p.x - 2.3f, p.y - 2.3f, 4.6f, 4.6f);
         }
@@ -186,10 +186,10 @@ void Knob::paint (juce::Graphics& g)
     {
         g.setFont (sans (10.f, 500));
         g.setColour (Pl.lab);
-        g.drawText (label, juce::Rectangle<float> (0.f, sz + 3.f, (float) getWidth(), 12.f), juce::Justification::centred, false);
+        g.drawText (label, juce::Rectangle<float> (-10.f, sz + 3.f, (float) getWidth() + 20.f, 12.f), juce::Justification::centred, false);
         g.setFont (mono (10.f, 500));
         g.setColour (Pl.text);
-        g.drawText (valueText(), juce::Rectangle<float> (-6.f, sz + 15.f, (float) getWidth() + 12.f, 12.f), juce::Justification::centred, false);
+        g.drawText (valueText(), juce::Rectangle<float> (-10.f, sz + 15.f, (float) getWidth() + 20.f, 12.f), juce::Justification::centred, false);
     }
 }
 
@@ -464,10 +464,24 @@ int ChoicePills::idealWidth() const
     return std::max (0, w - gap);
 }
 
+int ChoicePills::idealHeight (int width) const
+{
+    int x = 0, rowsN = 1;
+    for (auto* p : pills) { const int w = p->idealWidth(); if (x > 0 && x + w > width) { x = 0; ++rowsN; } x += w + gap; }
+    return rowsN * 20 + (rowsN - 1) * 4;
+}
+
 void ChoicePills::resized()
 {
-    int x = 0;
-    for (auto* p : pills) { const int w = p->idealWidth(); p->setBounds (x, 0, w, getHeight()); x += w + gap; }
+    int x = 0, y = 0;
+    const int rowH = std::min (getHeight(), 22);
+    for (auto* p : pills)
+    {
+        const int w = p->idealWidth();
+        if (x > 0 && x + w > getWidth()) { x = 0; y += rowH + 4; }
+        p->setBounds (x, y, w, rowH);
+        x += w + gap;
+    }
 }
 
 void ChoicePills::tick()

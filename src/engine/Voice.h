@@ -16,7 +16,7 @@ struct BlockCtx
 {
     const float* norm = nullptr;          // knob values 0..1 [kNumParams]
     const LinkSet* links = nullptr;
-    const float* gsrc = nullptr;          // global sources [Src::Count] (lfos: the free-running waves)
+    const float* gsrc = nullptr;          // global sources [kSrcSlots] (lfos: the free-running waves)
     float srBase = 48000.f, srInt = 48000.f;
     int os = 1;                           // node audio runs at srBase * os
     int m = kCtl;                         // samples (at srBase) in this block, at most kCtl

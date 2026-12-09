@@ -203,7 +203,7 @@ void Synth::updateSources (int m) noexcept
     for (int k = 0; k < ls.nGlobal; ++k)
     {
         const auto& lk = ls.links[(size_t) ls.globalLinks[(size_t) k]];
-        for (int l = 0; l < kNumLFOs; ++l) if (lk.target == lfoParam (l, 0)) rateOff[(size_t) l] += lk.apply (gsrc[(size_t) lk.src]);
+        for (int l = 0; l < kNumLFOs; ++l) if (lk.target == lfoParam (l, 0)) rateOff[(size_t) l] += lk.apply (gsrc[(size_t) lk.slot()]);
     }
     const double beatsNow = in->ppq + (double) segOffset / sr * in->bpm / 60.0;
     for (int l = 0; l < kNumLFOs; ++l)
@@ -221,6 +221,7 @@ void Synth::updateSources (int m) noexcept
         }
         if (ph < before) { lfoPrev[(size_t) l] = lfoHold[(size_t) l]; lfoHold[(size_t) l] = rng.bi(); }
         gsrc[(size_t) (Src::Lfo1 + l)] = lfoShapeValue (l, ph, (int) rv[lfoParam (l, 1)]);
+        gsrc[(size_t) (Src::Count + l)] = lfoShapeValue (l, ph + 0.25f - std::floor (ph + 0.25f), (int) rv[lfoParam (l, 1)]);
     }
     gsrc[Src::Wheel] = wheel; gsrc[Src::Aftertouch] = at; gsrc[Src::Expr] = expr;
     for (int k = 0; k < kNumMacros; ++k) gsrc[(size_t) (Src::Mac1 + k)] = nrm[P::M1 + k];
@@ -368,7 +369,7 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
         else sv.voices[(size_t) i].note = -1;
     }
     view.write (sv);
-    for (int s = 0; s < Src::Count; ++s) uiSrc[(size_t) s].store (gsrc[(size_t) s], std::memory_order_relaxed);
+    for (int s = 0; s < kSrcSlots; ++s) uiSrc[(size_t) s].store (gsrc[(size_t) s], std::memory_order_relaxed);
     if (newest != nullptr)
     {
         const auto& nv = sv.voices[(size_t) sv.newest];

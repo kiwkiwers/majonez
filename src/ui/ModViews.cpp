@@ -41,8 +41,12 @@ Chip::Chip (UiHost& h, int s) : src (s), host (h) {}
 
 void Chip::tick()
 {
-    hist[(size_t) histPos] = host.sourceValue (src);
-    histPos = (histPos + 1) % (int) hist.size();
+    static int frame = 0;
+    if (src < Src::Lfo1 || src > Src::Lfo3 || (++frame % 3) == 0)
+    {
+        hist[(size_t) histPos] = host.sourceValue (src);
+        histPos = (histPos + 1) % (int) hist.size();
+    }
     if (src == Src::Vel || src == Src::Lift)
     {
         const auto& v = host.view();
@@ -217,23 +221,19 @@ void ModStrip::paint (juce::Graphics& g)
 {
     panel (g, getLocalBounds().toFloat());
     heading (g, "modulate", 14.f, 12.f);
+    const int x0 = 160 + chips.size() * 100 + 10;
+    g.setFont (sans (10.f, 500)); g.setColour (pal().lab);
+    g.drawFittedText ("drag a source onto any knob to link it. click one to set its ranges and curves",
+                      juce::Rectangle<int> (x0, 12, getWidth() - x0 - 16, 46), juce::Justification::centredLeft, 3);
 }
 
 void ModStrip::resized()
 {
-    int x = 14;
-    const int y0 = 32;
-    for (int i = 0; i < 4; ++i)
-    {
-        const int w = tabs[i]->idealWidth() - 4;
-        tabs[i]->setBounds (x, y0 + (i / 2) * 0, x, 22);
-        juce::ignoreUnused (w);
-    }
     // tabs: two rows of two under the heading
     const int tw[] = { 50, 54, 56, 78 };
     tabs[0]->setBounds (14, 30, tw[0], 18); tabs[1]->setBounds (14 + tw[0] + 3, 30, tw[1], 18);
     tabs[2]->setBounds (14, 50, tw[2], 18); tabs[3]->setBounds (14 + tw[2] + 3, 50, tw[3], 18);
-    x = 160;
+    int x = 160;
     for (auto* c : chips) { c->setBounds (x, 9, 94, 52); x += 100; }
 }
 
@@ -272,7 +272,7 @@ void RangeBar::paint (juce::Graphics& g)
     g.fillEllipse (x1 - 4.5f, cy - 4.5f, 9.f, 9.f);
     if (! l.bypass && srcKind (l.src) != SrcKind::Node)
     {
-        const float x = xOf (l.apply (host.sourceValue (l.src)));
+        const float x = xOf (l.apply (host.sourceValue (l.slot())));
         g.setColour (Pl.cream); g.fillRect (x - 1.f, cy - 7.f, 2.f, 14.f);
     }
 }
@@ -355,7 +355,7 @@ void CurveEditor::paint (juce::Graphics& g)
     g.setColour (Pl.gold); g.strokePath (p, juce::PathStrokeType (1.8f));
     if (srcKind (l.src) != SrcKind::Node)
     {
-        float u = host.sourceValue (l.src);
+        float u = host.sourceValue (l.slot());
         if (srcBipolar (l.src)) u = (u + 1.f) * 0.5f;
         const float x = r.getX() + r.getWidth() * clamp01 (u), y = r.getBottom() - r.getHeight() * l.shape (u);
         g.setColour (srcColour (l.src)); g.fillEllipse (x - 3.5f, y - 3.5f, 7.f, 7.f);
@@ -566,7 +566,7 @@ void ModEditor::paint (juce::Graphics& g)
     heading (g, "its links", 236.f, 46.f);
     heading (g, "response", 650.f, 46.f);
     g.setFont (sans (10.f, 500)); g.setColour (withA (Pl.lab, 0.95f));
-    g.drawFittedText (sourceHelp, juce::Rectangle<int> (16, sourceKnobs.isEmpty() && sourcePills.isEmpty() ? 66 : getHeight() - 92, 200, 80), juce::Justification::topLeft, 6, 0.95f);
+    g.drawFittedText (sourceHelp, juce::Rectangle<int> (16, helpY, 200, getHeight() - helpY - 12), juce::Justification::topLeft, 7, 0.95f);
     if (rows.isEmpty())
     {
         g.setColour (withA (Pl.txt, 0.7f));
@@ -590,7 +590,13 @@ void ModEditor::resized()
         x += cw + 4;
     }
     if (! sourceKnobs.isEmpty()) y += sourceKnobs.getLast()->cellHeight() + 10;
-    for (auto* p : sourcePills) { p->setBounds (16, y, std::min (200, p->idealWidth()), 20); y += 26; }
+    for (auto* p : sourcePills)
+    {
+        const int h = p->idealHeight (200);
+        p->setBounds (16, y, 200, h);
+        y += h + 6;
+    }
+    helpY = sourceKnobs.isEmpty() && sourcePills.isEmpty() ? 66 : y + 6;
     rowsView.setBounds (230, 64, 404, getHeight() - 76);
     curve.setBounds (650, 64, 184, 150);
     int px = 650, py = 222;

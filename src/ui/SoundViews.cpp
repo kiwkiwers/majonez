@@ -9,7 +9,7 @@ float Canvas::liveNorm (int p) const
     auto& pr = host.proc();
     float n = pr.norm (p);
     for (const auto& l : pr.links)
-        if (l.target == p && ! l.bypass && srcKind (l.src) != SrcKind::Node) n += l.apply (host.sourceValue (l.src));
+        if (l.target == p && ! l.bypass && srcKind (l.src) != SrcKind::Node) n += l.apply (host.sourceValue (l.slot()));
     return clamp01 (n);
 }
 
@@ -45,6 +45,24 @@ FieldView::FieldView (UiHost& h)
     idle.init (7);
     trailNote.fill (-1);
     trailCount.fill (0);
+}
+
+bool FieldView::isInterestedInDragSource (const SourceDetails& d)
+{
+    const auto s = d.description.toString();
+    return s.startsWith ("src:") && canLink (s.substring (4).getIntValue(), Scope::Voice);
+}
+
+void FieldView::itemDropped (const SourceDetails& d)
+{
+    dropHot = false;
+    const int src = d.description.toString().substring (4).getIntValue();
+    auto& pr = host.proc();
+    const int a = pr.addLink (src, P::ObsX), b = pr.addLink (src, P::ObsY);
+    // an lfo walks the Observer round in a circle: y runs a quarter cycle after x
+    if (b >= 0 && src >= Src::Lfo1 && src <= Src::Lfo3) { pr.links[(size_t) b].quad = true; pr.linksChanged(); }
+    if (a >= 0 || b >= 0) host.selectSource (src);
+    host.showHelp (juce::String (srcLabel (src)) + " now moves the Observer" + (src >= Src::Lfo1 && src <= Src::Lfo3 ? " round in a circle" : ""));
 }
 
 void FieldView::setObserver (juce::Point<float> p)
@@ -254,7 +272,12 @@ void FieldView::paint (juce::Graphics& g)
         drawSwarm (vi, vv.x.data(), vv.y.data(), vv.w.data(), vv.hit.data(), vv.nodes, std::min (1.f, vv.amp * 1.2f), false);
     }
     // the Observer
-    const float og = grabbing ? 1.f : 0.f;
+    const float og = grabbing || dropHot ? 1.f : 0.f;
+    if (dropHot)
+    {
+        g.setColour (withA (Pl.cream, 0.5f + 0.3f * std::sin ((float) t * 8.f)));
+        g.drawEllipse (ox - 16.f, oy - 16.f, 32.f, 32.f, 1.5f);
+    }
     g.setColour (withA (Pl.amber, 0.9f));
     g.drawEllipse (ox - 9.f - og * 2.f, oy - 9.f - og * 2.f, (9.f + og * 2.f) * 2.f, (9.f + og * 2.f) * 2.f, 1.5f);
     g.setColour (Pl.cream);

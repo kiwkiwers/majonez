@@ -366,11 +366,13 @@ const float* lookup_table_table[] = {
 
 
 const int16_t* lookup_table_i16_table[] = {
+  nullptr,
 };
 
 
 
 const int8_t* lookup_table_i8_table[] = {
+  nullptr,
 };
 
 const int16_t wav_integrated_waves[] = {

@@ -55,7 +55,7 @@ file(GLOB MUTABLE_SOURCES third_party/mutable/beads/*.cc third_party/mutable/bea
                           third_party/mutable/stmlib/dsp/*.cc third_party/mutable/stmlib/utils/*.cc)
 add_library(mutable_beads STATIC ${MUTABLE_SOURCES})
 target_include_directories(mutable_beads PUBLIC third_party/mutable)
-target_compile_definitions(mutable_beads PRIVATE TEST)
+target_compile_definitions(mutable_beads PRIVATE TEST _USE_MATH_DEFINES=1)
 if(MSVC)
   target_compile_options(mutable_beads PRIVATE /w)
 else()

@@ -289,12 +289,13 @@ void MajonezEditor::buildSound()
     x = 954;
     for (int p : { P::Att, P::Dec, P::Sus, P::Rel }) { knob (p, 28.f, x, 476, sp, {}, 50); x += 54; }
     // modulation
+    // modulation: on both pages (effects can be moved by the shared sources too)
     modStrip = std::make_unique<ModStrip> (*this);
-    sp.addAndMakeVisible (*modStrip);
+    content.addAndMakeVisible (*modStrip);
     modStrip->setBounds (16, 548, 1168, 70);
     modEditor = std::make_unique<ModEditor> (*this);
     modEditor->onClose = [this] { selectSource (-1); };
-    sp.addChildComponent (*modEditor);
+    content.addChildComponent (*modEditor);
     modEditor->setBounds (16, 238, 848, 304);
 }
 
@@ -321,12 +322,12 @@ void MajonezEditor::buildFx()
     routing->setBounds (16, 58, 1168, 244);
     fxPanel = std::make_unique<FxPanel> (*this);
     fxPageComp.addAndMakeVisible (*fxPanel);
-    fxPanel->setBounds (16, 310, 1168, 308);
+    fxPanel->setBounds (16, 310, 1168, 230);
     routing->onAdd = [this] (int chain, juce::Rectangle<int> a) { openAdd (chain, a.translated (16, 58)); };
     rainClear = std::make_unique<Pill> (*this, "clear", [this] { processor.engine.rain.clearRequest.store (true); });
     rainClear->setHelp ("clear: stops all rain at once");
     fxPageComp.addChildComponent (*rainClear);
-    rainClear->setBounds (16 + 1168 - 208, 310 + 15, 52, 22);
+    rainClear->setBounds (16 + 1168 - 190, 310 + 15, 52, 22);
 }
 
 void MajonezEditor::showPageForTests (bool fx, int slot)
@@ -348,7 +349,7 @@ void MajonezEditor::setPage (bool fx)
     soundPage.setVisible (! fx);
     fxPageComp.setVisible (fx);
     closePopovers();
-    if (fx) selectSource (-1);
+    if (modEditor->isVisible()) modEditor->toFront (false);
     repaint();
 }
 
@@ -486,7 +487,7 @@ float MajonezEditor::sourceValue (int src) const
         case Src::Env3: return nv != nullptr ? nv->env3 : 0.f;
         case Src::Bend: return s.uiBend.load();
         case Src::Lift: case Src::NoteRnd: return 0.f;
-        default: return s.uiSrc[(size_t) juce::jlimit (0, Src::Count - 1, src)].load();
+        default: return s.uiSrc[(size_t) juce::jlimit (0, kSrcSlots - 1, src)].load();
     }
 }
 
@@ -529,8 +530,6 @@ void MajonezEditor::timerCallback()
         trigPill->setOn (trig); trigPill->setText (trig ? "on" : "off");
         const bool lock = processor.value (P::SeedLock) > 0.5f;
         seedPill->setOn (lock); seedPill->setText (lock ? "seed 427" : "seed");
-        modStrip->tick();
-        if (modEditor->isVisible()) modEditor->tick();
         // the notes sounding (header chips) and the voice count
         content.repaint (16, 58, 568, 40);
         content.repaint (700, 64, 270, 22);
@@ -541,6 +540,8 @@ void MajonezEditor::timerCallback()
         fxPanel->tick (routing->selected);
         rainClear->setVisible (processor.slotType (routing->selected) == chimera::FXRain);
     }
+    modStrip->tick();
+    if (modEditor->isVisible()) modEditor->tick();
     keys->tick(); bendStrip->tick(); wheelStrip->tick(); meter->tick();
     tabSound->setOn (! fxPage); tabFx->setOn (fxPage);
     pickA->setOn (processor.abNow == 0); pickB->setOn (processor.abNow == 1);
@@ -578,13 +579,16 @@ void MajonezEditor::openPresets()
     // grouped by category
     std::vector<juce::String> cats;
     for (const auto& pi : processor.presets) if (std::find (cats.begin(), cats.end(), pi.category) == cats.end()) cats.push_back (pi.category);
-    const int W = 380;
-    int y = 18;
+    const int W = 440, colW = (W - 52) / 2;
+    int colY[2] = { 18, 18 };
     for (const auto& c : cats)
     {
-        pp->headings.push_back ({ c, { 20, y } });
+        const int col = colY[1] < colY[0] ? 1 : 0;
+        const int x0 = 20 + col * (colW + 12);
+        int y = colY[col];
+        pp->headings.push_back ({ c, { x0, y } });
         y += 18;
-        int x = 20;
+        int x = x0;
         for (int i = 0; i < (int) processor.presets.size(); ++i)
         {
             const auto& pi = processor.presets[(size_t) i];
@@ -592,13 +596,14 @@ void MajonezEditor::openPresets()
             auto* b = pp->add (new Pill (*this, pi.name, [this, i] { processor.loadPreset (i); closePopovers(); }));
             b->setHelp ("load " + pi.name);
             b->setOn (i == processor.presetIndex);
-            const int w = b->idealWidth();
-            if (x + w > W - 20) { x = 20; y += 26; }
+            const int w = std::min (colW, b->idealWidth());
+            if (x > x0 && x + w > x0 + colW) { x = x0; y += 26; }
             b->setBounds (x, y, w, 22);
             x += w + 4;
         }
-        y += 34;
+        colY[col] = y + 34;
     }
+    int y = std::max (colY[0], colY[1]);
     // save, save as, init, folder
     auto* name = pp->add (new juce::TextEditor());
     name->setFont (sans (12.f, 500));

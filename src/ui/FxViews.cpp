@@ -478,7 +478,10 @@ float FxVis::get (const char* id) const
 }
 int FxVis::choice (const char* id) const { return (int) std::lround (get (id)); }
 
-void FxVis::mouseEnter (const juce::MouseEvent&) { host.showHelp ("what this effect is doing right now"); }
+void FxVis::mouseEnter (const juce::MouseEvent&)
+{
+    host.showHelp (slot >= 0 ? chimera::fxDisplayName (host.proc().slotType (slot)) + ": " + chimera::fxTypeHelp (host.proc().slotType (slot)) : juce::String());
+}
 
 void FxVis::tick (int s)
 {
@@ -982,7 +985,8 @@ void FxPanel::paint (juce::Graphics& g)
     const int c = chainOfSlot (slot);
     const juce::String where = juce::String (c == 0 ? "main chain" : (c == 1 ? "send A" : "send B")) + ", slot " + juce::String (slot - chainFirstSlot (c) + 1)
                                + (c != 0 ? " (all wet)" : "");
-    g.drawText (where, juce::Rectangle<float> ((float) getWidth() - 400.f, 18.f, 250.f, 16.f), juce::Justification::centredRight, false);
+    const float right = (float) getWidth() - 136.f - (morePill.isVisible() || type == FXRain ? 58.f : 0.f);
+    g.drawText (where, juce::Rectangle<float> (right - 260.f, 18.f, 256.f, 16.f), juce::Justification::centredRight, false);
     // the labels of the choice rows
     g.setFont (sans (10.f, 500)); g.setColour (Pl.lab);
     const auto vb = view.getBounds();
@@ -992,21 +996,16 @@ void FxPanel::paint (juce::Graphics& g)
         if (a.getBottom() < vb.getY() || a.getY() > vb.getBottom()) continue;
         g.drawText (r.label, a, juce::Justification::centredLeft, true);
     }
-    if (type != FXRain)
-    {
-        g.setFont (sans (11.f, 500)); g.setColour (Pl.lab);
-        g.drawFittedText (helpText, juce::Rectangle<int> (536, getHeight() - 30, 560, 26), juce::Justification::bottomLeft, 2, 0.9f);
-    }
 }
 
 void FxPanel::resized()
 {
-    sky.setBounds (16, 48, 656, 244);
-    vis.setBounds (16, 48, 500, 244);
+    sky.setBounds (16, 48, 656, getHeight() - 62);
+    vis.setBounds (16, 48, 500, getHeight() - 62);
     onPill.setBounds (getWidth() - 132, 15, 44, 22);
     removePill.setBounds (getWidth() - 82, 15, 66, 22);
-    if (type == FXRain) view.setBounds (690, 50, 470, 246);
-    else view.setBounds (536, 50, 616, 212);
+    if (type == FXRain) view.setBounds (690, 48, 470, getHeight() - 56);
+    else view.setBounds (536, 48, 616, getHeight() - 56);
     morePill.setBounds (getWidth() - 190, 15, 52, 22);
 }
 

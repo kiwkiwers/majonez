@@ -103,7 +103,7 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
         for (int k = 0; k < ls.nGlobal; ++k)
         {
             const auto& lk = ls.links[(size_t) ls.globalLinks[(size_t) k]];
-            if (lk.target >= P::SendA) off[lk.target] += lk.apply (gsrc[lk.src]);
+            if (lk.target >= P::SendA) off[lk.target] += lk.apply (gsrc[lk.slot()]);
         }
         std::array<Rack::SlotIn, kNumSlots> slots;
         for (int s = 0; s < kNumSlots; ++s)

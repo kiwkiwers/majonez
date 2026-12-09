@@ -28,6 +28,14 @@
 #include <inttypes.h>
 #include <stddef.h>
 
+// majonez: fixed-size scratch arrays instead of variable-length ones (MSVC has none); blocks are far smaller
+constexpr size_t kBeadsMaxBlock = 256;
+
+// majonez: GCC attributes mean nothing to MSVC
+#if defined(_MSC_VER) && !defined(__clang__)
+#define __attribute__(x)
+#endif
+
 #ifndef NULL
 #define NULL 0
 #endif

@@ -113,6 +113,7 @@ private:
     juce::ValueTree current;
     juce::String currentSig;
     bool applying = false;
+    int undoTick = 0;
     std::array<juce::ValueTree, 2> ab;
     juce::String signature (const juce::ValueTree& t) const;
     void timerCallback() override;

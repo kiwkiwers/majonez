@@ -206,8 +206,8 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     const int nS = c.m * c.os;
 
     // ---------------------------------------------------------------- the voice's own sources
-    float vs[Src::Count];
-    std::copy (c.gsrc, c.gsrc + Src::Count, vs);
+    float vs[kSrcSlots];
+    std::copy (c.gsrc, c.gsrc + kSrcSlots, vs);
     vs[Src::Env2] = env2.v; vs[Src::Env3] = env3.v;
     vs[Src::Vel] = vel; vs[Src::Lift] = lift;
     vs[Src::Key] = clampf (((float) note - 60.f) / 48.f, -1.f, 1.f);
@@ -220,6 +220,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         ph += c.lfoInc[(size_t) l];
         if (ph >= 1.f) { ph -= std::floor (ph); lfoPrev[(size_t) l] = lfoHold[(size_t) l]; lfoHold[(size_t) l] = hash32 ((uint32_t) (ord * 31 + block + l * 977)) * (2.f / 4294967296.f) - 1.f; }
         vs[Src::Lfo1 + l] = lfoValue (l, ph, c.lfoShape[(size_t) l]);
+        vs[Src::Count + l] = lfoValue (l, ph + 0.25f - std::floor (ph + 0.25f), c.lfoShape[(size_t) l]);
     }
 
     // ---------------------------------------------------------------- what the links add (knob units)
@@ -228,12 +229,12 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     for (int k = 0; k < ls.nVoice; ++k)
     {
         const auto& lk = ls.links[(size_t) ls.voiceLinks[(size_t) k]];
-        if (lk.target < P::NumSynth) off[lk.target] += lk.apply (vs[lk.src]);
+        if (lk.target < P::NumSynth) off[lk.target] += lk.apply (vs[lk.slot()]);
     }
     for (int k = 0; k < ls.nNode; ++k)
     {
         const auto& lk = ls.links[(size_t) ls.nodeLinks[(size_t) k]];
-        if (srcKind (lk.src) != SrcKind::Node && lk.target < P::NumSynth) off[lk.target] += lk.apply (vs[lk.src]);
+        if (srcKind (lk.src) != SrcKind::Node && lk.target < P::NumSynth) off[lk.target] += lk.apply (vs[lk.slot()]);
     }
     auto V = [&] (int p) { return real (p, base[p] + off[p]); };
 

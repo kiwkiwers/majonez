@@ -18,10 +18,14 @@ protected:
     bool linkedTo (int src, int p) const;
 };
 
-class FieldView : public Canvas
+class FieldView : public Canvas, public juce::DragAndDropTarget
 {
 public:
     explicit FieldView (UiHost& h);
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragEnter (const SourceDetails&) override { dropHot = true; }
+    void itemDragExit (const SourceDetails&) override { dropHot = false; }
+    void itemDropped (const SourceDetails&) override;
     void tick() override;
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -35,7 +39,7 @@ private:
     Swarm idle;
     double lastT = 0.0;
     float idleTime = 0.f;
-    bool grabbing = false;
+    bool grabbing = false, dropHot = false;
     struct Ripple { float x, y; double t; };
     std::vector<Ripple> ripples;
     std::array<std::array<juce::Point<float>, 8 * kMaxNodes>, kMaxVoices> trail {};

@@ -110,6 +110,7 @@ public:
     void tick();
     void resized() override;
     int idealWidth() const;
+    int idealHeight (int width) const;              // wrapped into rows this wide
     void setGap (int g) { gap = g; }
     int param;
 private:

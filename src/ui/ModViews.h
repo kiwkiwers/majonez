@@ -116,6 +116,7 @@ private:
     int src = -1, linkSel = -1, builtLinks = -1, builtVersion = -1;
     juce::OwnedArray<juce::Component> sourceControls;
     juce::String sourceHelp;
+    int helpY = 66;
     juce::OwnedArray<Knob> sourceKnobs;
     juce::OwnedArray<ChoicePills> sourcePills;
     juce::OwnedArray<LinkRow> rows;

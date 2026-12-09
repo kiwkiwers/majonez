@@ -91,22 +91,31 @@ struct Item<RESOLUTION_16_BIT, 2> {
   int16_t r;
 };
 
+// [majonez] two signed 12-bit values in three bytes, packed by hand: the same on every compiler (MSVC has neither
+// GCC's bitfield layout nor its packed attribute)
+struct Packed12 {
+  uint8_t b[3];
+  inline int16_t a() const { int v = b[0] | ((b[1] & 0x0F) << 8); return static_cast<int16_t>(v >= 2048 ? v - 4096 : v); }
+  inline int16_t c() const { int v = (b[1] >> 4) | (b[2] << 4); return static_cast<int16_t>(v >= 2048 ? v - 4096 : v); }
+  inline void setA(int16_t x) { const int v = x & 0xFFF; b[0] = static_cast<uint8_t>(v & 0xFF); b[1] = static_cast<uint8_t>((b[1] & 0xF0) | (v >> 8)); }
+  inline void setC(int16_t x) { const int v = x & 0xFFF; b[1] = static_cast<uint8_t>((b[1] & 0x0F) | ((v & 0x0F) << 4)); b[2] = static_cast<uint8_t>(v >> 4); }
+};
+
 template<>
 struct Item<RESOLUTION_12_BIT, 2> {
   void Store(int i, FloatFrame s) {
-    l = stmlib::Clip16(static_cast<int32_t>(s.l * 32768.0f)) >> 4;
-    r = stmlib::Clip16(static_cast<int32_t>(s.r * 32768.0f)) >> 4;
+    p.setA(stmlib::Clip16(static_cast<int32_t>(s.l * 32768.0f)) >> 4);
+    p.setC(stmlib::Clip16(static_cast<int32_t>(s.r * 32768.0f)) >> 4);
   }
   inline FloatFrame value(int i) const {
     FloatFrame result;
-    result.l = static_cast<float>(l) / 2048.0f;
-    result.r = static_cast<float>(r) / 2048.0f;
+    result.l = static_cast<float>(p.a()) / 2048.0f;
+    result.r = static_cast<float>(p.c()) / 2048.0f;
     return result;
   }
   enum { bundle_size = 1 };
-  int16_t l : 12;
-  int16_t r : 12;
-} BEADS_ITEM_LAYOUT;
+  Packed12 p;
+};
 
 template<>
 struct Item<RESOLUTION_12_BIT, 1> {
@@ -114,20 +123,19 @@ struct Item<RESOLUTION_12_BIT, 1> {
     int16_t lr = \
         stmlib::Clip16(static_cast<int32_t>((s.l + s.r) * 16384.0f)) >> 4;
     if (i) {
-      odd = lr;
+      p.setA(lr);
     } else {
-      even = lr;
+      p.setC(lr);
     }
   }
   inline FloatFrame value(int i) const {
     FloatFrame result;
-    result.l = result.r = static_cast<float>(i ? odd : even) / 2048.0f;
+    result.l = result.r = static_cast<float>(i ? p.a() : p.c()) / 2048.0f;
     return result;
   }
   enum { bundle_size = 2 };
-  int16_t odd : 12;
-  int16_t even : 12;
-} BEADS_ITEM_LAYOUT;
+  Packed12 p;
+};
 
 static_assert(sizeof(Item<RESOLUTION_12_BIT, 2>) == 3 && sizeof(Item<RESOLUTION_12_BIT, 1>) == 3,
               "[świeżo.] 12-bit items are three bytes");

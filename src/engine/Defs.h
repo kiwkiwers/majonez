@@ -73,6 +73,7 @@ namespace Src { enum : int {
     Vel, Lift, Key, Press, Slide, Bend, NoteRnd,             // playing: one value per note
     Wheel, Aftertouch, Expr, Mac1, Mac2, Mac3, Mac4,         // controllers: one value for everything
     Count }; }
+constexpr int kSrcSlots = Src::Count + 3;      // the sources, then the three lfos a quarter cycle on (circles)
 enum class SrcKind : uint8_t { Node, Voice, Global, Lfo };
 inline SrcKind srcKind (int s) noexcept
 {

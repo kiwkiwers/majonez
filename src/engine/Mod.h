@@ -15,6 +15,8 @@ struct Link
     CurveKind kind = CurveKind::Linear;
     std::array<float, kCurvePts> curve {};             // y (0..1) at x = i / (kCurvePts - 1)
     bool bypass = false;
+    bool quad = false;                                 // an lfo a quarter cycle on (the Observer's y circles its x)
+    int slot() const noexcept { return quad && src >= Src::Lfo1 && src <= Src::Lfo3 ? Src::Count + (src - Src::Lfo1) : src; }
     void setCurve (CurveKind k) noexcept;              // one of the shapes (Custom keeps the points)
     inline float shape (float u) const noexcept
     {
