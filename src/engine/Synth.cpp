@@ -1,0 +1,384 @@
+#include "Synth.h"
+#include "Params.h"
+#include "sst/filters/FilterConfiguration.h"
+
+namespace mz
+{
+namespace sf = sst::filters;
+
+namespace
+{
+void filterOf (int mode, int model, int& type, int& sub) noexcept
+{
+    static const int T[4][4] = {
+        { sf::fut_cytomic_svf, sf::fut_cytomic_svf, sf::fut_cytomic_svf, sf::fut_cytomic_svf },
+        { sf::fut_vintageladder, sf::fut_bp24, sf::fut_hp24, sf::fut_notch24 },
+        { sf::fut_obxd_2pole_lp, sf::fut_obxd_2pole_bp, sf::fut_obxd_2pole_hp, sf::fut_obxd_2pole_n },
+        { sf::fut_diode, sf::fut_cutoffwarp_bp, sf::fut_k35_hp, sf::fut_cutoffwarp_n } };
+    static const int S[4][4] = {
+        { sf::st_cytomic_lp, sf::st_cytomic_bp, sf::st_cytomic_hp, sf::st_cytomic_notch },
+        { sf::st_vintage_type3_compensated, sf::st_Driven, sf::st_Driven, sf::st_Notch },
+        { sf::st_obxd2pole_standard, sf::st_obxd2pole_standard, sf::st_obxd2pole_standard, sf::st_obxd2pole_standard },
+        { sf::st_diode_24dB, sf::st_cutoffwarp_ojd2, sf::st_k35_moderate, sf::st_cutoffwarp_ojd2 } };
+    model = juce::jlimit (0, 3, model); mode = juce::jlimit (0, 3, mode);
+    type = T[model][mode]; sub = S[model][mode];
+}
+}
+
+Synth::Synth()
+{
+    mpe.addListener (this);
+    mpe.enableLegacyMode (2);
+    // the half-band decimator: windowed sinc at a quarter of the internal rate
+    constexpr int c = kHB / 2;
+    float sum = 0.f;
+    for (int k = 0; k < kHB; ++k)
+    {
+        const float x = (float) (k - c);
+        const float s = x == 0.f ? 0.5f : std::sin (kPi * 0.5f * x) / (kPi * x);
+        const float w = 0.42f - 0.5f * std::cos (kTwoPi * (float) k / (float) (kHB - 1)) + 0.08f * std::cos (2.f * kTwoPi * (float) k / (float) (kHB - 1));
+        hbTaps[(size_t) k] = s * w;
+        sum += hbTaps[(size_t) k];
+    }
+    for (auto& t : hbTaps) t /= sum;
+    stack.reserve (128);
+}
+
+Synth::~Synth() { mpe.removeListener (this); }
+
+void Synth::prepare (double sampleRate, int maxBlock)
+{
+    sr = sampleRate;
+    osL.assign ((size_t) kCtl * 2, 0.f); osR.assign ((size_t) kCtl * 2, 0.f);
+    gateBuf.assign ((size_t) std::max (maxBlock, 4096) + 64, 0);
+    for (auto& v : voices) v.prepare ((float) (sr * os));
+    for (auto& h : hbHist) h.fill (0.f);
+    allOff();
+}
+
+void Synth::setOversampling (int o)
+{
+    o = o >= 2 ? 2 : 1;
+    if (o == os) return;
+    os = o;
+    for (auto& v : voices) { v.kill(); v.prepare ((float) (sr * os)); }
+}
+
+void Synth::allOff() noexcept
+{
+    for (auto& v : voices) v.kill();
+    mpe.releaseAllNotes();
+    stack.clear();
+}
+
+Voice* Synth::voiceFor (int id) noexcept
+{
+    for (auto& v : voices) if (v.isActive() && v.id() == id) return &v;
+    return nullptr;
+}
+
+Voice* Synth::freeVoice() noexcept
+{
+    Voice* best = nullptr;
+    // a voice that is free (within the voice count)
+    for (int i = 0; i < maxVoices; ++i) if (! voices[(size_t) i].isActive()) return &voices[(size_t) i];
+    // the oldest released, then the oldest
+    for (int i = 0; i < maxVoices; ++i)
+    {
+        auto& v = voices[(size_t) i];
+        if (v.isReleased() && (best == nullptr || ! best->isReleased() || v.order() < best->order())) best = &v;
+        else if (! v.isReleased() && (best == nullptr || (! best->isReleased() && v.order() < best->order()))) best = &v;
+    }
+    return best != nullptr ? best : &voices[0];
+}
+
+void Synth::startVoice (Voice& v, const juce::MPENote& n, bool legato, float fromPitch) noexcept
+{
+    Voice::Start s;
+    s.note = n.initialNote; s.vel = std::max (0.01f, n.noteOnVelocity.asUnsignedFloat()); s.noteId = n.noteID;
+    s.legato = legato; s.fromPitch = fromPitch; s.order = ++order;
+    const bool lock = in != nullptr && in->real[P::SeedLock] > 0.5f;
+    s.seed = lock ? (uint32_t) (427 + n.initialNote) : rng.next();
+    v.start (s, ctx);
+    expressionOf (n, v);
+}
+
+void Synth::expressionOf (const juce::MPENote& n, Voice& v) const noexcept
+{
+    v.setExpression ((float) n.totalPitchbendInSemitones, n.pitchbend.asSignedFloat(), n.pressure.asUnsignedFloat(), n.timbre.asUnsignedFloat());
+}
+
+void Synth::noteAdded (juce::MPENote n)
+{
+    const float vel = n.noteOnVelocity.asUnsignedFloat();
+    if (in != nullptr && in->rain != nullptr) in->rain->note (in->clock + segOffset, n.initialNote, vel, true);
+    const bool glideOn = ctx.glide > 0.0005f;
+    if (mode == 0)
+    {
+        Voice* v = freeVoice();
+        startVoice (*v, n, false, glideOn && lastPitch >= 0.f ? lastPitch : -1.f);
+    }
+    else
+    {
+        stack.push_back ({ n.initialNote, n.noteID, vel });
+        Voice& v = voices[0];
+        if (v.isActive() && ! v.isReleased())
+        {
+            v.retarget (n.initialNote, vel, n.noteID, mode == 1);
+            if (! glideOn) v.jumpPitch();
+            expressionOf (n, v);
+        }
+        else startVoice (v, n, v.isActive(), glideOn && v.isActive() ? v.pitchNow() : -1.f);
+    }
+    lastPitch = (float) n.initialNote;
+    newestNoteHz = midiHz ((float) n.initialNote);
+    gateStart = true;
+}
+
+void Synth::noteReleased (juce::MPENote n)
+{
+    if (in != nullptr && in->rain != nullptr) in->rain->note (in->clock + segOffset, n.initialNote, 0.f, false);
+    const float lift = n.noteOffVelocity.asUnsignedFloat();
+    if (mode == 0)
+    {
+        if (auto* v = voiceFor (n.noteID)) v->release (lift);
+        return;
+    }
+    for (size_t i = 0; i < stack.size(); ++i) if (stack[i].id == n.noteID) { stack.erase (stack.begin() + (long) i); break; }
+    Voice& v = voices[0];
+    if (v.id() != n.noteID) return;
+    if (! stack.empty())
+    {
+        const auto top = stack.back();
+        v.retarget (top.note, top.vel, top.id, false);
+        if (ctx.glide <= 0.0005f) v.jumpPitch();
+    }
+    else v.release (lift);
+}
+
+void Synth::notePressureChanged (juce::MPENote n) { if (auto* v = voiceFor (n.noteID)) expressionOf (n, *v); }
+void Synth::notePitchbendChanged (juce::MPENote n) { if (auto* v = voiceFor (n.noteID)) expressionOf (n, *v); }
+void Synth::noteTimbreChanged (juce::MPENote n) { if (auto* v = voiceFor (n.noteID)) expressionOf (n, *v); }
+
+void Synth::handleMidi (const juce::MidiMessage& m) noexcept
+{
+    if (m.isController())
+    {
+        const int cc = m.getControllerNumber();
+        const float v = (float) m.getControllerValue() / 127.f;
+        if (cc == 1) wheel = v;
+        else if (cc == 11) expr = v;
+        else if (cc == 120 || cc == 123) { if (cc == 120) { for (auto& vv : voices) vv.kill(); } mpe.releaseAllNotes(); stack.clear(); return; }
+    }
+    else if (m.isChannelPressure()) at = (float) m.getChannelPressureValue() / 127.f;
+    else if (m.isPitchWheel()) uiBend.store ((float) (m.getPitchWheelValue() - 8192) / 8192.f, std::memory_order_relaxed);
+    mpe.processNextMidiEvent (m);
+}
+
+float Synth::lfoShapeValue (int l, float ph, int shape) const noexcept
+{
+    switch (shape)
+    {
+        case 0: return std::sin (kTwoPi * ph);
+        case 1: return 1.f - 4.f * std::abs (ph - 0.5f);
+        case 2: return ph * 2.f - 1.f;
+        case 3: return ph < 0.5f ? 1.f : -1.f;
+        case 4: return lfoHold[(size_t) l];
+        default:
+        {
+            const float t = 0.5f - 0.5f * std::cos (kPi * ph);
+            return lfoPrev[(size_t) l] + (lfoHold[(size_t) l] - lfoPrev[(size_t) l]) * t;
+        }
+    }
+}
+
+void Synth::updateSources (int m) noexcept
+{
+    const float dt = (float) m / (float) sr;
+    const float* nrm = in->norm;
+    const float* rv = in->real;
+    // global links on the lfo rates (macros, controllers, other lfos)
+    std::array<float, kNumLFOs> rateOff {};
+    const auto& ls = *in->links;
+    for (int k = 0; k < ls.nGlobal; ++k)
+    {
+        const auto& lk = ls.links[(size_t) ls.globalLinks[(size_t) k]];
+        for (int l = 0; l < kNumLFOs; ++l) if (lk.target == lfoParam (l, 0)) rateOff[(size_t) l] += lk.apply (gsrc[(size_t) lk.src]);
+    }
+    const double beatsNow = in->ppq + (double) segOffset / sr * in->bpm / 60.0;
+    for (int l = 0; l < kNumLFOs; ++l)
+    {
+        const bool sync = rv[lfoParam (l, 2)] > 0.5f;
+        const double beats = syncBeats ((int) rv[lfoParam (l, 3)]);
+        float& ph = lfoPh[(size_t) l];
+        const float before = ph;
+        if (sync && in->playing && ! (rv[lfoParam (l, 4)] > 0.5f)) ph = (float) std::fmod (beatsNow / beats, 1.0);
+        else
+        {
+            const float hz = sync ? (float) (in->bpm / 60.0 / beats) : lfoHz (clamp01 (nrm[lfoParam (l, 0)] + rateOff[(size_t) l]));
+            ph += hz * dt;
+            ph -= std::floor (ph);
+        }
+        if (ph < before) { lfoPrev[(size_t) l] = lfoHold[(size_t) l]; lfoHold[(size_t) l] = rng.bi(); }
+        gsrc[(size_t) (Src::Lfo1 + l)] = lfoShapeValue (l, ph, (int) rv[lfoParam (l, 1)]);
+    }
+    gsrc[Src::Wheel] = wheel; gsrc[Src::Aftertouch] = at; gsrc[Src::Expr] = expr;
+    for (int k = 0; k < kNumMacros; ++k) gsrc[(size_t) (Src::Mac1 + k)] = nrm[P::M1 + k];
+}
+
+void Synth::fillCtx (int m) noexcept
+{
+    const float* rv = in->real;
+    ctx.norm = in->norm; ctx.links = in->links; ctx.gsrc = gsrc.data(); ctx.rain = in->rain;
+    ctx.srBase = (float) sr; ctx.os = os; ctx.srInt = (float) sr * (float) os;
+    ctx.m = m; ctx.dt = (float) m / (float) sr; ctx.time = time;
+    const int ss = (int) rv[P::SpeedSync], ps = (int) rv[P::SpinSync];
+    ctx.speedHz = ss > 0 ? (float) (in->bpm / 60.0 / syncBeats (ss - 1)) : -1.f;
+    ctx.spinSync = ps > 0;
+    ctx.spinHz = ps > 0 ? (float) (in->bpm / 60.0 / syncBeats (ps - 1)) : 0.f;
+    if (ctx.spinSync) spinA += ctx.dt * ctx.spinHz * kTwoPi * (rv[P::Spin] < 0.f ? -1.f : 1.f);
+    else spinA += ctx.dt * rv[P::Spin] * 1.3f;
+    if (spinA > 1000.f || spinA < -1000.f) spinA = std::fmod (spinA, kTwoPi);
+    ctx.spinA = spinA;
+    ctx.nodes = std::min (nodeCap, (int) rv[P::Nodes]);
+    ctx.snap = (int) rv[P::Snap]; ctx.root = (int) rv[P::Root]; ctx.scaleMask = scaleMask ((int) rv[P::ScaleType]);
+    ctx.netMode = (int) rv[P::NetMode]; ctx.octave = (int) rv[P::Octave];
+    filterOf ((int) rv[P::FMode], (int) rv[P::FModel], ctx.fType, ctx.fSub);
+    ctx.trig = rv[P::Trig] > 0.5f;
+    ctx.velsens = rv[P::VelSens];
+    ctx.glide = glideSec (rv[P::Glide]);
+    for (int l = 0; l < kNumLFOs; ++l)
+    {
+        ctx.lfoShape[(size_t) l] = (int) rv[lfoParam (l, 1)];
+        ctx.lfoRetrig[(size_t) l] = rv[lfoParam (l, 4)] > 0.5f;
+        const bool sync = rv[lfoParam (l, 2)] > 0.5f;
+        const float hz = sync ? (float) (in->bpm / 60.0 / syncBeats ((int) rv[lfoParam (l, 3)])) : lfoHz (in->norm[lfoParam (l, 0)]);
+        ctx.lfoInc[(size_t) l] = hz * ctx.dt;
+    }
+}
+
+void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, const SynthIn& input) noexcept
+{
+    in = &input;
+    const float* rv = input.real;
+    // settings that change how notes are dealt
+    const int newMode = (int) rv[P::Mode];
+    maxVoices = juce::jlimit (1, kMaxVoices, (int) rv[P::Voices]);
+    if (newMode != mode) { for (auto& v : voices) if (v.isActive()) v.release (0.f); stack.clear(); mode = newMode; }
+    if (mode != 0) maxVoices = 1;
+    for (int i = maxVoices; i < kMaxVoices; ++i) if (voices[(size_t) i].isActive() && ! voices[(size_t) i].isReleased()) voices[(size_t) i].release (0.f);
+    const bool wantMpe = rv[P::Mpe] > 0.5f;
+    const int br = (int) rv[P::BendRange];
+    if (wantMpe != mpeOn || br != bendRange)
+    {
+        mpe.releaseAllNotes();
+        if (wantMpe)
+        {
+            juce::MPEZoneLayout layout;
+            layout.setLowerZone (15, 48, br);
+            mpe.setZoneLayout (layout);
+        }
+        else mpe.enableLegacyMode (br);
+        mpeOn = wantMpe; bendRange = br;
+    }
+    if (panicFlag.exchange (false)) allOff();
+
+    const int nGate = std::min (n, (int) gateBuf.size());
+    std::fill (gateBuf.begin(), gateBuf.begin() + nGate, (uint8_t) 0);
+    auto it = midi.cbegin();
+    const auto end = midi.cend();
+    int pos = 0;
+    segOffset = 0;
+    fillCtx (0);
+    while (pos < n)
+    {
+        segOffset = pos;
+        gateStart = false;
+        while (it != end && (*it).samplePosition <= pos) { handleMidi ((*it).getMessage()); ++it; }
+        int segEnd = std::min (n, pos + kCtl);
+        for (auto j = it; j != end && (*j).samplePosition < segEnd; ++j)
+        {
+            const auto msg = (*j).getMessage();
+            if (msg.isNoteOnOrOff()) { segEnd = std::max (pos + 8, (*j).samplePosition); break; }
+        }
+        segEnd = std::min (segEnd, n);
+        const int m = segEnd - pos;
+        updateSources (m);
+        fillCtx (m);
+        const int nS = m * os;
+        std::fill (osL.begin(), osL.begin() + nS, 0.f);
+        std::fill (osR.begin(), osR.begin() + nS, 0.f);
+        bool held = false;
+        for (auto& v : voices)
+        {
+            if (! v.isActive()) continue;
+            v.render (ctx, osL.data(), osR.data());
+            held = held || ! v.isReleased();
+        }
+        // back to the host's rate
+        if (os == 1) { std::copy (osL.begin(), osL.begin() + m, L + pos); std::copy (osR.begin(), osR.begin() + m, R + pos); }
+        else
+        {
+            for (int s = 0; s < m; ++s)
+            {
+                for (int k = 0; k < 2; ++k)
+                {
+                    hbPos = (hbPos + 1) & 63;
+                    hbHist[0][(size_t) hbPos] = osL[(size_t) (s * 2 + k)];
+                    hbHist[1][(size_t) hbPos] = osR[(size_t) (s * 2 + k)];
+                }
+                float yl = 0.f, yr = 0.f;
+                for (int t = 0; t < kHB; ++t)
+                {
+                    const int idx = (hbPos - t) & 63;
+                    yl += hbTaps[(size_t) t] * hbHist[0][(size_t) idx];
+                    yr += hbTaps[(size_t) t] * hbHist[1][(size_t) idx];
+                }
+                L[pos + s] = yl; R[pos + s] = yr;
+            }
+        }
+        // no DC (fold and ring can leave some)
+        for (int s = pos; s < segEnd; ++s)
+        {
+            const float xl = L[s], xr = R[s];
+            dcL = xl - dcXL + 0.9995f * dcL; dcXL = xl; L[s] = dcL;
+            dcR = xr - dcXR + 0.9995f * dcR; dcXR = xr; R[s] = dcR;
+        }
+        for (int s = pos; s < std::min (segEnd, nGate); ++s) gateBuf[(size_t) s] = held ? 1 : 0;
+        if (gateStart && pos < nGate) gateBuf[(size_t) pos] |= 2;
+        time += (double) m / sr;
+        pos = segEnd;
+    }
+    while (it != end) { handleMidi ((*it).getMessage()); ++it; }
+    if (! std::isfinite (dcL) || ! std::isfinite (dcR)) { dcL = dcR = dcXL = dcXR = 0.f; }
+
+    // what the editor shows
+    auto& sv = viewScratch;
+    const Voice* newest = nullptr;
+    sv.newest = -1; sv.nVoices = 0;
+    for (int i = 0; i < kMaxVoices; ++i)
+    {
+        const auto& v = voices[(size_t) i];
+        if (v.isActive())
+        {
+            v.fillView (sv.voices[(size_t) i]);
+            ++sv.nVoices;
+            if (newest == nullptr || v.order() > newest->order()) { newest = &v; sv.newest = i; }
+        }
+        else sv.voices[(size_t) i].note = -1;
+    }
+    view.write (sv);
+    for (int s = 0; s < Src::Count; ++s) uiSrc[(size_t) s].store (gsrc[(size_t) s], std::memory_order_relaxed);
+    if (newest != nullptr)
+    {
+        const auto& nv = sv.voices[(size_t) sv.newest];
+        uiSrc[Src::Env2].store (nv.env2, std::memory_order_relaxed);
+        uiSrc[Src::Env3].store (nv.env3, std::memory_order_relaxed);
+        uiSrc[Src::Vel].store (newest->velocity(), std::memory_order_relaxed);
+        uiSrc[Src::Press].store (newest->pressureNow(), std::memory_order_relaxed);
+        uiSrc[Src::Slide].store (newest->slideNow(), std::memory_order_relaxed);
+    }
+    uiWheel.store (wheel, std::memory_order_relaxed);
+    in = nullptr;
+}
+} // namespace mz

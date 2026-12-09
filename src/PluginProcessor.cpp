@@ -1,0 +1,485 @@
+#include "PluginProcessor.h"
+#include "fx/FXTypes.h"
+#if ! MAJONEZ_HEADLESS
+ #include "PluginEditor.h"
+#endif
+
+namespace mz
+{
+// ---------------------------------------------------------------- parameters
+juce::String MajonezProcessor::slotParamText (int slot, int k, float n) const
+{
+    const auto& defs = chimera::fxTypeParams (slotType (slot));
+    if (k < 0 || k >= (int) defs.size()) return juce::String (n, 2);
+    const auto& d = defs[(size_t) k];
+    const float v = d.fromNorm (n);
+    const auto& u = d.def.unit;
+    if (d.def.type == chimera::PType::Choice) return d.def.choices[juce::jlimit (0, d.def.choices.size() - 1, (int) v)];
+    if (d.def.type == chimera::PType::Bool) return v > 0.5f ? "on" : "off";
+    if (u == "%") return pctText (v);
+    if (u == "bipolar%") return (v > 0.005f ? "+" : "") + juce::String (juce::roundToInt (v * 100.f)) + "%";
+    if (u == "dB") return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB";
+    if (u == "Hz") return hzText (v);
+    if (u == "ms") return v >= 1000.f ? timeText (v * 0.001f) : juce::String (juce::roundToInt (v)) + " ms";
+    if (u == "s") return timeText (v);
+    if (d.def.integer) return juce::String (juce::roundToInt (v)) + (u.isNotEmpty() ? " " + u : juce::String());
+    return juce::String (v, 2) + (u.isNotEmpty() && u != "dial" ? " " + u : juce::String());
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout MajonezProcessor::layout (MajonezProcessor& self)
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout l;
+    for (int p = 0; p < P::NumSynth; ++p)
+    {
+        const auto& d = synthParam (p);
+        const juce::ParameterID id { d.id, 1 };
+        auto text = [p] (float v, int) { return synthParam (p).format (v); };
+        switch (d.kind)
+        {
+            case PKind::Float:
+                l.add (std::make_unique<juce::AudioParameterFloat> (id, d.name, juce::NormalisableRange<float> (d.min, d.max), d.def,
+                         juce::AudioParameterFloatAttributes().withStringFromValueFunction (text).withAutomatable (d.automatable)));
+                break;
+            case PKind::Int:
+                l.add (std::make_unique<juce::AudioParameterInt> (id, d.name, (int) d.min, (int) d.max, (int) d.def,
+                         juce::AudioParameterIntAttributes().withStringFromValueFunction ([p] (int v, int) { return synthParam (p).format ((float) v); })
+                                                            .withAutomatable (d.automatable)));
+                break;
+            case PKind::Choice:
+                l.add (std::make_unique<juce::AudioParameterChoice> (id, d.name, d.choices, (int) d.def,
+                         juce::AudioParameterChoiceAttributes().withAutomatable (d.automatable)));
+                break;
+            case PKind::Bool:
+                l.add (std::make_unique<juce::AudioParameterBool> (id, d.name, d.def > 0.5f, juce::AudioParameterBoolAttributes().withAutomatable (d.automatable)));
+                break;
+        }
+    }
+    for (int s = 0; s < kNumSlots; ++s)
+    {
+        const int c = chainOfSlot (s);
+        const juce::String where = juce::String (c == 0 ? "main " : (c == 1 ? "send A " : "send B ")) + juce::String (s - chainFirstSlot (c) + 1);
+        l.add (std::make_unique<juce::AudioParameterInt> (juce::ParameterID { paramId (pSlot (s, 0)), 1 }, where + " effect", 0, chimera::NumFXTypes - 1, 0,
+                 juce::AudioParameterIntAttributes().withAutomatable (false)
+                     .withStringFromValueFunction ([] (int v, int) { return chimera::fxDisplayName (v); })));
+        l.add (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { paramId (pSlot (s, 1)), 1 }, where + " on", true));
+        for (int k = 0; k < kSlotParams; ++k)
+        {
+            auto* me = &self;
+            l.add (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { paramId (pSlotP (s, k)), 1 }, where + " p" + juce::String (k + 1),
+                     juce::NormalisableRange<float> (0.f, 1.f), 0.5f,
+                     juce::AudioParameterFloatAttributes().withStringFromValueFunction ([me, s, k] (float v, int) { return me->slotParamText (s, k, v); })));
+        }
+    }
+    return l;
+}
+
+MajonezProcessor::MajonezProcessor()
+    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "PARAMS", layout (*this))
+{
+    for (int p = 0; p < kNumParams; ++p)
+    {
+        params[(size_t) p] = apvts.getParameter (paramId (p));
+        raw[(size_t) p] = apvts.getRawParameterValue (paramId (p));
+        jassert (params[(size_t) p] != nullptr && raw[(size_t) p] != nullptr);
+    }
+    for (auto& c : ccMap) c.store (-1);
+    engine.attach (raw);
+    engine.setQuality (quality);
+    scanPresets();
+    loadPreset (1);            // mayo cloud
+    undoStack.clear(); redoStack.clear();
+    current = captureSound(); currentSig = signature (current);
+    startTimerHz (20);
+}
+
+MajonezProcessor::~MajonezProcessor() { stopTimer(); }
+
+bool MajonezProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void MajonezProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    engine.prepare (sampleRate, juce::jmin (samplesPerBlock, 2048));
+    chunkMidi.ensureSize (4096);
+    keyboard.reset();
+}
+
+void MajonezProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    // MIDI learn, and controllers that move parameters
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+        if (! m.isController()) continue;
+        const int cc = m.getControllerNumber();
+        const int lp = learning.load (std::memory_order_relaxed);
+        if (lp >= 0 && cc != 64 && cc < 120)
+        {
+            for (auto& x : ccMap) if (x.load() == lp) x.store (-1);
+            ccMap[(size_t) cc].store (lp);
+            learning.store (-1);
+            learnedCc.store (cc);
+        }
+        const int p = ccMap[(size_t) cc].load (std::memory_order_relaxed);
+        if (p >= 0 && p < kNumParams) params[(size_t) p]->setValueNotifyingHost ((float) m.getControllerValue() / 127.f);
+    }
+    keyboard.processNextMidiBuffer (midi, 0, n, true);
+    const float w = stripWheel.load (std::memory_order_relaxed), b = stripBend.load (std::memory_order_relaxed);
+    if (w >= 0.f && w != lastWheel) { midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, juce::jlimit (0, 127, juce::roundToInt (w * 127.f))), 0); lastWheel = w; }
+    if (b >= 0.f && b != lastBend) { midi.addEvent (juce::MidiMessage::pitchWheel (1, juce::jlimit (0, 16383, juce::roundToInt (b * 16383.f))), 0); lastBend = b; }
+
+    HostInfo h;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            h.bpm = pos->getBpm().orFallback (120.0);
+            h.ppq = pos->getPpqPosition().orFallback (0.0);
+            h.playing = pos->getIsPlaying();
+        }
+    engine.setOffline (isNonRealtime());
+    for (int c = 0; c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, n);
+    if (buffer.getNumChannels() < 2) return;
+    float* L = buffer.getWritePointer (0);
+    float* R = buffer.getWritePointer (1);
+    for (int pos = 0; pos < n; pos += 2048)
+    {
+        const int len = juce::jmin (2048, n - pos);
+        chunkMidi.clear();
+        chunkMidi.addEvents (midi, pos, len, -pos);
+        HostInfo hc = h;
+        hc.ppq = h.ppq + (double) pos / getSampleRate() * h.bpm / 60.0;
+        engine.process (L + pos, R + pos, len, chunkMidi, hc);
+    }
+    midi.clear();
+}
+
+// ---------------------------------------------------------------- editing from the editor
+void MajonezProcessor::setValue (int p, float v)
+{
+    auto* prm = params[(size_t) p];
+    prm->beginChangeGesture();
+    prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+    prm->endChangeGesture();
+}
+
+void MajonezProcessor::setNorm (int p, float n)
+{
+    auto* prm = params[(size_t) p];
+    prm->beginChangeGesture();
+    prm->setValueNotifyingHost (juce::jlimit (0.f, 1.f, n));
+    prm->endChangeGesture();
+}
+
+int MajonezProcessor::rainSlot() const
+{
+    for (int s = 0; s < kNumSlots; ++s) if (slotType (s) == chimera::FXRain) return s;
+    return -1;
+}
+
+void MajonezProcessor::clearSlot (int slot)
+{
+    setValue (pSlot (slot, 0), 0.f);
+    setValue (pSlot (slot, 1), 1.f);
+    engine.syncSlots();
+}
+
+void MajonezProcessor::setSlotType (int slot, int type)
+{
+    if (type == chimera::FXRain)
+    {
+        const int r = rainSlot();
+        if (r >= 0 && r != slot) clearSlot (r);
+    }
+    setValue (pSlot (slot, 0), (float) type);
+    setValue (pSlot (slot, 1), 1.f);
+    const auto& d = chimera::fxTypeParams (type);
+    for (int k = 0; k < kSlotParams; ++k)
+        setNorm (pSlotP (slot, k), k < (int) d.size() ? d[(size_t) k].toNorm (d[(size_t) k].def.def) : 0.5f);
+    engine.syncSlots();
+    const int first = chainFirstSlot (chainOfSlot (slot));
+    if (type == chimera::FXRain && slot != first) moveSlot (slot, first);
+}
+
+void MajonezProcessor::moveSlot (int from, int to)
+{
+    if (from == to || from < 0 || to < 0 || from >= kNumSlots || to >= kNumSlots) return;
+    std::array<int, kNumSlots> perm;
+    for (int i = 0; i < kNumSlots; ++i) perm[(size_t) i] = i;
+    const int cf = chainOfSlot (from), ct = chainOfSlot (to);
+    // rain stays first in its chain: nothing goes in front of it
+    if (slotType (from) != chimera::FXRain && to == chainFirstSlot (ct) && slotType (to) == chimera::FXRain) ++to;
+    if (slotType (from) == chimera::FXRain) to = chainFirstSlot (ct);
+    if (from == to) return;
+    if (cf == ct)
+    {
+        // within a chain: the slots in between shuffle along
+        if (from < to) { for (int i = from; i < to; ++i) perm[(size_t) i] = i + 1; perm[(size_t) to] = from; }
+        else { for (int i = to + 1; i <= from; ++i) perm[(size_t) i] = i - 1; perm[(size_t) to] = from; }
+    }
+    else { perm[(size_t) to] = from; perm[(size_t) from] = to; }
+    // the settings move with the effects
+    std::array<std::array<float, kSlotStride>, kNumSlots> old;
+    for (int s = 0; s < kNumSlots; ++s)
+        for (int f = 0; f < kSlotStride; ++f) old[(size_t) s][(size_t) f] = params[(size_t) pSlot (s, f)]->getValue();
+    // links on effect settings move too
+    for (auto& lk : links)
+        if (isSlotParam (lk.target))
+        {
+            const int s = slotOfParam (lk.target), f = fieldOfParam (lk.target);
+            for (int i = 0; i < kNumSlots; ++i) if (perm[(size_t) i] == s) { lk.target = pSlot (i, f); break; }
+        }
+    engine.permuteSlots (perm);
+    for (int s = 0; s < kNumSlots; ++s)
+    {
+        if (perm[(size_t) s] == s) continue;
+        for (int f = 0; f < kSlotStride; ++f) setNorm (pSlot (s, f), old[(size_t) perm[(size_t) s]][(size_t) f]);
+    }
+    linksChanged();
+    engine.syncSlots();
+}
+
+// ---------------------------------------------------------------- links
+int MajonezProcessor::findLink (int src, int target) const
+{
+    for (int i = 0; i < (int) links.size(); ++i) if (links[(size_t) i].src == src && links[(size_t) i].target == target) return i;
+    return -1;
+}
+
+int MajonezProcessor::addLink (int src, int target)
+{
+    const int e = findLink (src, target);
+    if (e >= 0) return e;
+    if (! canLink (src, targetScope (target)) || (int) links.size() >= kMaxLinks) return -1;
+    Link l;
+    l.src = src; l.target = target;
+    if (srcBipolar (src)) { l.lo = -0.2f; l.hi = 0.2f; } else { l.lo = 0.f; l.hi = 0.3f; }
+    l.setCurve (CurveKind::Linear);
+    links.push_back (l);
+    linksChanged();
+    return (int) links.size() - 1;
+}
+
+void MajonezProcessor::removeLink (int i)
+{
+    if (i < 0 || i >= (int) links.size()) return;
+    links.erase (links.begin() + i);
+    linksChanged();
+}
+
+void MajonezProcessor::linksChanged()
+{
+    auto& ls = engine.links.back();
+    ls.count = (int) std::min (links.size(), (size_t) kMaxLinks);
+    for (int i = 0; i < ls.count; ++i) ls.links[(size_t) i] = links[(size_t) i];
+    ls.prepare();
+    engine.links.publish();
+    ++linksVersion;
+}
+
+juce::ValueTree MajonezProcessor::linksToTree() const
+{
+    juce::ValueTree t ("links");
+    for (const auto& l : links)
+    {
+        juce::ValueTree e ("link");
+        e.setProperty ("src", srcId (l.src), nullptr);
+        e.setProperty ("target", paramId (l.target), nullptr);
+        e.setProperty ("lo", l.lo, nullptr);
+        e.setProperty ("hi", l.hi, nullptr);
+        e.setProperty ("curve", curveName (l.kind), nullptr);
+        e.setProperty ("bypass", l.bypass, nullptr);
+        if (l.kind == CurveKind::Custom)
+        {
+            juce::StringArray pts;
+            for (float y : l.curve) pts.add (juce::String (y, 4));
+            e.setProperty ("points", pts.joinIntoString (" "), nullptr);
+        }
+        t.appendChild (e, nullptr);
+    }
+    return t;
+}
+
+void MajonezProcessor::linksFromTree (const juce::ValueTree& t)
+{
+    links.clear();
+    for (const auto& e : t)
+    {
+        Link l;
+        l.src = srcFromId (e["src"].toString());
+        l.target = paramIndex (e["target"].toString());
+        if (l.src < 0 || l.target < 0 || ! canLink (l.src, targetScope (l.target))) continue;
+        l.lo = juce::jlimit (-1.f, 1.f, (float) e.getProperty ("lo", 0.f));
+        l.hi = juce::jlimit (-1.f, 1.f, (float) e.getProperty ("hi", 0.25f));
+        l.bypass = (bool) e.getProperty ("bypass", false);
+        const auto cn = e["curve"].toString();
+        CurveKind k = CurveKind::Linear;
+        for (auto c : { CurveKind::Linear, CurveKind::Exp, CurveKind::Log, CurveKind::S, CurveKind::Steps, CurveKind::Custom })
+            if (cn == curveName (c)) k = c;
+        l.setCurve (k == CurveKind::Custom ? CurveKind::Linear : k);
+        if (k == CurveKind::Custom)
+        {
+            auto pts = juce::StringArray::fromTokens (e["points"].toString(), " ", "");
+            if (pts.size() == kCurvePts) for (int i = 0; i < kCurvePts; ++i) l.curve[(size_t) i] = juce::jlimit (0.f, 1.f, pts[i].getFloatValue());
+            l.kind = CurveKind::Custom;
+        }
+        links.push_back (l);
+        if ((int) links.size() >= kMaxLinks) break;
+    }
+    linksChanged();
+}
+
+// ---------------------------------------------------------------- the sound as a tree
+juce::ValueTree MajonezProcessor::captureSound() const
+{
+    juce::ValueTree t ("sound");
+    juce::ValueTree p ("params");
+    for (int i = 0; i < kNumParams; ++i) p.setProperty (paramId (i), value (i), nullptr);
+    t.appendChild (p, nullptr);
+    t.appendChild (linksToTree(), nullptr);
+    return t;
+}
+
+void MajonezProcessor::applySound (const juce::ValueTree& t)
+{
+    const auto p = t.getChildWithName ("params");
+    for (int i = 0; i < kNumParams; ++i)
+    {
+        auto* prm = params[(size_t) i];
+        const auto id = paramId (i);
+        float v;
+        if (p.hasProperty (id)) v = (float) p.getProperty (id);
+        else if (i < P::NumSynth) v = synthParam (i).def;
+        else v = fieldOfParam (i) == 1 ? 1.f : (fieldOfParam (i) == 0 ? 0.f : 0.5f);
+        if (! std::isfinite (v)) continue;
+        prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+    }
+    linksFromTree (t.getChildWithName ("links"));
+    engine.syncSlots();
+}
+
+juce::String MajonezProcessor::signature (const juce::ValueTree& t) const
+{
+    return t.toXmlString (juce::XmlElement::TextFormat().singleLine());
+}
+
+// ---------------------------------------------------------------- undo, A / B
+void MajonezProcessor::timerCallback()
+{
+    engine.syncSlots();
+    if (applying) return;
+    if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return;      // a gesture is still going
+    auto snap = captureSound();
+    auto sig = signature (snap);
+    if (sig == currentSig) return;
+    undoStack.push_back (current);
+    if (undoStack.size() > 100) undoStack.erase (undoStack.begin());
+    redoStack.clear();
+    current = snap; currentSig = sig;
+}
+
+void MajonezProcessor::undo()
+{
+    timerCallback();
+    if (undoStack.empty()) return;
+    redoStack.push_back (current);
+    auto t = undoStack.back(); undoStack.pop_back();
+    applying = true; applySound (t); applying = false;
+    current = captureSound(); currentSig = signature (current);
+}
+
+void MajonezProcessor::redo()
+{
+    if (redoStack.empty()) return;
+    undoStack.push_back (current);
+    auto t = redoStack.back(); redoStack.pop_back();
+    applying = true; applySound (t); applying = false;
+    current = captureSound(); currentSig = signature (current);
+}
+
+void MajonezProcessor::selectAB (int which)
+{
+    which = juce::jlimit (0, 1, which);
+    if (which == abNow) return;
+    ab[(size_t) abNow] = captureSound();
+    if (ab[(size_t) which].isValid()) applySound (ab[(size_t) which]);
+    abNow = which;
+}
+
+// ---------------------------------------------------------------- MIDI learn
+int MajonezProcessor::ccFor (int p) const
+{
+    for (int c = 0; c < 128; ++c) if (ccMap[(size_t) c].load() == p) return c;
+    return -1;
+}
+void MajonezProcessor::forgetCc (int p)
+{
+    for (auto& c : ccMap) if (c.load() == p) c.store (-1);
+}
+
+// ---------------------------------------------------------------- state
+void MajonezProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    juce::ValueTree st ("majonez");
+    st.setProperty ("version", 1, nullptr);
+    st.appendChild (captureSound(), nullptr);
+    juce::ValueTree midi ("midi");
+    for (int c = 0; c < 128; ++c)
+    {
+        const int p = ccMap[(size_t) c].load();
+        if (p < 0) continue;
+        juce::ValueTree m ("cc");
+        m.setProperty ("cc", c, nullptr);
+        m.setProperty ("param", paramId (p), nullptr);
+        midi.appendChild (m, nullptr);
+    }
+    st.appendChild (midi, nullptr);
+    juce::ValueTree s ("settings");
+    s.setProperty ("quality", quality, nullptr);
+    s.setProperty ("scale", uiScale, nullptr);
+    s.setProperty ("seed", (int) seed, nullptr);
+    s.setProperty ("preset", presetName, nullptr);
+    st.appendChild (s, nullptr);
+    if (auto xml = st.createXml()) copyXmlToBinary (*xml, dest);
+}
+
+void MajonezProcessor::setStateInformation (const void* data, int size)
+{
+    auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr || ! xml->hasTagName ("majonez")) return;
+    const auto st = juce::ValueTree::fromXml (*xml);
+    applying = true;
+    applySound (st.getChildWithName ("sound"));
+    for (auto& c : ccMap) c.store (-1);
+    for (const auto& m : st.getChildWithName ("midi"))
+    {
+        const int c = (int) m.getProperty ("cc", -1), p = paramIndex (m["param"].toString());
+        if (c >= 0 && c < 128 && p >= 0) ccMap[(size_t) c].store (p);
+    }
+    const auto s = st.getChildWithName ("settings");
+    setQuality ((int) s.getProperty ("quality", 1));
+    uiScale = juce::jlimit (0.75f, 2.f, (float) s.getProperty ("scale", 1.f));
+    seed = (uint32_t) (int) s.getProperty ("seed", 427);
+    presetName = s.getProperty ("preset", "init").toString();
+    applying = false;
+    undoStack.clear(); redoStack.clear();
+    current = captureSound(); currentSig = signature (current);
+}
+
+juce::AudioProcessorEditor* MajonezProcessor::createEditor()
+{
+#if MAJONEZ_HEADLESS
+    return nullptr;
+#else
+    return new MajonezEditor (*this);
+#endif
+}
+} // namespace mz
+
+#if ! MAJONEZ_HEADLESS
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new mz::MajonezProcessor(); }
+#endif

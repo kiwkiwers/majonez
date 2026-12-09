@@ -1,0 +1,118 @@
+// majonez: one voice. A swarm of nodes, each a wavetable oscillator with its own fm, network coupling, fold and filter,
+// plus the anchor (a steady node right on the note). Motion and modulation move every control block (kCtl samples);
+// the audio runs four nodes at a time (SSE).
+#pragma once
+#include "Defs.h"
+#include "Mod.h"
+#include "Swarm.h"
+#include <memory>
+
+namespace mz
+{
+class RainHub;
+
+// what every voice needs for one control block (filled once per block by the synth)
+struct BlockCtx
+{
+    const float* norm = nullptr;          // knob values 0..1 [kNumParams]
+    const LinkSet* links = nullptr;
+    const float* gsrc = nullptr;          // global sources [Src::Count] (lfos: the free-running waves)
+    float srBase = 48000.f, srInt = 48000.f;
+    int os = 1;                           // node audio runs at srBase * os
+    int m = kCtl;                         // samples (at srBase) in this block, at most kCtl
+    float dt = 0.f;                       // seconds per control block
+    double time = 0.0;                    // engine seconds
+    float spinA = 0.f;                    // the shared Boundary angle (new voices start from it)
+    float speedHz = -1.f, spinHz = 0.f;   // tempo sync (< 0 / 0: off)
+    bool spinSync = false;
+    int nodes = 32, snap = 1, root = 0, netMode = 0, octave = 0;
+    uint16_t scaleMask = 0xfff;
+    int fType = 0, fSub = 0;              // sst filter type / subtype
+    bool trig = false;
+    float velsens = 0.7f;
+    float glide = 0.f;                    // seconds
+    std::array<int, kNumLFOs> lfoShape {};
+    std::array<bool, kNumLFOs> lfoRetrig {};
+    std::array<float, kNumLFOs> lfoInc {};   // cycles per control block (from the rate or the sync)
+    RainHub* rain = nullptr;
+};
+
+// what the editor shows of one voice
+struct VoiceView
+{
+    int note = -1, nodes = 0;
+    float amp = 0.f, env2 = 0.f, env3 = 0.f, vel = 0.f, age = 0.f, relAge = 0.f;
+    int stage = 0;
+    bool released = false;
+    std::array<float, kMaxNodes> x {}, y {}, w {}, hit {}, pos {}, pitch {}, cut {}, level {};
+    float spinA = 0.f, shape = 0.f, scale = 1.f, warp = 0.f, warpT = 0.f;
+};
+
+struct Env
+{
+    float v = 0.f; int stage = 0;          // 0 idle, 1 attack, 2 decay / sustain, 3 release
+    void on() noexcept { stage = 1; }
+    void off() noexcept { if (stage != 0) stage = 3; }
+    float step (float dt, float a, float d, float s, float r) noexcept;
+};
+
+class Voice
+{
+public:
+    Voice();
+    ~Voice();
+    void prepare (float srInt);
+    struct Start
+    {
+        int note = 60; float vel = 0.8f; int noteId = -1;
+        bool legato = false;            // keep the swarm and the envelopes going (mono / legato)
+        float fromPitch = -1.f;         // glide from here (semitones), < 0: no glide
+        uint32_t seed = 1;
+        long long order = 0;
+    };
+    void start (const Start& s, const BlockCtx& c) noexcept;
+    void release (float liftVel) noexcept;
+    void kill() noexcept;
+    void setExpression (float bendSemis, float bendN, float press, float slide) noexcept { bend = bendSemis; bendNorm = bendN; pressure = press; slideV = slide; }
+    bool isActive() const noexcept { return active; }
+    bool isReleased() const noexcept { return released; }
+    int noteNumber() const noexcept { return note; }
+    int id() const noexcept { return noteId; }
+    long long order() const noexcept { return ord; }
+    float level() const noexcept { return amp.v; }
+    float velocity() const noexcept { return vel; }
+    float pressureNow() const noexcept { return pressure; }
+    float slideNow() const noexcept { return slideV; }
+    float pitchNow() const noexcept { return pitch; }
+    void retarget (int newNote, float vel, int newId, bool retrigger) noexcept;   // mono / legato: the same voice, a new note
+    void jumpPitch() noexcept { pitch = pitchTarget; }
+
+    // one control block: adds m * os samples to outL / outR (at the internal rate)
+    void render (const BlockCtx& c, float* outL, float* outR) noexcept;
+    void fillView (VoiceView& v) const noexcept;
+private:
+    struct Lanes;
+    std::unique_ptr<Lanes> L;
+    Swarm sw;
+    Env amp, env2, env3;
+    std::array<float, kNumLFOs> lfoPh {}, lfoHold {}, lfoPrev {};
+    std::array<float, kMaxNodes> hit {}, hitAtt {};
+    std::array<float, kMaxNodes> spd {}, chs {};
+    // per-node targets, knob units 0..1: [target][node]
+    static constexpr int kNodeTargets = 11;
+    std::array<std::array<float, kMaxLanes>, kNodeTargets> nv {};
+    bool active = false, released = false, fresh = false;
+    int note = 60, noteId = -1, nodesNow = 0, laneCount = 0, block = 0;
+    long long ord = 0;
+    float vel = 0.8f, lift = 0.f, noteRnd = 0.f, bend = 0.f, bendNorm = 0.f, pressure = 0.f, slideV = 0.f;
+    float pitch = 60.f, pitchTarget = 60.f;
+    float spinA = 0.f, gainNorm = 0.f, ampPrev = 0.f, age = 0.f, relAge = 0.f;
+    float dcL = 0.f, dcR = 0.f, dcXL = 0.f, dcXR = 0.f;
+    int lastFType = -1, lastFSub = -1;
+    int cap = -1;
+    SwarmShape shapeNow;
+    float impactPending = 0.f;
+    float noteOffset (int i, float spread, float w, const BlockCtx& c) const noexcept;
+    float lfoValue (int l, float ph, int shape) noexcept;
+};
+} // namespace mz

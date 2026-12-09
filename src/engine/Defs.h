@@ -1,0 +1,144 @@
+// majonez: shared constants, parameter indices, modulation sources.
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace mz
+{
+constexpr int kMaxNodes = 48;          // nodes in one voice's swarm
+constexpr int kMaxLanes = 52;          // nodes + the anchor, rounded up to a multiple of 4
+constexpr int kMaxVoices = 16;
+constexpr int kCtl = 32;               // control block: motion, modulation and coefficients move every 32 samples
+constexpr int kNumLFOs = 3;
+constexpr int kNumMacros = 4;
+constexpr int kMaxLinks = 64;
+constexpr int kCurvePts = 65;          // a response curve: 65 points from source 0 to 1
+constexpr float kPi = 3.14159265358979f;
+constexpr float kTwoPi = 6.28318530717959f;
+
+// ---------------------------------------------------------------- effect chains
+// main: 6 slots; send A, send B: 3 slots each. Slot k of chain c is slot index kSlotBase[c] + k.
+constexpr int kMainSlots = 6, kSendSlots = 3, kNumSlots = kMainSlots + 2 * kSendSlots, kNumChains = 3;
+constexpr int kSlotParams = 28;
+constexpr int kSlotStride = 2 + kSlotParams;    // type, on, p0 .. p27
+constexpr int chainFirstSlot (int chain) noexcept { return chain == 0 ? 0 : (chain == 1 ? kMainSlots : kMainSlots + kSendSlots); }
+constexpr int chainSlots (int chain) noexcept { return chain == 0 ? kMainSlots : kSendSlots; }
+constexpr int chainOfSlot (int slot) noexcept { return slot < kMainSlots ? 0 : (slot < kMainSlots + kSendSlots ? 1 : 2); }
+
+// ---------------------------------------------------------------- synth parameters (the order is the host's order)
+namespace P { enum : int {
+    // the field
+    Shape, Scale, Spin, Warp,
+    Speed, Chaos, Nodes, Impact, SpeedSync, SpinSync,
+    ObsX, ObsY, Reach, Focus,
+    Trig, Ring,
+    // the sound of each node
+    Position, Snap, Spread, Octave, Fine, Root, ScaleType,
+    Fm, Ratio, Net, NetMode, Fold, Anchor,
+    FMode, FModel, Cutoff, Res,
+    // envelopes
+    Att, Dec, Sus, Rel, VelSens,
+    E2A, E2D, E2S, E2R, E3A, E3D, E3S, E3R,
+    // lfos
+    L1Rate, L1Shape, L1Sync, L1Div, L1Retrig,
+    L2Rate, L2Shape, L2Sync, L2Div, L2Retrig,
+    L3Rate, L3Shape, L3Sync, L3Div, L3Retrig,
+    M1, M2, M3, M4,
+    // playing
+    Voices, Mode, Glide, BendRange, Mpe, SeedLock,
+    // out
+    SendA, RetA, SendB, RetB, Master, Limiter,
+    NumSynth }; }
+constexpr int kSlotBase = P::NumSynth;
+constexpr int kNumParams = kSlotBase + kNumSlots * kSlotStride;
+constexpr int pSlot (int slot, int field) noexcept { return kSlotBase + slot * kSlotStride + field; }   // field: 0 type, 1 on, 2+k param k
+constexpr int pSlotP (int slot, int k) noexcept { return pSlot (slot, 2 + k); }
+constexpr bool isSlotParam (int p) noexcept { return p >= kSlotBase && p < kNumParams; }
+constexpr int slotOfParam (int p) noexcept { return (p - kSlotBase) / kSlotStride; }
+constexpr int fieldOfParam (int p) noexcept { return (p - kSlotBase) % kSlotStride; }
+constexpr int lfoParam (int lfo, int k) noexcept { return P::L1Rate + lfo * 5 + k; }       // k: 0 rate, 1 shape, 2 sync, 3 div, 4 retrig
+
+// where a modulated parameter takes effect: per node, per voice, or once for everything (effects, sends)
+enum class Scope : uint8_t { None, Node, Voice, Global };
+
+// ---------------------------------------------------------------- modulation sources
+namespace Src { enum : int {
+    Field, NodeX, NodeY, NodeRnd, Hit,                       // swarm: one value per node
+    Env2, Env3, Lfo1, Lfo2, Lfo3,                            // shapes
+    Vel, Lift, Key, Press, Slide, Bend, NoteRnd,             // playing: one value per note
+    Wheel, Aftertouch, Expr, Mac1, Mac2, Mac3, Mac4,         // controllers: one value for everything
+    Count }; }
+enum class SrcKind : uint8_t { Node, Voice, Global, Lfo };
+inline SrcKind srcKind (int s) noexcept
+{
+    if (s <= Src::Hit) return SrcKind::Node;
+    if (s >= Src::Lfo1 && s <= Src::Lfo3) return SrcKind::Lfo;
+    if (s >= Src::Wheel) return SrcKind::Global;
+    return SrcKind::Voice;
+}
+// bipolar sources run -1..1 (their middle is "nothing"), the others 0..1
+inline bool srcBipolar (int s) noexcept
+{
+    return s == Src::NodeX || s == Src::NodeY || s == Src::NodeRnd || (s >= Src::Lfo1 && s <= Src::Lfo3)
+        || s == Src::Key || s == Src::Bend || s == Src::NoteRnd;
+}
+const char* srcId (int s);              // "field", "env2", ... (saved in presets)
+const char* srcLabel (int s);           // "field", "env 2", ...
+int srcFromId (const juce::String& id); // -1 if none
+// can this source move this target? (per-node sources only reach per-node targets, effects only take global sources)
+bool canLink (int src, Scope target) noexcept;
+
+// ---------------------------------------------------------------- small helpers
+inline float clamp01 (float x) noexcept { return x > 0.f ? (x < 1.f ? x : 1.f) : 0.f; }
+inline float clampf (float x, float lo, float hi) noexcept { return x < lo ? lo : (x > hi ? hi : x); }
+inline float lerpf (float a, float b, float t) noexcept { return a + (b - a) * t; }
+inline float semis (float s) noexcept { return std::exp2 (s * (1.f / 12.f)); }
+inline float midiHz (float n) noexcept { return 440.f * std::exp2 ((n - 69.f) * (1.f / 12.f)); }
+inline float dbGain (float db) noexcept { return db <= -99.f ? 0.f : std::pow (10.f, db * 0.05f); }
+
+// the prototype's mappings (knob 0..1 -> seconds / Hz)
+inline float tAtt (float v) noexcept { return 0.002f * std::pow (2000.f, v); }
+inline float tDec (float v) noexcept { return 0.01f * std::pow (500.f, v); }
+inline float tRel (float v) noexcept { return 0.01f * std::pow (1000.f, v); }
+inline float cutoffHz (float v) noexcept { return 20.f * std::pow (1000.f, v); }
+inline float lfoHz (float v) noexcept { return 0.02f * std::pow (1000.f, v); }
+inline float glideSec (float v) noexcept { return v * v * 2.f; }
+
+struct Rng
+{
+    uint32_t s = 0x9E3779B9u;
+    explicit Rng (uint32_t seed = 0x1234567u) noexcept { setSeed (seed); }
+    void setSeed (uint32_t seed) noexcept { s = seed ? seed : 0x9E3779B9u; }
+    inline uint32_t next() noexcept { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return s; }
+    inline float uni() noexcept { return (float) (next() >> 8) * (1.f / 16777216.f); }
+    inline float bi() noexcept { return uni() * 2.f - 1.f; }
+};
+inline uint32_t hash32 (uint32_t x) noexcept { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+
+// tempo divisions for sync (beats)
+inline const juce::StringArray& syncNames()
+{
+    static juce::StringArray n { "8 bars", "4 bars", "2 bars", "1 bar", "1/2", "1/2T", "1/2.", "1/4", "1/4T", "1/4.",
+                                 "1/8", "1/8T", "1/8.", "1/16", "1/16T", "1/16.", "1/32" };
+    return n;
+}
+inline double syncBeats (int i) noexcept
+{
+    static const double b[] = { 32, 16, 8, 4, 2, 4.0 / 3.0, 3, 1, 2.0 / 3.0, 1.5, 0.5, 1.0 / 3.0, 0.75, 0.25, 1.0 / 6.0, 0.375, 0.125 };
+    return b[juce::jlimit (0, 16, i)];
+}
+
+// the scales for snap = scale (semitones from the root)
+inline const juce::StringArray& scaleNames()
+{
+    static juce::StringArray n { "minor", "major", "dorian", "phrygian", "lydian", "mixolydian", "harmonic minor",
+                                 "pentatonic", "minor pentatonic", "whole tone", "chromatic" };
+    return n;
+}
+uint16_t scaleMask (int type) noexcept;   // bit k: semitone k is in the scale
+} // namespace mz

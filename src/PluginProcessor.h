@@ -1,0 +1,123 @@
+// majonez: the plugin. Parameters, state, presets, undo, A/B, MIDI learn, and the engine.
+#pragma once
+#include "engine/Engine.h"
+#include "engine/Params.h"
+#include "engine/Mod.h"
+
+namespace mz
+{
+struct PresetInfo
+{
+    juce::String name, category;
+    juce::File file;          // empty: a factory preset
+    int factoryIndex = -1;
+};
+
+class MajonezProcessor : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    MajonezProcessor();
+    ~MajonezProcessor() override;
+
+    // ---- juce::AudioProcessor
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "majonez"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 8.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return presetName; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // ---- parameters
+    juce::AudioProcessorValueTreeState apvts;
+    juce::RangedAudioParameter* param (int p) const noexcept { return params[(size_t) p]; }
+    float value (int p) const noexcept { return raw[(size_t) p]->load (std::memory_order_relaxed); }     // real value
+    float norm (int p) const noexcept { return params[(size_t) p]->getValue(); }
+    void setValue (int p, float realValue);                 // from the editor, as one gesture
+    void setNorm (int p, float n);
+    int slotType (int slot) const noexcept { return (int) value (pSlot (slot, 0)); }
+    float slotNorm (int slot, int k) const noexcept { return value (pSlotP (slot, k)); }
+    juce::String slotParamText (int slot, int k, float n) const;
+
+    // ---- effects (message thread)
+    void setSlotType (int slot, int type);                  // with the type's defaults; rain goes first in its chain
+    void clearSlot (int slot);
+    void moveSlot (int from, int to);                        // to any slot (another chain too); the rest shuffle along
+    int rainSlot() const;                                    // -1 if none
+
+    // ---- modulation (message thread)
+    std::vector<Link> links;
+    int findLink (int src, int target) const;
+    int addLink (int src, int target);                       // returns its index (or the one that was there)
+    void removeLink (int index);
+    void linksChanged();                                     // publish to the engine (call after editing links[])
+    std::atomic<int> linksVersion { 0 };
+
+    // ---- presets
+    std::vector<PresetInfo> presets;                         // factory then yours
+    juce::String presetName { "init" };
+    int presetIndex = 0;
+    void scanPresets();
+    void loadPreset (int index);
+    bool savePreset (const juce::String& name, const juce::String& category);
+    void initSound();
+    static juce::File presetDir();
+
+    // ---- undo, A / B
+    void undo();
+    void redo();
+    bool canUndo() const { return ! undoStack.empty(); }
+    bool canRedo() const { return ! redoStack.empty(); }
+    void selectAB (int which);                               // 0 A, 1 B
+    int abNow = 0;
+
+    // ---- MIDI learn
+    std::array<std::atomic<int>, 128> ccMap;                 // cc -> parameter (-1 none)
+    std::atomic<int> learning { -1 };                        // the parameter waiting for a controller
+    std::atomic<int> learnedCc { -1 };                       // set when one was caught (the editor shows it)
+    int ccFor (int p) const;
+    void forgetCc (int p);
+
+    // ---- settings
+    int quality = 1;                                         // 0 eco, 1 normal, 2 high
+    float uiScale = 1.f;
+    uint32_t seed = 427;
+    void setQuality (int q) { quality = juce::jlimit (0, 2, q); engine.setQuality (quality); }
+
+    // ---- what the editor plays
+    juce::MidiKeyboardState keyboard;
+    std::atomic<float> stripWheel { -1.f }, stripBend { -1.f };   // the on-screen wheels (-1: not moved)
+    Engine engine;
+
+    // the whole sound as a tree (parameters and links), for presets, undo and A / B
+    juce::ValueTree captureSound() const;
+    void applySound (const juce::ValueTree& t);
+private:
+    std::array<juce::RangedAudioParameter*, kNumParams> params {};
+    std::array<std::atomic<float>*, kNumParams> raw {};
+    juce::MidiBuffer chunkMidi;
+    float lastWheel = -1.f, lastBend = -1.f;
+    // undo
+    std::vector<juce::ValueTree> undoStack, redoStack;
+    juce::ValueTree current;
+    juce::String currentSig;
+    bool applying = false;
+    std::array<juce::ValueTree, 2> ab;
+    juce::String signature (const juce::ValueTree& t) const;
+    void timerCallback() override;
+    static juce::AudioProcessorValueTreeState::ParameterLayout layout (MajonezProcessor& self);
+    juce::ValueTree linksToTree() const;
+    void linksFromTree (const juce::ValueTree& t);
+};
+} // namespace mz

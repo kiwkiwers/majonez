@@ -1,0 +1,55 @@
+// majonez: everything that makes sound, in the order it happens: notes -> voices -> main chain -> sends -> volume -> limiter.
+#pragma once
+#include "Synth.h"
+#include "Rack.h"
+#include "Rain.h"
+
+namespace mz
+{
+struct HostInfo { double bpm = 120.0, ppq = 0.0; bool playing = false; };
+
+class Engine
+{
+public:
+    Engine();
+    ~Engine();
+    // the host parameters (real values), one per parameter index
+    void attach (const std::array<std::atomic<float>*, kNumParams>& raw) { params = raw; }
+    void prepare (double sampleRate, int maxBlock);
+    void process (float* L, float* R, int n, const juce::MidiBuffer& midi, const HostInfo& host) noexcept;
+    void setQuality (int q) noexcept { quality.store (q); }        // 0 eco, 1 normal, 2 high
+    void setOffline (bool o) noexcept { offline.store (o); }
+
+    // message thread
+    void syncSlots();                                               // makes units for slots whose type changed
+    void permuteSlots (const std::array<int, kNumSlots>& from) { rack.permute (from); }
+    TripleBuffer<LinkSet> links;                                    // publish a new set: links.back() = ..., links.publish()
+
+    Synth synth;
+    RainHub rain;
+    Rack rack;
+    double sampleRate() const noexcept { return sr; }
+    int maxBlockSize() const noexcept { return maxBlock; }
+
+    // the editor
+    std::atomic<float> peakL { 0.f }, peakR { 0.f }, cpu { 0.f }, limiterGr { 0.f };
+    std::array<std::atomic<float>, kNumSlots * kSlotParams> uiSlotNorm {};   // the effect settings with modulation
+    std::atomic<int> uiQualityNow { 1 };
+private:
+    std::array<std::atomic<float>*, kNumParams> params {};
+    std::array<float, kNumParams> real {}, norm {};
+    std::array<std::array<float, kSlotParams>, kNumSlots> slotNorm {};
+    std::vector<float> aL, aR, bL, bR;
+    std::unique_ptr<chimera::LimiterFX> limiter;
+    double sr = 48000.0;
+    int maxBlock = 512;
+    long long clock = 0;
+    std::atomic<int> quality { 1 };
+    std::atomic<bool> offline { false };
+    int qualityNow = -1;
+    float masterS = -1.f, sendAS = -1.f, sendBS = -1.f, retAS = -1.f, retBS = -1.f;
+    // which parameters each effect type has to force on a send (its own mix all the way wet)
+    std::array<std::vector<std::pair<int, float>>, 32> forced;
+    void readParams() noexcept;
+};
+} // namespace mz

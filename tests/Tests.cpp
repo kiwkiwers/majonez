@@ -1,0 +1,231 @@
+// majonez: the plugin as a host would use it, offline. Every preset plays; the state survives a save and a load;
+// undo undoes; and the window is drawn to PNG files to look at.
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "fx/FXTypes.h"
+
+using namespace mz;
+
+namespace
+{
+int fails = 0;
+void check (bool ok, const juce::String& what)
+{
+    std::printf ("%s  %s\n", ok ? "ok  " : "FAIL", what.toRawUTF8());
+    if (! ok) ++fails;
+}
+
+struct Play
+{
+    MajonezProcessor& p;
+    double sr = 48000.0;
+    int block = 256;
+    float peak = 0.f;
+    bool finite = true;
+    double busy = 0.0, seconds = 0.0;
+    void run (double secs, std::function<void (juce::MidiBuffer&, int pos)> notes)
+    {
+        juce::AudioBuffer<float> buf (2, block);
+        const int total = (int) (secs * sr);
+        for (int pos = 0; pos < total; pos += block)
+        {
+            juce::MidiBuffer m;
+            if (notes) notes (m, pos);
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            p.processBlock (buf, m);
+            busy += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < block; ++i)
+                {
+                    const float x = buf.getSample (c, i);
+                    if (! std::isfinite (x)) finite = false;
+                    peak = std::max (peak, std::abs (x));
+                }
+        }
+        seconds += secs;
+    }
+};
+
+std::function<void (juce::MidiBuffer&, int)> chord (std::initializer_list<int> ns, double on, double off)
+{
+    std::vector<int> v (ns);
+    return [v, on, off] (juce::MidiBuffer& m, int pos) {
+        const int a = (int) (on * 48000.0), b = (int) (off * 48000.0);
+        for (int n : v)
+        {
+            if (a >= pos && a < pos + 256) m.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100), a - pos);
+            if (b >= pos && b < pos + 256) m.addEvent (juce::MidiMessage::noteOff (1, n), b - pos);
+        }
+    };
+}
+
+void shot (juce::Component& c, const juce::File& f)
+{
+    auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.f);
+    f.deleteFile();
+    juce::FileOutputStream os (f);
+    juce::PNGImageFormat png;
+    png.writeImageToStream (img, os);
+}
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    const juce::File out = argc > 1 ? juce::File (argv[1]) : juce::File::getCurrentWorkingDirectory().getChildFile ("test-out");
+    out.createDirectory();
+
+    // ---- every preset plays
+    {
+        MajonezProcessor p;
+        p.setRateAndBufferSizeDetails (48000.0, 256);
+        p.prepareToPlay (48000.0, 256);
+        for (int i = 0; i < (int) p.presets.size(); ++i)
+        {
+            p.loadPreset (i);
+            p.engine.syncSlots();
+            Play pl { p };
+            pl.run (3.0, chord ({ 48, 55, 60, 64 }, 0.05, 2.0));
+            check (pl.finite && pl.peak > 1e-3f && pl.peak < 4.f,
+                   "preset " + p.presets[(size_t) i].name + juce::String::formatted (": peak %.3f, cpu %.1f%%", pl.peak, pl.busy / pl.seconds * 100.0));
+        }
+    }
+    // ---- the state comes back as it was
+    {
+        MajonezProcessor a;
+        a.loadPreset (1);
+        a.setValue (P::Cutoff, 0.31f);
+        a.setValue (P::Nodes, 17.f);
+        a.setSlotType (kMainSlots + 1, chimera::FXKorale);
+        const int li = a.addLink (Src::Mac2, P::Fold);
+        a.links[(size_t) li].lo = -0.15f; a.links[(size_t) li].hi = 0.4f; a.links[(size_t) li].setCurve (CurveKind::S);
+        a.links[(size_t) li].curve[10] = 0.77f; a.links[(size_t) li].kind = CurveKind::Custom;
+        a.linksChanged();
+        a.ccMap[74].store (P::Res);
+        juce::MemoryBlock mb;
+        a.getStateInformation (mb);
+        MajonezProcessor b;
+        b.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (a.captureSound().isEquivalentTo (b.captureSound()), "state: the sound comes back the same");
+        check (b.ccMap[74].load() == P::Res, "state: MIDI learn comes back");
+        const int bi = b.findLink (Src::Mac2, P::Fold);
+        check (bi >= 0 && std::abs (b.links[(size_t) bi].curve[10] - 0.77f) < 1e-3f && b.links[(size_t) bi].kind == CurveKind::Custom, "state: a drawn curve comes back");
+    }
+    // ---- undo, redo, A / B
+    {
+        MajonezProcessor p;
+        const float before = p.value (P::Chaos);
+        p.setValue (P::Chaos, 0.9f);
+        p.undo();
+        check (std::abs (p.value (P::Chaos) - before) < 1e-4f, "undo puts chaos back");
+        p.redo();
+        check (std::abs (p.value (P::Chaos) - 0.9f) < 1e-4f, "redo does it again");
+        p.selectAB (1);
+        p.setValue (P::Chaos, 0.1f);
+        p.selectAB (0);
+        check (std::abs (p.value (P::Chaos) - 0.9f) < 1e-4f, "A keeps its sound");
+        p.selectAB (1);
+        check (std::abs (p.value (P::Chaos) - 0.1f) < 1e-4f, "B keeps its sound");
+    }
+    // ---- moving effects keeps their settings and links
+    {
+        MajonezProcessor p;
+        p.initSound();
+        p.setSlotType (0, chimera::FXDelay);
+        p.setSlotType (1, chimera::FXTape);
+        p.setNorm (pSlotP (0, chimera::DlyP::Fb), 0.77f);
+        p.addLink (Src::Lfo1, pSlotP (0, chimera::DlyP::Fb));
+        p.moveSlot (0, 1);
+        check (p.slotType (1) == chimera::FXDelay && p.slotType (0) == chimera::FXTape, "move: the delay went after the tape");
+        check (std::abs (p.value (pSlotP (1, chimera::DlyP::Fb)) - 0.77f) < 1e-3f, "move: its feedback came along");
+        check (p.findLink (Src::Lfo1, pSlotP (1, chimera::DlyP::Fb)) >= 0, "move: its link came along");
+        p.setSlotType (2, chimera::FXRain);
+        check (p.slotType (0) == chimera::FXRain, "rain goes first in its chain");
+    }
+    // ---- MPE, mono, legato play
+    {
+        MajonezProcessor p;
+        p.setRateAndBufferSizeDetails (48000.0, 256);
+        p.prepareToPlay (48000.0, 256);
+        p.setValue (P::Mpe, 1.f);
+        Play pl { p };
+        pl.run (2.0, [] (juce::MidiBuffer& m, int pos) {
+            if (pos == 0) for (int ch = 2; ch <= 4; ++ch) m.addEvent (juce::MidiMessage::noteOn (ch, 50 + ch * 4, (juce::uint8) 90), 10);
+            if (pos > 4800 && pos < 48000) for (int ch = 2; ch <= 4; ++ch) { m.addEvent (juce::MidiMessage::pitchWheel (ch, 8192 + (pos / 64) % 3000), 0); m.addEvent (juce::MidiMessage::channelPressureChange (ch, (pos / 512) % 127), 5); }
+            if (pos == 72192) for (int ch = 2; ch <= 4; ++ch) m.addEvent (juce::MidiMessage::noteOff (ch, 50 + ch * 4), 0);
+        });
+        check (pl.finite && pl.peak > 1e-3f, "mpe plays");
+        p.setValue (P::Mpe, 0.f);
+        p.setValue (P::Mode, 2.f);
+        p.setValue (P::Glide, 0.3f);
+        Play pl2 { p };
+        pl2.run (2.0, [] (juce::MidiBuffer& m, int pos) {
+            const int notes[] = { 48, 52, 55, 60 };
+            for (int i = 0; i < 4; ++i)
+            {
+                const int on = 2400 + i * 9600, off = on + 12000;
+                if (on >= pos && on < pos + 256) m.addEvent (juce::MidiMessage::noteOn (1, notes[i], (juce::uint8) 100), on - pos);
+                if (off >= pos && off < pos + 256) m.addEvent (juce::MidiMessage::noteOff (1, notes[i]), off - pos);
+            }
+        });
+        check (pl2.finite && pl2.peak > 1e-3f, "legato with glide plays");
+    }
+    // ---- the window
+    if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty())
+    {
+        MajonezProcessor p;
+        p.setRateAndBufferSizeDetails (48000.0, 256);
+        p.prepareToPlay (48000.0, 256);
+        p.loadPreset (1);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        auto* e = dynamic_cast<MajonezEditor*> (ed.get());
+        if (e != nullptr)
+        {
+            e->setScale (1.f);
+            Play pl { p };
+            auto drive = [&] (double secs, std::function<void (juce::MidiBuffer&, int)> notes) {
+                const int frames = (int) (secs * 60.0);
+                for (int f = 0; f < frames; ++f)
+                {
+                    pl.run (1.0 / 60.0, notes);
+                    e->tickForTests();
+                }
+            };
+            drive (0.5, {});
+            shot (*e, out.getChildFile ("01 sound idle.png"));
+            drive (1.2, chord ({ 48, 55, 60, 64 }, 0.01, 30.0));
+            shot (*e, out.getChildFile ("02 sound playing.png"));
+            e->selectSource (Src::Field);
+            drive (0.3, {});
+            shot (*e, out.getChildFile ("03 mod editor field.png"));
+            e->selectSource (Src::Lfo1);
+            drive (0.3, {});
+            shot (*e, out.getChildFile ("04 mod editor lfo.png"));
+            e->selectSource (-1);
+            e->showPageForTests (true, 0);
+            drive (1.0, {});
+            shot (*e, out.getChildFile ("05 effects rain.png"));
+            e->showPageForTests (true, 1);
+            drive (0.5, {});
+            shot (*e, out.getChildFile ("06 effects tape.png"));
+            e->showPageForTests (true, kMainSlots);
+            drive (0.5, {});
+            shot (*e, out.getChildFile ("07 effects delay send.png"));
+            e->showPageForTests (false, 0);
+            e->openPopoverForTests (0);
+            drive (0.2, {});
+            shot (*e, out.getChildFile ("08 presets.png"));
+            e->openPopoverForTests (1);
+            drive (0.2, {});
+            shot (*e, out.getChildFile ("09 settings.png"));
+            e->openPopoverForTests (-1);
+            e->setScale (1.5f);
+            drive (0.2, {});
+            shot (*e, out.getChildFile ("10 scaled 150.png"));
+            check (true, "window drawn (see the PNG files)");
+        }
+        else check (false, "the editor opens");
+    }
+    std::printf (fails == 0 ? "\nall passed\n" : "\n%d FAILED\n", fails);
+    return fails == 0 ? 0 : 1;
+}

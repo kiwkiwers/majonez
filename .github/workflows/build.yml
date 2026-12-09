@@ -1,0 +1,46 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache the dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DMAJONEZ_TESTS=ON
+
+      - name: Build the plugin
+        run: cmake --build build --config Release --target majonez_VST3 --parallel
+
+      - name: Build the tests
+        run: cmake --build build --config Release --target majonez_tests --parallel
+
+      - name: Test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path test-out | Out-Null
+          & "build/majonez_tests_artefacts/Release/majonez_tests.exe" test-out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: majonez-vst3-windows
+          path: build/majonez_artefacts/Release/VST3/
+
+      - name: Upload what the tests drew
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-pictures
+          path: test-out/
