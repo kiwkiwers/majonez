@@ -15,7 +15,7 @@ public:
     void prepare (double sampleRate);
     // audio thread: the voices record into these while a rain effect is in a chain
     int begin (int note, float vel) noexcept;          // -1: no rain, nothing recorded
-    void write (int cap, const float* mono, int n) noexcept;
+    bool write (int cap, const float* mono, int n) noexcept;   // false: this recording is over (full), let it go
     void end (int cap) noexcept;
     struct Capture
     {

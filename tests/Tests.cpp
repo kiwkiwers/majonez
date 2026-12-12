@@ -6,6 +6,14 @@
 
 using namespace mz;
 
+bool stressThreads (double seconds, int cores);
+bool fuzzSettings (double secondsPerRate, int cores);
+bool sameOnAllCores();
+bool effectsHold (int trials);
+void coreSpeed();
+bool stealingIsSmooth();
+bool editorWhilePlaying (double seconds);
+
 namespace
 {
 int fails = 0;
@@ -74,6 +82,21 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     const juce::File out = argc > 1 ? juce::File (argv[1]) : juce::File::getCurrentWorkingDirectory().getChildFile ("test-out");
     out.createDirectory();
+
+    // MAJONEZ_ONLY=fuzz:<cores> or threads:<cores>: just that, for chasing a bug
+    const auto only = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_ONLY", {});
+    if (only.isNotEmpty())
+    {
+        const int c = only.fromFirstOccurrenceOf (":", false, false).getIntValue();
+        const double secs = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_SECS", "4").getDoubleValue();
+        if (only.startsWith ("fuzz")) return fuzzSettings (secs, juce::jmax (1, c)) ? 0 : 1;
+        if (only.startsWith ("threads")) return stressThreads (secs, juce::jmax (1, c)) ? 0 : 1;
+        if (only.startsWith ("same")) return sameOnAllCores() ? 0 : 1;
+        if (only.startsWith ("effects")) return effectsHold (juce::jmax (3, c)) ? 0 : 1;
+        if (only.startsWith ("speed")) { coreSpeed(); return 0; }
+        if (only.startsWith ("steal")) return stealingIsSmooth() ? 0 : 1;
+        if (only.startsWith ("window")) return editorWhilePlaying (secs) ? 0 : 1;
+    }
 
     // ---- every preset plays
     {
@@ -169,6 +192,18 @@ int main (int argc, char** argv)
             }
         });
         check (pl2.finite && pl2.peak > 1e-3f, "legato with glide plays");
+    }
+    // ---- rough handling: two threads at once, random settings, every sample rate, one core and many
+    {
+        const bool longRun = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_LONG", {}).isNotEmpty();
+        if (! sameOnAllCores()) ++fails;
+        coreSpeed();
+        if (! stealingIsSmooth()) ++fails;
+        if (! stressThreads (longRun ? 60.0 : 8.0, 4)) ++fails;
+        if (! stressThreads (longRun ? 20.0 : 3.0, 1)) ++fails;
+        if (! fuzzSettings (longRun ? 30.0 : 4.0, 3)) ++fails;
+        if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty() && ! editorWhilePlaying (longRun ? 30.0 : 4.0)) ++fails;
+        if (! effectsHold (longRun ? 60 : 12)) ++fails;
     }
     // ---- the window
     if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty())

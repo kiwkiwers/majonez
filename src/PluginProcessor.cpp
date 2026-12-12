@@ -103,6 +103,7 @@ bool MajonezProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 void MajonezProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, juce::jmin (samplesPerBlock, 2048));
+    setCores (cores);
     chunkMidi.ensureSize (4096);
     keyboard.reset();
 }
@@ -156,6 +157,12 @@ void MajonezProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         engine.process (L + pos, R + pos, len, chunkMidi, hc);
     }
     midi.clear();
+}
+
+void MajonezProcessor::setCores (int c)
+{
+    cores = juce::jlimit (0, Workers::kMaxWorkers + 1, c);
+    engine.workers.setHelpers (cores == 0 ? Workers::autoHelpers() : cores - 1);
 }
 
 // ---------------------------------------------------------------- editing from the editor
@@ -443,6 +450,7 @@ void MajonezProcessor::getStateInformation (juce::MemoryBlock& dest)
     st.appendChild (midi, nullptr);
     juce::ValueTree s ("settings");
     s.setProperty ("quality", quality, nullptr);
+    s.setProperty ("cores", cores, nullptr);
     s.setProperty ("scale", uiScale, nullptr);
     s.setProperty ("seed", (int) seed, nullptr);
     s.setProperty ("preset", presetName, nullptr);
@@ -465,6 +473,8 @@ void MajonezProcessor::setStateInformation (const void* data, int size)
     }
     const auto s = st.getChildWithName ("settings");
     setQuality ((int) s.getProperty ("quality", 1));
+    const int c = (int) s.getProperty ("cores", 0);
+    if (c != cores) setCores (c);
     uiScale = juce::jlimit (0.75f, 2.f, (float) s.getProperty ("scale", 1.f));
     seed = (uint32_t) (int) s.getProperty ("seed", 427);
     presetName = s.getProperty ("preset", "init").toString();

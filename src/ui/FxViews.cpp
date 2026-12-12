@@ -367,11 +367,13 @@ void SkyView::paint (juce::Graphics& g)
     const double now = host.now();
     juce::Path clip; clip.addRoundedRectangle (getLocalBounds().toFloat(), 10.f);
     g.reduceClipRegion (clip);
-    if (! bg.isValid())
+    const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
+    if (! bg.isValid() || std::abs (sc - bgScale) > 0.01f || bg.getWidth() != std::max (1, (int) (w * sc)) || bg.getHeight() != std::max (1, (int) (h * sc)))
     {
-        bg = juce::Image (juce::Image::ARGB, (int) w * 2, (int) h * 2, true);
+        bgScale = sc;
+        bg = juce::Image (juce::Image::ARGB, std::max (1, (int) (w * sc)), std::max (1, (int) (h * sc)), true);
         juce::Graphics q (bg);
-        q.addTransform (juce::AffineTransform::scale (2.f));
+        q.addTransform (juce::AffineTransform::scale (sc));
         juce::ColourGradient gr (Pl.sky0, 0.f, 0.f, Pl.sky2, 0.f, h, false);
         gr.addColour (0.7, Pl.sky1);
         q.setGradientFill (gr); q.fillRect (0.f, 0.f, w, h);

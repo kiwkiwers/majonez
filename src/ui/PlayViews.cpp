@@ -129,7 +129,7 @@ void Keys::tick()
     for (const auto& vv : v.voices) if (vv.note >= 0 && ! vv.released) now[(size_t) vv.note] = true;
     for (int n = 0; n < 128; ++n)
     {
-        if (now[(size_t) n] && ! soundingPrev[(size_t) n]) flash[(size_t) n] = 1.f;
+        if ((now[(size_t) n] && ! soundingPrev[(size_t) n]) || pressed[(size_t) n].exchange (false, std::memory_order_relaxed)) flash[(size_t) n] = 1.f;
         soundingPrev[(size_t) n] = now[(size_t) n];
         flash[(size_t) n] *= 0.9f;
     }

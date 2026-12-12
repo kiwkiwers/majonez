@@ -84,6 +84,8 @@ Voice::~Voice() = default;
 
 void Voice::prepare (float srInt)
 {
+    // the filters' pitch table fills itself on first use, unguarded: fill it here, before voices run on several cores
+    (void) sf::detail::BasicTuningProvider::twoToThe (0.f);
     L->resetFilters (srInt, kCtl);
     lastFType = lastFSub = -1;
     active = false;
@@ -100,23 +102,31 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
     lift = 0.f; bend = 0.f; pressure = 0.f; slideV = 0.f;
     if (! s.legato || ! active)
     {
-        sw.init (s.seed);
         hit.fill (0.f); hitAtt.fill (0.f);
-        for (int i = 0; i < kMaxLanes; ++i)
+        // a voice taken from a sounding note keeps its oscillators, levels, filters and swarm running (the swarm as in
+        // legato: a new swarm would jump every node's place in the wavetable), and moves to the new note over the
+        // first block. Cut to silence and restarted, it clicked
+        const bool stolen = active && amp.v > 1.0e-4f;
+        if (! stolen) sw.init (s.seed);
+        if (! stolen)
         {
-            const float p0 = i < kMaxNodes ? sw.n[(size_t) i].phase0 : 0.f;
-            L->phase[i] = p0; L->mph[i] = p0; L->inc[i] = L->minc[i] = 0.f;
-            L->pm[i] = L->dpm[i] = L->net[i] = L->dnet[i] = 0.f;
-            L->fg[i] = 1.f; L->dfg[i] = 0.f; L->fmix[i] = L->dfmix[i] = 0.f;
-            L->gl[i] = L->gr[i] = L->dgl[i] = L->dgr[i] = 0.f;
-            L->x1[i] = 0.f; L->c1[i] = 1.f; L->wf[i] = 0.f;
-            L->outA[i] = L->outB[i] = 0.f;
-            L->nb[i] = i;
-            L->ta[i] = L->tb[i] = Wavetable::get().table (0, 0);
-            L->pitchOff[i] = 0.f; L->level[i] = 0.f;
+            for (int i = 0; i < kMaxLanes; ++i)
+            {
+                const float p0 = i < kMaxNodes ? sw.n[(size_t) i].phase0 : 0.f;
+                L->phase[i] = p0; L->mph[i] = p0; L->inc[i] = L->minc[i] = 0.f;
+                L->pm[i] = L->dpm[i] = L->net[i] = L->dnet[i] = 0.f;
+                L->fg[i] = 1.f; L->dfg[i] = 0.f; L->fmix[i] = L->dfmix[i] = 0.f;
+                L->gl[i] = L->gr[i] = L->dgl[i] = L->dgr[i] = 0.f;
+                L->x1[i] = 0.f; L->c1[i] = 1.f; L->wf[i] = 0.f;
+                L->outA[i] = L->outB[i] = 0.f;
+                L->ta[i] = L->tb[i] = Wavetable::get().table (0, 0);
+                L->pitchOff[i] = 0.f; L->level[i] = 0.f;
+            }
+            lastFType = lastFSub = -1;    // the filters start clean
+            amp.v = 0.f;
         }
-        lastFType = lastFSub = -1;        // the filters start clean
-        if (! active) amp.v = 0.f;        // a stolen voice starts from where it was
+        for (int i = 0; i < kMaxLanes; ++i) L->nb[i] = i;
+        jump = ! stolen;
         env2.v = env3.v = 0.f;
         spinA = c.spinA;
         fresh = true;
@@ -352,7 +362,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     float sumsq = 0.f;
     for (int i = 0; i < N; ++i) { const float fgn = lerpf (1.f, sw.n[(size_t) i].w, focus) + 1e-3f; sumsq += fgn * fgn; }
     const float normT = 1.f / std::sqrt (std::max (sumsq, 0.01f));
-    gainNorm = fresh ? normT : gainNorm + (normT - gainNorm) * 0.35f;
+    gainNorm = jump ? normT : gainNorm + (normT - gainNorm) * 0.35f;
     const float voiceGain = (ending ? 0.f : amp.v) * velGain * 0.5f;
     const float sus = V (P::Sus);
     const float invNS = 1.f / (float) nS;
@@ -392,24 +402,24 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         L->tb[i] = wt.table (wa + 1, mip);
         const float fmA = node (tFm);
         const float pmT = fmA * fmA * 1.2f * std::min (1.f, 2500.f / hz);
-        L->dpm[i] = fresh ? 0.f : (pmT - L->pm[i]) * invNS;
-        if (fresh) L->pm[i] = pmT;
+        L->dpm[i] = jump ? 0.f : (pmT - L->pm[i]) * invNS;
+        if (jump) L->pm[i] = pmT;
         L->minc[i] = std::min (0.49f, hz * real (P::Ratio, node (tRatio)) / c.srInt);
         const float netT = isAnchor ? 0.f : node (tNet);
-        L->dnet[i] = fresh ? 0.f : (netT - L->net[i]) * invNS;
-        if (fresh) L->net[i] = netT;
+        L->dnet[i] = jump ? 0.f : (netT - L->net[i]) * invNS;
+        if (jump) L->net[i] = netT;
         const float fo = node (tFold);
         const float fgT = 1.5707963f * (1.f + 7.f * fo), fmT = std::min (1.f, fo * 4.f);
-        L->dfg[i] = fresh ? 0.f : (fgT - L->fg[i]) * invNS;
-        L->dfmix[i] = fresh ? 0.f : (fmT - L->fmix[i]) * invNS;
-        if (fresh) { L->fg[i] = fgT; L->fmix[i] = fmT; }
+        L->dfg[i] = jump ? 0.f : (fgT - L->fg[i]) * invNS;
+        L->dfmix[i] = jump ? 0.f : (fmT - L->fmix[i]) * invNS;
+        if (jump) { L->fg[i] = fgT; L->fmix[i] = fmT; }
         // the filter
         if (L->fn != nullptr)
         {
             const int g = i >> 2, lane = i & 3;
             const float fc = std::min (cutoffHz (node (tCut)), nyq);
             auto& cm = L->cm[i];
-            if (! fresh) cm.updateCoefficients (L->fs[g], lane);
+            if (! jump) cm.updateCoefficients (L->fs[g], lane);
             cm.MakeCoeffs (12.f * std::log2 (fc / 440.f), clamp01 (node (tRes)) * 0.98f, (sf::FilterType) c.fType, (sf::FilterSubType) c.fSub, nullptr, false);
             cm.updateState (L->fs[g], lane);
         }
@@ -428,6 +438,21 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         const float gT = lvl * voiceGain;
         L->dgl[i] = (gT * std::cos (th) - L->gl[i]) * invNS;
         L->dgr[i] = (gT * std::sin (th) - L->gr[i]) * invNS;
+    }
+
+    // the spare lanes of the last group run too (four at a time): give their filters the settings of the last
+    // real lane, standing still. Left alone they would keep the slope of an old block forever (or start from
+    // all-zero settings, which some filters divide by), and a not-a-number times a gain of 0 is still one.
+    if (L->fn != nullptr && (lanes & 3) != 0)
+    {
+        auto& f = L->fs[groups - 1];
+        const int from = (lanes - 1) & 3;
+        for (int k = 0; k < sf::n_cm_coeffs; ++k)
+        {
+            float* cc = reinterpret_cast<float*> (&f.C[k]);
+            float* dc = reinterpret_cast<float*> (&f.dC[k]);
+            for (int j = lanes & 3; j < 4; ++j) { cc[j] = cc[from]; dc[j] = 0.f; }
+        }
     }
 
     // ---------------------------------------------------------------- audio
@@ -456,7 +481,9 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         {
             const int b = g * 4;
             // the fm modulator
-            const __m128 nbv = _mm_set_ps (prev[L->nb[b + 3]], prev[L->nb[b + 2]], prev[L->nb[b + 1]], prev[L->nb[b]]);
+            // (a ringing filter can put out more than 1: kept within, or two neighbours could feed each other without end)
+            const __m128 nbv = _mm_max_ps (_mm_set1_ps (-1.f), _mm_min_ps (one,
+                _mm_set_ps (prev[L->nb[b + 3]], prev[L->nb[b + 2]], prev[L->nb[b + 1]], prev[L->nb[b]])));
             const __m128 net = _mm_load_ps (L->net + b);
             __m128 ph = _mm_load_ps (L->phase + b);
             __m128 pm = _mm_setzero_ps();
@@ -535,10 +562,11 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
             for (int k = 0; k < c.os; ++k) m += vL[s * c.os + k] + vR[s * c.os + k];
             mono[s] = m * (0.5f / (float) c.os) / std::max (0.05f, velGain);
         }
-        c.rain->write (cap, mono, c.m);
+        // a full recording is let go: its place may go to another note, which this voice must not write into
+        if (! c.rain->write (cap, mono, c.m)) cap = -1;
     }
 
-    fresh = false;
+    fresh = jump = false;
     ++block;
     age += dt;
     if (released) relAge += dt;

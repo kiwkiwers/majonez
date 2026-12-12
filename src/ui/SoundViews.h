@@ -36,6 +36,7 @@ public:
 private:
     static constexpr float kR = 150.f;
     juce::Image bg;
+    float bgScale = 0.f;                    // the pixel scale the background was drawn at (the window's size can change it)
     Swarm idle;
     double lastT = 0.0;
     float idleTime = 0.f;

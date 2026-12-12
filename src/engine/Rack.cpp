@@ -150,6 +150,13 @@ void Rack::clearTails() noexcept
     for (auto* u : active) if (u != nullptr) u->reset();
 }
 
+static bool finiteAll (const float* a, const float* b, int n) noexcept
+{
+    float z = 0.f;
+    for (int i = 0; i < n; ++i) z += a[i] * 0.f + b[i] * 0.f;   // stays 0 unless something is inf or NaN
+    return z == 0.f;
+}
+
 void Rack::processChain (int chain, float* L, float* R, int n, const SlotIn* slots, const chimera::FXInfo& info) noexcept
 {
     if ((int) dryL.size() < 2048) return;
@@ -181,10 +188,12 @@ void Rack::processChain (int chain, float* L, float* R, int n, const SlotIn* slo
             const float ws = wet[(size_t) s];
             const bool settled = ws == (si.on ? 1.f : 0.f);
             if (inPk < kQuiet && settled && quietFor[(size_t) s] >= u->sleepAfter (fp)) { ++asleep; continue; }
+            const bool inFinite = finiteAll (l, r, c);
             bool tr = trailing[(size_t) s];
             chimera::runSlot (u, wet[(size_t) s], tr, l, r, c, fp, ci, si.on, dryL.data(), dryR.data());
             trailing[(size_t) s] = tr;
             const float outPk = peakOf (l, r);
+            if (inFinite && ! finiteAll (l, r, c)) badType.store (si.type, std::memory_order_relaxed);
             quietFor[(size_t) s] = inPk < kQuiet && outPk < kQuiet ? quietFor[(size_t) s] + (double) c / ci.sr : 0.0;
         }
         sleeping.fetch_add (asleep, std::memory_order_relaxed);

@@ -1,0 +1,413 @@
+// majonez: rough handling. The audio runs on its own thread while another thread does what you would do with the
+// window open (presets, effects, links, undo, A / B, saving); and every setting is thrown about at random while it
+// plays, at many sample rates and block sizes.
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "fx/FXTypes.h"
+#include "fx/Effects.h"
+#include <thread>
+#if defined (__linux__)
+ #include <fenv.h>
+#endif
+
+using namespace mz;
+
+namespace
+{
+void randomNotes (juce::Random& r, juce::MidiBuffer& m, int n, std::array<bool, 128>& on, bool mpe)
+{
+    const int events = r.nextInt (4);
+    for (int e = 0; e < events; ++e)
+    {
+        const int t = r.nextInt (std::max (1, n));
+        const int note = 30 + r.nextInt (70);
+        const int ch = mpe ? 2 + r.nextInt (6) : 1;
+        if (on[(size_t) note] && r.nextBool()) { m.addEvent (juce::MidiMessage::noteOff (ch, note, (juce::uint8) r.nextInt (128)), t); on[(size_t) note] = false; }
+        else if (! on[(size_t) note]) { m.addEvent (juce::MidiMessage::noteOn (ch, note, (juce::uint8) (1 + r.nextInt (127))), t); on[(size_t) note] = true; }
+        switch (r.nextInt (8))
+        {
+            case 0: m.addEvent (juce::MidiMessage::controllerEvent (ch, 1, r.nextInt (128)), t); break;
+            case 1: m.addEvent (juce::MidiMessage::pitchWheel (ch, r.nextInt (16384)), t); break;
+            case 2: m.addEvent (juce::MidiMessage::channelPressureChange (ch, r.nextInt (128)), t); break;
+            case 3: m.addEvent (juce::MidiMessage::controllerEvent (ch, 64, r.nextBool() ? 127 : 0), t); break;
+            case 4: m.addEvent (juce::MidiMessage::controllerEvent (ch, 74, r.nextInt (128)), t); break;
+            case 5: m.addEvent (juce::MidiMessage::aftertouchChange (ch, note, r.nextInt (128)), t); break;
+            default: break;
+        }
+    }
+    if (r.nextInt (400) == 0) { m.addEvent (juce::MidiMessage::allNotesOff (1), 0); on.fill (false); }
+}
+
+const int kOffered[] = { chimera::FXRain, chimera::FXAmbient, chimera::FXSpring, chimera::FXTape, chimera::FXChorus, chimera::FXStereo, chimera::FXIR,
+                         chimera::FXComp, chimera::FXDrive, chimera::FXDelay, chimera::FXSwamp, chimera::FXOver, chimera::FXJurand, chimera::FXGon, chimera::FXKorale };
+}
+
+// both threads at once; returns false if anything went wrong
+bool stressThreads (double seconds, int cores)
+{
+    MajonezProcessor p;
+    p.setRateAndBufferSizeDetails (48000.0, 256);
+    p.prepareToPlay (48000.0, 256);
+    p.setCores (cores);
+    std::atomic<bool> stop { false };
+    std::atomic<float> peak { 0.f };
+    std::atomic<bool> finite { true };
+    std::atomic<long long> blocks { 0 };
+    std::thread audio ([&] {
+        juce::Random r (7);
+        juce::AudioBuffer<float> buf (2, 1024);
+        std::array<bool, 128> on {};
+        while (! stop.load())
+        {
+            const int n = 32 + r.nextInt (900);
+            buf.setSize (2, n, false, false, true);
+            juce::MidiBuffer m;
+            randomNotes (r, m, n, on, false);
+            p.processBlock (buf, m);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < n; ++i)
+                {
+                    const float x = buf.getSample (c, i);
+                    if (! std::isfinite (x)) finite = false;
+                    else if (std::abs (x) > peak.load()) peak = std::abs (x);
+                }
+            ++blocks;
+        }
+    });
+    juce::Random r (11);
+    const auto until = juce::Time::getMillisecondCounterHiRes() + seconds * 1000.0;
+    int ops = 0;
+    while (juce::Time::getMillisecondCounterHiRes() < until)
+    {
+        switch (r.nextInt (12))
+        {
+            case 0: p.loadPreset (r.nextInt ((int) p.presets.size())); break;
+            case 1: p.setSlotType (r.nextInt (kNumSlots), kOffered[r.nextInt (15)]); break;
+            case 2: p.clearSlot (r.nextInt (kNumSlots)); break;
+            case 3: p.moveSlot (r.nextInt (kNumSlots), r.nextInt (kNumSlots)); break;
+            case 4:
+            {
+                const int src = r.nextInt (Src::Count), tgt = r.nextInt (kNumParams);
+                const int i = p.addLink (src, tgt);
+                if (i >= 0) { p.links[(size_t) i].lo = r.nextFloat() * 2.f - 1.f; p.links[(size_t) i].hi = r.nextFloat() * 2.f - 1.f; p.links[(size_t) i].quad = r.nextBool(); p.linksChanged(); }
+                break;
+            }
+            case 5: if (! p.links.empty()) p.removeLink (r.nextInt ((int) p.links.size())); break;
+            case 6: if (r.nextBool()) p.undo(); else p.redo(); break;
+            case 7: p.selectAB (r.nextInt (2)); break;
+            case 8:
+            {
+                juce::MemoryBlock mb;
+                p.getStateInformation (mb);
+                p.setStateInformation (mb.getData(), (int) mb.getSize());
+                break;
+            }
+            case 9: p.setQuality (r.nextInt (3)); break;
+            case 10: p.setCores (1 + r.nextInt (4)); break;
+            default:
+            {
+                const int prm = r.nextInt (kNumParams);
+                if (! isSlotParam (prm) || fieldOfParam (prm) >= 1) p.setNorm (prm, r.nextFloat());
+                break;
+            }
+        }
+        ++ops;
+        std::this_thread::sleep_for (std::chrono::milliseconds (r.nextInt (6)));
+    }
+    stop = true;
+    audio.join();
+    const bool ok = finite.load() && p.engine.nanCount.load() == 0;
+    std::printf ("%s  threads (%d cores): %d edits while %lld blocks played, peak %.2f, silenced %d\n", ok ? "ok  " : "FAIL",
+                 cores, ops, blocks.load(), peak.load(), p.engine.nanCount.load());
+    if (! ok) std::printf ("      voices bad %d; last effect to break: %d\n", p.engine.synthBad.load(), p.engine.rack.badType.load());
+    return ok;
+}
+
+// every setting at random while notes play, at several sample rates and block sizes, the limiter off
+bool fuzzSettings (double secondsPerRate, int cores)
+{
+    bool allOk = true;
+    const double rates[] = { 22050.0, 44100.0, 48000.0, 96000.0, 192000.0 };
+    int seed = 1;
+    for (double sr : rates)
+    {
+        MajonezProcessor p;
+        const int maxBlock = 2048;
+        p.setRateAndBufferSizeDetails (sr, maxBlock);
+        p.prepareToPlay (sr, maxBlock);
+        p.setCores (cores);
+        juce::Random r (seed++);
+        juce::AudioBuffer<float> buf (2, 4096);
+        std::array<bool, 128> on {};
+        float peak = 0.f;
+        bool finite = true;
+        double played = 0.0, nextChange = 0.0, busy = 0.0;
+        while (played < secondsPerRate)
+        {
+            if (played >= nextChange)
+            {
+                // a handful of random settings, sometimes everything at once
+                const int count = r.nextInt (10) == 0 ? kNumParams : 1 + r.nextInt (12);
+                for (int k = 0; k < count; ++k)
+                {
+                    const int prm = count == kNumParams ? k : r.nextInt (kNumParams);
+                    if (prm == P::Limiter || prm == P::Master) continue;
+                    if (isSlotParam (prm) && fieldOfParam (prm) == 0) { if (r.nextInt (6) == 0) p.setSlotType (slotOfParam (prm), r.nextInt (4) == 0 ? 0 : kOffered[r.nextInt (15)]); continue; }
+                    const float v = r.nextInt (4) == 0 ? (r.nextBool() ? 0.f : 1.f) : r.nextFloat();   // the ends often
+                    p.setNorm (prm, v);
+                }
+                p.setValue (P::Limiter, 0.f);
+                p.setValue (P::Master, 0.f);
+                if (r.nextInt (5) == 0)
+                {
+                    const int i = p.addLink (r.nextInt (Src::Count), r.nextInt (kNumParams));
+                    if (i >= 0) { p.links[(size_t) i].lo = r.nextBool() ? -1.f : 1.f; p.links[(size_t) i].hi = r.nextBool() ? -1.f : 1.f; p.linksChanged(); }
+                }
+                if (r.nextInt (8) == 0) p.setQuality (r.nextInt (3));
+                p.engine.syncSlots();
+                nextChange = played + 0.05 + r.nextDouble() * 0.3;
+            }
+            const int n = r.nextInt (5) == 0 ? 1 + r.nextInt (8) : 16 + r.nextInt (maxBlock);
+            buf.setSize (2, n, false, false, true);
+            juce::MidiBuffer m;
+            randomNotes (r, m, n, on, p.value (P::Mpe) > 0.5f);
+            const auto t0 = juce::Time::getHighResolutionTicks();
+           #if defined (__linux__)
+            // MAJONEZ_TRAP=<rate>: stop at the first not-a-number made at that rate (run it in a debugger)
+            static const int trapAt = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_TRAP", "0").getIntValue();
+            if (trapAt == (int) sr) feenableexcept (FE_INVALID | FE_OVERFLOW);
+           #endif
+            p.processBlock (buf, m);
+            busy += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < n; ++i)
+                {
+                    const float x = buf.getSample (c, i);
+                    if (! std::isfinite (x)) finite = false;
+                    else peak = std::max (peak, std::abs (x));
+                }
+            played += (double) n / sr;
+        }
+        // effects may add gain on purpose (+12 dB here and there, and they stack), so "too loud" means running away
+        const bool ok = finite && p.engine.nanCount.load() == 0 && peak < 1.0e4f;
+        allOk = allOk && ok;
+        std::printf ("%s  fuzz at %6.0f Hz (%d cores): peak %.2f (voices %.2f) without the limiter, silenced %d, cpu %.0f%%\n", ok ? "ok  " : "FAIL", sr, cores, peak,
+                     p.engine.synthPeak.load(), p.engine.nanCount.load(), busy / played * 100.0);
+        if (! ok) std::printf ("      voices: peak %.2f, bad %d; last effect to break: %d\n", p.engine.synthPeak.load(), p.engine.synthBad.load(),
+                               p.engine.rack.badType.load());
+    }
+    return allOk;
+}
+
+// the same notes, one core and several: the same sound
+bool sameOnAllCores()
+{
+    auto render = [] (int cores) {
+        MajonezProcessor p;
+        p.setRateAndBufferSizeDetails (48000.0, 512);
+        p.prepareToPlay (48000.0, 512);
+        p.loadPreset (0);
+        p.setValue (P::SeedLock, 1.f);
+        p.setValue (P::Fold, 0.4f); p.setValue (P::Net, 0.5f); p.setValue (P::Anchor, 0.3f); p.setValue (P::Trig, 0.f);
+        p.addLink (Src::Lfo1, P::Cutoff); p.addLink (Src::Field, P::Position); p.addLink (Src::Press, P::Fm);
+        p.setCores (cores);
+        p.engine.syncSlots();
+        std::vector<float> out;
+        juce::AudioBuffer<float> buf (2, 512);
+        juce::Random r (3);
+        for (int b = 0; b < 300; ++b)
+        {
+            juce::MidiBuffer m;
+            if (b % 20 == 0) for (int k = 0; k < 3; ++k) m.addEvent (juce::MidiMessage::noteOn (1, 48 + (b / 20) % 12 + k * 7, (juce::uint8) 100), 17 * k);
+            if (b % 20 == 12) for (int k = 0; k < 3; ++k) m.addEvent (juce::MidiMessage::noteOff (1, 48 + (b / 20) % 12 + k * 7), 5);
+            m.addEvent (juce::MidiMessage::pitchWheel (1, 8192 + (int) (3000.0 * std::sin (b * 0.1))), 100);
+            p.processBlock (buf, m);
+            for (int i = 0; i < 512; ++i) out.push_back (buf.getSample (0, i));
+        }
+        return out;
+    };
+    const auto a = render (1), b = render (4);
+    double diff = 0.0, ref = 0.0;
+    for (size_t i = 0; i < a.size(); ++i) { diff += std::abs ((double) a[i] - b[i]); ref += std::abs ((double) a[i]); }
+    const bool ok = ref > 1.0 && diff / ref < 1e-6;
+    std::printf ("%s  one core and four sound the same (difference %.2e of the signal)\n", ok ? "ok  " : "FAIL", ref > 0 ? diff / ref : 1.0);
+    return ok;
+}
+
+// each effect on its own: a steady tone in, random settings (the ends often): it may get louder, it may not run away
+bool effectsHold (int trials)
+{
+    bool allOk = true;
+    for (int type : kOffered)
+    {
+        if (type == chimera::FXRain) continue;        // needs notes; the fuzz plays it
+        float worst = 0.f; bool finite = true; int grew = 0;
+        juce::Random r (type * 31 + 5);
+        for (int t = 0; t < trials; ++t)
+        {
+            const double sr = t % 3 == 0 ? 44100.0 : (t % 3 == 1 ? 48000.0 : 96000.0);
+            auto u = chimera::makeFX (type);
+            if (u == nullptr) continue;
+            u->type = type;
+            u->prepareFor (sr, 512);
+            std::array<float, kSlotParams> norm {};
+            const auto& defs = chimera::fxTypeParams (type);
+            for (int k = 0; k < kSlotParams; ++k)
+                norm[(size_t) k] = k < (int) defs.size() ? (r.nextInt (3) == 0 ? (r.nextBool() ? 0.f : 1.f) : r.nextFloat()) : 0.f;
+            // the IN and OUT trims (24 dB each way) are left at 0 dB: they turn up whatever comes through on purpose
+            const int ti = chimera::gearTrimIndex (type);
+            if (ti >= 0 && ti + 2 < kSlotParams) { norm[(size_t) ti] = 0.5f; norm[(size_t) ti + 1] = 0.5f; norm[(size_t) ti + 2] = 0.f; }
+            chimera::ParamView view { norm.data() };
+            const chimera::FXParams fp { &view, 0, type, true };
+            std::vector<float> L (512), R (512), dL (512), dR (512);
+            std::vector<uint8_t> gate (512, 1);
+            float w = 1.f; bool tr = false;
+            double ph = 0.0;
+            float pk[3] = { 0, 0, 0 };
+            const int blocks = (int) (3.0 * sr / 512.0);
+            for (int b = 0; b < blocks; ++b)
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    ph += 220.0 / sr;
+                    L[(size_t) i] = 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * ph);
+                    R[(size_t) i] = 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * ph * 1.01);
+                }
+                chimera::FXInfo info; info.sr = sr; info.gate = gate.data(); info.noteHz = 220.f;
+                chimera::runSlot (u.get(), w, tr, L.data(), R.data(), 512, fp, info, true, dL.data(), dR.data());
+                const int third = std::min (2, b * 3 / blocks);
+                for (int i = 0; i < 512; ++i)
+                {
+                    if (! std::isfinite (L[(size_t) i]) || ! std::isfinite (R[(size_t) i])) finite = false;
+                    else pk[third] = std::max (pk[third], std::max (std::abs (L[(size_t) i]), std::abs (R[(size_t) i])));
+                }
+            }
+            worst = std::max (worst, pk[2]);
+            if (pk[2] > 4.f * std::max (pk[0], pk[1]) && pk[2] > 4.f)   // (a slow flanger sweep rises and falls: that is not growing)
+            {
+                ++grew;
+                std::printf ("      grew: %s %.1f -> %.1f -> %.1f with", chimera::fxShortName (type).toRawUTF8(), pk[0], pk[1], pk[2]);
+                for (int k = 0; k < (int) defs.size() && k < 10; ++k) std::printf (" %s=%.2f", defs[(size_t) k].def.id.toRawUTF8(), fp.get (k));
+                std::printf ("\n");
+            }
+        }
+        const bool ok = finite && worst < 64.f && grew == 0;
+        allOk = allOk && ok;
+        std::printf ("%s  effect %-10s alone, %d settings: loudest %.1f from 0.5 in%s%s\n", ok ? "ok  " : "FAIL",
+                     chimera::fxShortName (type).toRawUTF8(), trials, worst, finite ? "" : ", NOT FINITE", grew > 0 ? ", KEEPS GROWING" : "");
+    }
+    return allOk;
+}
+
+// how much the cores help: a heavy sound (eight notes, every node, high quality), played on 1, 2, 4 cores
+void coreSpeed()
+{
+    for (int cores : { 1, 2, 4 })
+    {
+        MajonezProcessor p;
+        p.setRateAndBufferSizeDetails (48000.0, 256);
+        p.prepareToPlay (48000.0, 256);
+        p.loadPreset (0);
+        p.setValue (P::Nodes, 48.f); p.setValue (P::Voices, 8.f); p.setValue (P::Fold, 0.3f); p.setValue (P::Rel, 1.f);
+        p.addLink (Src::Lfo1, P::Cutoff); p.addLink (Src::Field, P::Position);
+        p.setQuality (2);
+        p.setCores (cores);
+        p.engine.syncSlots();
+        juce::AudioBuffer<float> buf (2, 256);
+        double busy = 0.0, played = 0.0;
+        for (int b = 0; b < 1500; ++b)
+        {
+            juce::MidiBuffer m;
+            if (b == 0) for (int k = 0; k < 8; ++k) m.addEvent (juce::MidiMessage::noteOn (1, 40 + k * 5, (juce::uint8) 100), k);
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            p.processBlock (buf, m);
+            if (b >= 100) { busy += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0); played += 256.0 / 48000.0; }
+        }
+        std::printf ("info  %d core%s: eight notes of 48 nodes at high quality take %.0f%% of the time they last\n", cores, cores == 1 ? " " : "s", busy / played * 100.0);
+    }
+}
+
+// one voice, notes overlapping: each new note takes the voice from the last. It must carry on, not jump to silence
+// and start over (a click): the biggest step between samples at the steal against the biggest in the moments before
+bool stealingIsSmooth()
+{
+    MajonezProcessor p;
+    p.setRateAndBufferSizeDetails (48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    p.loadPreset (0);
+    p.setValue (P::Voices, 1.f);
+    p.setValue (P::Att, 0.f); p.setValue (P::Sus, 1.f);
+    p.setValue (P::Limiter, 0.f);
+    p.setCores (1);
+    p.engine.syncSlots();
+    juce::AudioBuffer<float> buf (2, 512);
+    float worst = 0.f;
+    for (int b = 0; b < 60; ++b)
+    {
+        juce::MidiBuffer m;
+        const int at = 300;
+        if (b % 10 == 0) m.addEvent (juce::MidiMessage::noteOn (1, 48 + (b / 10) * 3, (juce::uint8) 100), at);
+        p.processBlock (buf, m);
+        if (b % 10 == 0 && b > 0)
+        {
+            auto step = [&] (int from, int to) { float s = 0.f; for (int c = 0; c < 2; ++c) for (int i = from; i < to; ++i) s = std::max (s, std::abs (buf.getSample (c, i) - buf.getSample (c, i - 1))); return s; };
+            const float before = step (20, at - 4), there = step (at - 2, at + 6);
+            if (before > 1e-4f) worst = std::max (worst, there / before);
+        }
+    }
+    const bool ok = worst < 1.5f;
+    std::printf ("%s  a stolen voice carries on (the biggest step at a steal: %.2f of the biggest before)\n", ok ? "ok  " : "FAIL", worst);
+    return ok;
+}
+
+// the window open and drawing while notes play on other threads: what it reads of the sound must be safe to read
+bool editorWhilePlaying (double seconds)
+{
+    MajonezProcessor p;
+    p.setRateAndBufferSizeDetails (48000.0, 256);
+    p.prepareToPlay (48000.0, 256);
+    p.loadPreset (1);
+    p.setCores (4);
+    p.engine.syncSlots();
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+    auto* e = dynamic_cast<MajonezEditor*> (ed.get());
+    if (e == nullptr) return false;
+    std::atomic<bool> stop { false }, finite { true };
+    std::thread audio ([&] {
+        juce::Random r (11);
+        juce::AudioBuffer<float> buf (2, 256);
+        std::array<bool, 128> on {};
+        while (! stop.load())
+        {
+            juce::MidiBuffer m;
+            randomNotes (r, m, 256, on, false);
+            p.processBlock (buf, m);
+            for (int i = 0; i < 256; ++i) if (! std::isfinite (buf.getSample (0, i))) finite = false;
+        }
+    });
+    juce::Random r (12);
+    int frames = 0;
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    while (juce::Time::getMillisecondCounterHiRes() - t0 < seconds * 1000.0)
+    {
+        e->tickForTests();
+        if (frames % 3 == 0) (void) e->createComponentSnapshot (e->getLocalBounds(), true, 1.f);
+        if (frames % 40 == 0)
+        {
+            switch (r.nextInt (5))
+            {
+                case 0: e->showPageForTests (r.nextBool(), r.nextInt (kNumSlots)); break;
+                case 1: e->selectSource (r.nextInt (6) == 0 ? -1 : r.nextInt (Src::Count)); break;
+                case 2: e->openPopoverForTests (r.nextInt (3) - 1); break;
+                case 3: p.loadPreset (r.nextInt ((int) p.presets.size())); break;
+                default: e->setScale (r.nextBool() ? 1.f : 1.25f); break;
+            }
+        }
+        ++frames;
+    }
+    stop = true;
+    audio.join();
+    const bool ok = finite.load() && p.engine.nanCount.load() == 0;
+    std::printf ("%s  the window drew %d frames while notes played\n", ok ? "ok  " : "FAIL", frames);
+    return ok;
+}

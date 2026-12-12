@@ -429,11 +429,12 @@ void MajonezEditor::paintContent (juce::Graphics& g)
         g.fillRect (29.4f, 720.f, 1.2f, 3.5f); g.fillRect (29.4f, 717.8f, 1.2f, 1.f);
         g.setFont (sans (11.f, 500));
         g.setColour (help == defaultHelp ? Pl.lab : Pl.text);
-        g.drawText (help, juce::Rectangle<float> (42.f, 712.f, 920.f, 20.f), juce::Justification::centredLeft, true);
+        g.drawText (help, juce::Rectangle<float> (42.f, 712.f, 850.f, 20.f), juce::Justification::centredLeft, true);
         g.setColour (withA (Pl.lab, 0.8f));
         const int q = processor.quality;
-        g.drawText (juce::String ("quality: ") + (q == 0 ? "eco" : (q == 2 ? "high" : "normal")) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  majonez ")) + JucePlugin_VersionString,
-                    juce::Rectangle<float> (960.f, 712.f, 216.f, 20.f), juce::Justification::centredRight, false);
+        g.drawText (juce::String ("quality: ") + (q == 0 ? "eco" : (q == 2 ? "high" : "normal")) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  cores: ")) + juce::String (processor.coresInUse())
+                    + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + JucePlugin_VersionString,
+                    juce::Rectangle<float> (896.f, 712.f, 280.f, 20.f), juce::Justification::centredRight, false);
     }
 }
 
@@ -677,6 +678,11 @@ void MajonezEditor::openSettings()
         [this] (int i) { processor.setValue (P::Mpe, (float) i); }, synthParam (P::Mpe).help));
     refreshers.push_back (row ("quality", { "eco", "normal", "high" }, [this] { return processor.quality; },
         [this] (int i) { processor.setQuality (i); }, "quality: eco caps the swarm at 16 nodes; high runs the nodes at twice the sample rate (cleaner highs, twice the work). bounces always use high"));
+    const int coreOpts[] = { 0, 1, 2, 4, 8 };
+    refreshers.push_back (row ("cores", { "auto", "1", "2", "4", "8" },
+        [this, coreOpts] { for (int i = 0; i < 5; ++i) if (coreOpts[i] == processor.cores) return i; return -1; },
+        [this, coreOpts] (int i) { processor.setCores (coreOpts[i]); },
+        "cores: how many of your computer's cores play the voices at once. auto uses all but one. if your DAW already spreads tracks over cores and you run many copies of majonez, try 1 or 2"));
     const float scales[] = { 0.75f, 1.f, 1.25f, 1.5f, 2.f };
     refreshers.push_back (row ("window", { "75%", "100%", "125%", "150%", "200%" },
         [this, scales] { for (int i = 0; i < 5; ++i) if (std::abs (scales[i] - processor.uiScale) < 0.02f) return i; return -1; },

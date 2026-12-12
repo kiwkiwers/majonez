@@ -94,6 +94,9 @@ public:
     float uiScale = 1.f;
     uint32_t seed = 427;
     void setQuality (int q) { quality = juce::jlimit (0, 2, q); engine.setQuality (quality); }
+    int cores = 0;                                           // 0: as many as make sense, else this many (the audio thread is one)
+    void setCores (int c);
+    int coresInUse() const { return engine.workers.helpers() + 1; }
 
     // ---- what the editor plays
     juce::MidiKeyboardState keyboard;

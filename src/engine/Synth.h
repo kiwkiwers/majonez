@@ -3,6 +3,7 @@
 #pragma once
 #include "Voice.h"
 #include "Rain.h"
+#include "Workers.h"
 
 namespace mz
 {
@@ -17,32 +18,17 @@ struct SynthIn
     long long clock = 0;                  // the engine's sample clock at the block start
 };
 
-// a seqlock: the audio thread writes, the editor copies when nothing is being written
+// the audio thread writes, the editor copies the newest: three copies passed round by one atomic exchange, so neither
+// side ever reads what the other is writing (a seqlock here read while the audio thread wrote: harmless on today's
+// machines, but a data race all the same)
 template <typename T>
 class Shared
 {
 public:
-    void write (const T& v) noexcept
-    {
-        seq.fetch_add (1, std::memory_order_acq_rel);
-        data = v;
-        seq.fetch_add (1, std::memory_order_acq_rel);
-    }
-    bool read (T& out) const noexcept
-    {
-        for (int tries = 0; tries < 4; ++tries)
-        {
-            const uint32_t a = seq.load (std::memory_order_acquire);
-            if (a & 1u) continue;
-            out = data;
-            std::atomic_thread_fence (std::memory_order_acquire);
-            if (seq.load (std::memory_order_acquire) == a) return true;
-        }
-        return false;
-    }
+    void write (const T& v) noexcept { buf.back() = v; buf.publish(); }
+    bool read (T& out) noexcept { buf.fetch(); out = buf.front(); return true; }   // editor (one thread)
 private:
-    std::atomic<uint32_t> seq { 0 };
-    T data {};
+    TripleBuffer<T> buf;
 };
 
 struct SynthView
@@ -60,6 +46,7 @@ public:
     void prepare (double sampleRate, int maxBlock);
     void setOversampling (int os);                   // 1 or 2 (quality)
     void setNodeCap (int cap) noexcept { nodeCap = cap; }
+    void setWorkers (Workers* w) noexcept { workers = w; }
     // renders n samples into L / R (overwrites); midi is consumed
     void render (float* L, float* R, int n, const juce::MidiBuffer& midi, const SynthIn& in) noexcept;
     void panic() noexcept { panicFlag.store (true); }
@@ -74,7 +61,7 @@ public:
     Shared<SynthView> view;
     std::array<std::atomic<float>, kSrcSlots> uiSrc {};     // the shared sources, and the newest voice's own
     std::atomic<float> uiWheel { 0.f }, uiBend { 0.f };
-    float spinAngle() const noexcept { return spinA; }
+    float spinAngle() const noexcept { return uiSpinA.load (std::memory_order_relaxed); }   // (for the editor)
 private:
     std::array<Voice, kMaxVoices> voices;
     SynthView viewScratch;
@@ -82,12 +69,29 @@ private:
     double sr = 48000.0;
     int os = 1, nodeCap = kMaxNodes, maxVoices = 8, mode = 0;
     bool mpeOn = false; int bendRange = -1;
-    std::vector<float> osL, osR, gateVec;
+    // a stretch: the samples between two events that start or stop notes. Its control blocks are planned first, one
+    // after another (sources, the shared context, each voice's expression); then the voices render it on as many
+    // cores as there are, each into its own buffer; then they are added up.
+    static constexpr int kMaxStretch = 2048;
+    static constexpr int kMaxPlan = kMaxStretch / kCtl + 2;
+    struct Planned { BlockCtx ctx; std::array<float, kSrcSlots> src {}; int start = 0; };
+    std::array<Planned, kMaxPlan> plan;
+    int planCount = 0, stretchLen = 0;
+    std::array<std::array<Voice::Expression, kMaxPlan>, kMaxVoices> exprPlan;
+    std::array<int, kMaxVoices> playing {};
+    int nPlaying = 0;
+    std::array<std::vector<float>, kMaxVoices> voiceL, voiceR;
+    std::vector<float> mixL, mixR;
+    Workers* workers = nullptr;
+    static void renderJob (void* self, int i) noexcept;
+    void renderVoice (int i) noexcept;
+    static bool startsOrStopsNotes (const juce::MidiMessage& m) noexcept;
     std::vector<uint8_t> gateBuf;
     std::array<float, kSrcSlots> gsrc {};
     std::array<float, kNumLFOs> lfoPh {}, lfoHold {}, lfoPrev {};
     float wheel = 0.f, at = 0.f, expr = 0.f;
     float spinA = 0.f;
+    std::atomic<float> uiSpinA { 0.f };
     double time = 0.0;
     long long order = 0;
     float lastPitch = -1.f;

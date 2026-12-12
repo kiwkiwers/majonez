@@ -2,6 +2,7 @@
 // slot's type changes and handed to the audio thread through a lock-free queue (old ones come back to be freed); the
 // switching, trails and sleeping are świeżo's.
 #pragma once
+#include <array>
 #include "Defs.h"
 #include "../fx/Effects.h"
 
@@ -29,6 +30,8 @@ public:
     void processChain (int chain, float* L, float* R, int n, const SlotIn* slots, const chimera::FXInfo& info) noexcept;
     void clearTails() noexcept;
     std::atomic<int> sleeping { 0 };
+    // for the tests: the last effect that turned numbers into not-numbers
+    std::atomic<int> badType { -1 };
     static std::unique_ptr<chimera::FXUnit> make (int type, RainHub* hub);
 private:
     RainHub* hub = nullptr;

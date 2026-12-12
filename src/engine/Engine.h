@@ -25,6 +25,7 @@ public:
     void permuteSlots (const std::array<int, kNumSlots>& from) { rack.permute (from); }
     TripleBuffer<LinkSet> links;                                    // publish a new set: links.back() = ..., links.publish()
 
+    Workers workers;                                                // declared before the synth, which uses them
     Synth synth;
     RainHub rain;
     Rack rack;
@@ -33,6 +34,9 @@ public:
 
     // the editor
     std::atomic<float> peakL { 0.f }, peakR { 0.f }, cpu { 0.f }, limiterGr { 0.f };
+    std::atomic<int> synthBad { 0 };                 // ... of which the voices were to blame
+    std::atomic<float> synthPeak { 0.f };
+    std::atomic<int> nanCount { 0 };                 // blocks that had to be silenced (should stay 0)
     std::array<std::atomic<float>, kNumSlots * kSlotParams> uiSlotNorm {};   // the effect settings with modulation
     std::atomic<int> uiQualityNow { 1 };
 private:

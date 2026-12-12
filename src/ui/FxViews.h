@@ -56,6 +56,7 @@ private:
     std::vector<Drop> drops;
     std::vector<Splash> splashes;
     juce::Image bg;
+    float bgScale = 0.f;                    // the pixel scale the background was drawn at
     int slotNow = -1;
     float keyX (int note) const;
 };

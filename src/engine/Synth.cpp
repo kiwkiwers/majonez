@@ -49,7 +49,8 @@ Synth::~Synth() { mpe.removeListener (this); }
 void Synth::prepare (double sampleRate, int maxBlock)
 {
     sr = sampleRate;
-    osL.assign ((size_t) kCtl * 2, 0.f); osR.assign ((size_t) kCtl * 2, 0.f);
+    mixL.assign ((size_t) kMaxStretch * 2, 0.f); mixR.assign ((size_t) kMaxStretch * 2, 0.f);
+    for (int v = 0; v < kMaxVoices; ++v) { voiceL[(size_t) v].assign ((size_t) kMaxStretch * 2, 0.f); voiceR[(size_t) v].assign ((size_t) kMaxStretch * 2, 0.f); }
     gateBuf.assign ((size_t) std::max (maxBlock, 4096) + 64, 0);
     for (auto& v : voices) v.prepare ((float) (sr * os));
     for (auto& h : hbHist) h.fill (0.f);
@@ -175,6 +176,33 @@ void Synth::handleMidi (const juce::MidiMessage& m) noexcept
     mpe.processNextMidiEvent (m);
 }
 
+bool Synth::startsOrStopsNotes (const juce::MidiMessage& m) noexcept
+{
+    if (m.isNoteOnOrOff()) return true;
+    if (! m.isController()) return false;
+    // sustain and sostenuto (letting go of the pedal ends notes), all notes / sound off, and the MPE setup messages
+    const int cc = m.getControllerNumber();
+    return cc == 64 || cc == 66 || cc == 120 || cc == 123 || cc == 121 || cc == 6 || cc == 38 || (cc >= 98 && cc <= 101);
+}
+
+void Synth::renderJob (void* self, int i) noexcept { static_cast<Synth*> (self)->renderVoice (i); }
+
+void Synth::renderVoice (int i) noexcept
+{
+    const int vi = playing[(size_t) i];
+    Voice& v = voices[(size_t) vi];
+    float* bl = voiceL[(size_t) vi].data();
+    float* br = voiceR[(size_t) vi].data();
+    std::fill (bl, bl + stretchLen * os, 0.f);
+    std::fill (br, br + stretchLen * os, 0.f);
+    for (int k = 0; k < planCount; ++k)
+    {
+        const auto& pl = plan[(size_t) k];
+        v.setExpression (exprPlan[(size_t) vi][(size_t) k]);
+        v.render (pl.ctx, bl + pl.start * os, br + pl.start * os);
+    }
+}
+
 float Synth::lfoShapeValue (int l, float ph, int shape) const noexcept
 {
     switch (shape)
@@ -241,6 +269,7 @@ void Synth::fillCtx (int m) noexcept
     else spinA += ctx.dt * rv[P::Spin] * 1.3f;
     if (spinA > 1000.f || spinA < -1000.f) spinA = std::fmod (spinA, kTwoPi);
     ctx.spinA = spinA;
+    uiSpinA.store (spinA, std::memory_order_relaxed);
     ctx.nodes = std::min (nodeCap, (int) rv[P::Nodes]);
     ctx.snap = (int) rv[P::Snap]; ctx.root = (int) rv[P::Root]; ctx.scaleMask = scaleMask ((int) rv[P::ScaleType]);
     ctx.netMode = (int) rv[P::NetMode]; ctx.octave = (int) rv[P::Octave];
@@ -296,28 +325,54 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
         segOffset = pos;
         gateStart = false;
         while (it != end && (*it).samplePosition <= pos) { handleMidi ((*it).getMessage()); ++it; }
-        int segEnd = std::min (n, pos + kCtl);
-        for (auto j = it; j != end && (*j).samplePosition < segEnd; ++j)
-        {
-            const auto msg = (*j).getMessage();
-            if (msg.isNoteOnOrOff()) { segEnd = std::max (pos + 8, (*j).samplePosition); break; }
-        }
-        segEnd = std::min (segEnd, n);
-        const int m = segEnd - pos;
-        updateSources (m);
-        fillCtx (m);
-        const int nS = m * os;
-        std::fill (osL.begin(), osL.begin() + nS, 0.f);
-        std::fill (osR.begin(), osR.begin() + nS, 0.f);
+        // the stretch: up to the next event that starts or stops notes (at least 8 samples)
+        int stretchEnd = std::min (n, pos + kMaxStretch);
+        for (auto j = it; j != end && (*j).samplePosition < stretchEnd; ++j)
+            if (startsOrStopsNotes ((*j).getMessage())) { stretchEnd = std::max (pos + 8, (*j).samplePosition); break; }
+        stretchEnd = std::min (stretchEnd, n);
+        stretchLen = stretchEnd - pos;
+        nPlaying = 0;
         bool held = false;
-        for (auto& v : voices)
+        for (int v = 0; v < kMaxVoices; ++v)
+            if (voices[(size_t) v].isActive()) { playing[(size_t) nPlaying++] = v; held = held || ! voices[(size_t) v].isReleased(); }
+        // plan its control blocks, one after another
+        planCount = 0;
+        for (int p = pos; p < stretchEnd && planCount < kMaxPlan; )
         {
-            if (! v.isActive()) continue;
-            v.render (ctx, osL.data(), osR.data());
-            held = held || ! v.isReleased();
+            if (planCount > 0)
+            {
+                segOffset = p;
+                while (it != end && (*it).samplePosition <= p) { handleMidi ((*it).getMessage()); ++it; }   // bends, pressure, controllers
+            }
+            const int m = std::min (kCtl, stretchEnd - p);
+            updateSources (m);
+            fillCtx (m);
+            auto& pl = plan[(size_t) planCount];
+            pl.ctx = ctx;
+            pl.src = gsrc;
+            pl.ctx.gsrc = pl.src.data();
+            pl.start = p - pos;
+            for (int i = 0; i < nPlaying; ++i) exprPlan[(size_t) playing[(size_t) i]][(size_t) planCount] = voices[(size_t) playing[(size_t) i]].expression();
+            time += (double) m / sr;
+            p += m;
+            ++planCount;
+        }
+        // the voices, each on whichever core is free
+        if (workers != nullptr) workers->run (nPlaying, &Synth::renderJob, this);
+        else for (int i = 0; i < nPlaying; ++i) renderVoice (i);
+        const int nS = stretchLen * os;
+        std::fill (mixL.begin(), mixL.begin() + nS, 0.f);
+        std::fill (mixR.begin(), mixR.begin() + nS, 0.f);
+        for (int i = 0; i < nPlaying; ++i)
+        {
+            const auto& vl = voiceL[(size_t) playing[(size_t) i]];
+            const auto& vr = voiceR[(size_t) playing[(size_t) i]];
+            juce::FloatVectorOperations::add (mixL.data(), vl.data(), nS);
+            juce::FloatVectorOperations::add (mixR.data(), vr.data(), nS);
         }
         // back to the host's rate
-        if (os == 1) { std::copy (osL.begin(), osL.begin() + m, L + pos); std::copy (osR.begin(), osR.begin() + m, R + pos); }
+        const int m = stretchLen;
+        if (os == 1) { std::copy (mixL.begin(), mixL.begin() + m, L + pos); std::copy (mixR.begin(), mixR.begin() + m, R + pos); }
         else
         {
             for (int s = 0; s < m; ++s)
@@ -325,8 +380,8 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
                 for (int k = 0; k < 2; ++k)
                 {
                     hbPos = (hbPos + 1) & 63;
-                    hbHist[0][(size_t) hbPos] = osL[(size_t) (s * 2 + k)];
-                    hbHist[1][(size_t) hbPos] = osR[(size_t) (s * 2 + k)];
+                    hbHist[0][(size_t) hbPos] = mixL[(size_t) (s * 2 + k)];
+                    hbHist[1][(size_t) hbPos] = mixR[(size_t) (s * 2 + k)];
                 }
                 float yl = 0.f, yr = 0.f;
                 for (int t = 0; t < kHB; ++t)
@@ -339,16 +394,15 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
             }
         }
         // no DC (fold and ring can leave some)
-        for (int s = pos; s < segEnd; ++s)
+        for (int s = pos; s < stretchEnd; ++s)
         {
             const float xl = L[s], xr = R[s];
             dcL = xl - dcXL + 0.9995f * dcL; dcXL = xl; L[s] = dcL;
             dcR = xr - dcXR + 0.9995f * dcR; dcXR = xr; R[s] = dcR;
         }
-        for (int s = pos; s < std::min (segEnd, nGate); ++s) gateBuf[(size_t) s] = held ? 1 : 0;
+        for (int s = pos; s < std::min (stretchEnd, nGate); ++s) gateBuf[(size_t) s] = held ? 1 : 0;
         if (gateStart && pos < nGate) gateBuf[(size_t) pos] |= 2;
-        time += (double) m / sr;
-        pos = segEnd;
+        pos = stretchEnd;
     }
     while (it != end) { handleMidi ((*it).getMessage()); ++it; }
     if (! std::isfinite (dcL) || ! std::isfinite (dcR)) { dcL = dcR = dcXL = dcXR = 0.f; }

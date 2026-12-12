@@ -8,6 +8,7 @@ namespace mz
 Engine::Engine() : limiter (std::make_unique<chimera::LimiterFX>())
 {
     rack.setRainHub (&rain);
+    synth.setWorkers (&workers);
     // on a send, an effect is all wet: its own dry part would come back twice
     for (int t = 0; t < chimera::NumFXTypes && t < (int) forced.size(); ++t)
     {
@@ -91,6 +92,12 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
     si.norm = norm.data(); si.real = real.data(); si.links = &ls; si.rain = &rain;
     si.bpm = host.bpm; si.ppq = host.ppq; si.playing = host.playing; si.clock = clock;
     synth.render (L, R, n, midi, si);
+    {
+        float pk = 0.f, z = 0.f;
+        for (int i = 0; i < n; ++i) { z += L[i] * 0.f + R[i] * 0.f; pk = std::max (pk, std::max (std::abs (L[i]), std::abs (R[i]))); }
+        if (z != 0.f) synthBad.fetch_add (1, std::memory_order_relaxed);
+        if (pk > synthPeak.load (std::memory_order_relaxed)) synthPeak.store (pk, std::memory_order_relaxed);
+    }
     rain.wheel = synth.globalSources()[Src::Wheel];
 
     // the effects, in chunks (so global modulation of their settings moves smoothly)
@@ -176,6 +183,7 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
     }
     if (bad)
     {
+        nanCount.fetch_add (1, std::memory_order_relaxed);
         std::fill (L, L + n, 0.f); std::fill (R, R + n, 0.f);
         rack.clearTails();
         synth.panic();

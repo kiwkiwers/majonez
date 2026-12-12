@@ -147,9 +147,10 @@ void FieldView::paint (juce::Graphics& g)
     const double t = host.now();
     juce::Path clip; clip.addRoundedRectangle (getLocalBounds().toFloat(), 10.f);
     g.reduceClipRegion (clip);
-    if (! bg.isValid())
+    const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
+    if (! bg.isValid() || std::abs (sc - bgScale) > 0.01f || bg.getWidth() != std::max (1, (int) (w * sc)) || bg.getHeight() != std::max (1, (int) (h * sc)))
     {
-        const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
+        bgScale = sc;
         bg = juce::Image (juce::Image::ARGB, std::max (1, (int) (w * sc)), std::max (1, (int) (h * sc)), true);
         juce::Graphics q (bg);
         q.addTransform (juce::AffineTransform::scale (sc));

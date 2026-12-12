@@ -44,7 +44,9 @@ private:
     juce::Rectangle<float> keyRect (int n) const;
     static bool isBlack (int n) { const int m = n % 12; return m == 1 || m == 3 || m == 6 || m == 8 || m == 10; }
     static int whiteIndex (int n);
-    void handleNoteOn (juce::MidiKeyboardState*, int, int n, float) override { flash[(size_t) n] = 1.f; }
+    // (called on the audio thread for notes from the host, on this one for clicks: only an atomic flag is set)
+    void handleNoteOn (juce::MidiKeyboardState*, int, int n, float) override { if (n >= 0 && n < 128) pressed[(size_t) n].store (true, std::memory_order_relaxed); }
+    std::array<std::atomic<bool>, 128> pressed {};
     void handleNoteOff (juce::MidiKeyboardState*, int, int, float) override {}
 };
 

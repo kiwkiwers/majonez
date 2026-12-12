@@ -74,6 +74,9 @@ public:
     void release (float liftVel) noexcept;
     void kill() noexcept;
     void setExpression (float bendSemis, float bendN, float press, float slide) noexcept { bend = bendSemis; bendNorm = bendN; pressure = press; slideV = slide; }
+    struct Expression { float bend = 0.f, bendN = 0.f, press = 0.f, slide = 0.f; };
+    Expression expression() const noexcept { return { bend, bendNorm, pressure, slideV }; }
+    void setExpression (const Expression& e) noexcept { bend = e.bend; bendNorm = e.bendN; pressure = e.press; slideV = e.slide; }
     bool isActive() const noexcept { return active; }
     bool isReleased() const noexcept { return released; }
     int noteNumber() const noexcept { return note; }
@@ -102,6 +105,7 @@ private:
     static constexpr int kNodeTargets = 11;
     std::array<std::array<float, kMaxLanes>, kNodeTargets> nv {};
     bool active = false, released = false, fresh = false;
+    bool jump = false;      // the first block of a note from silence: settings start where they belong (a stolen voice glides from where it was)
     int note = 60, noteId = -1, nodesNow = 0, laneCount = 0, block = 0;
     long long ord = 0;
     float vel = 0.8f, lift = 0.f, noteRnd = 0.f, bend = 0.f, bendNorm = 0.f, pressure = 0.f, slideV = 0.f;

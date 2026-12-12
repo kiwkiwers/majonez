@@ -31,15 +31,16 @@ int RainHub::begin (int note, float vel) noexcept
     return best;
 }
 
-void RainHub::write (int i, const float* x, int n) noexcept
+bool RainHub::write (int i, const float* x, int n) noexcept
 {
-    if (i < 0 || i >= kCaps) return;
+    if (i < 0 || i >= kCaps) return false;
     auto& c = caps[(size_t) i];
-    if (! c.recording) return;
+    if (! c.recording) return false;
     const int m = std::min (n, capLen - c.len);
     for (int k = 0; k < m; ++k) { c.a[(size_t) (c.len + k)] = x[k]; c.peak = std::max (c.peak, std::abs (x[k])); }
     c.len += m;
     if (c.len >= capLen) c.recording = false;
+    return c.recording;
 }
 
 void RainHub::end (int i) noexcept
