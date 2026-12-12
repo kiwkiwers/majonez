@@ -80,6 +80,11 @@ void shot (juce::Component& c, const juce::File& f)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
+    std::setvbuf (stdout, nullptr, _IONBF, 0);              // every line as it comes (a crash would lose a buffer)
+    juce::SystemStats::setApplicationCrashHandler ([] (void*) {
+        std::fprintf (stdout, "\nCRASHED\n%s\n", juce::SystemStats::getStackBacktrace().toRawUTF8());
+        std::fflush (stdout);
+    });
     const juce::File out = argc > 1 ? juce::File (argv[1]) : juce::File::getCurrentWorkingDirectory().getChildFile ("test-out");
     out.createDirectory();
 
@@ -100,7 +105,8 @@ int main (int argc, char** argv)
 
     // ---- every preset plays
     {
-        MajonezProcessor p;
+        auto pOwner = std::make_unique<MajonezProcessor>();   // (on the heap: it is big, and a thread's stack is 1 MB on Windows)
+        auto& p = *pOwner;
         p.setRateAndBufferSizeDetails (48000.0, 256);
         p.prepareToPlay (48000.0, 256);
         for (int i = 0; i < (int) p.presets.size(); ++i)
@@ -115,7 +121,8 @@ int main (int argc, char** argv)
     }
     // ---- the state comes back as it was
     {
-        MajonezProcessor a;
+        auto aOwner = std::make_unique<MajonezProcessor>();
+        auto& a = *aOwner;
         a.loadPreset (1);
         a.setValue (P::Cutoff, 0.31f);
         a.setValue (P::Nodes, 17.f);
@@ -127,7 +134,8 @@ int main (int argc, char** argv)
         a.ccMap[74].store (P::Res);
         juce::MemoryBlock mb;
         a.getStateInformation (mb);
-        MajonezProcessor b;
+        auto bOwner = std::make_unique<MajonezProcessor>();
+        auto& b = *bOwner;
         b.setStateInformation (mb.getData(), (int) mb.getSize());
         check (a.captureSound().isEquivalentTo (b.captureSound()), "state: the sound comes back the same");
         check (b.ccMap[74].load() == P::Res, "state: MIDI learn comes back");
@@ -136,7 +144,8 @@ int main (int argc, char** argv)
     }
     // ---- undo, redo, A / B
     {
-        MajonezProcessor p;
+        auto pOwner = std::make_unique<MajonezProcessor>();
+        auto& p = *pOwner;
         const float before = p.value (P::Chaos);
         p.setValue (P::Chaos, 0.9f);
         p.undo();
@@ -152,7 +161,8 @@ int main (int argc, char** argv)
     }
     // ---- moving effects keeps their settings and links
     {
-        MajonezProcessor p;
+        auto pOwner = std::make_unique<MajonezProcessor>();
+        auto& p = *pOwner;
         p.initSound();
         p.setSlotType (0, chimera::FXDelay);
         p.setSlotType (1, chimera::FXTape);
@@ -167,7 +177,8 @@ int main (int argc, char** argv)
     }
     // ---- MPE, mono, legato play
     {
-        MajonezProcessor p;
+        auto pOwner = std::make_unique<MajonezProcessor>();
+        auto& p = *pOwner;
         p.setRateAndBufferSizeDetails (48000.0, 256);
         p.prepareToPlay (48000.0, 256);
         p.setValue (P::Mpe, 1.f);
@@ -208,7 +219,8 @@ int main (int argc, char** argv)
     // ---- the window
     if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty())
     {
-        MajonezProcessor p;
+        auto pOwner = std::make_unique<MajonezProcessor>();
+        auto& p = *pOwner;
         p.setRateAndBufferSizeDetails (48000.0, 256);
         p.prepareToPlay (48000.0, 256);
         p.loadPreset (1);

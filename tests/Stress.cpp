@@ -45,7 +45,8 @@ const int kOffered[] = { chimera::FXRain, chimera::FXAmbient, chimera::FXSpring,
 // both threads at once; returns false if anything went wrong
 bool stressThreads (double seconds, int cores)
 {
-    MajonezProcessor p;
+    auto pOwner = std::make_unique<MajonezProcessor>();   // (on the heap: it is big, and a thread's stack is 1 MB on Windows)
+    auto& p = *pOwner;
     p.setRateAndBufferSizeDetails (48000.0, 256);
     p.prepareToPlay (48000.0, 256);
     p.setCores (cores);
@@ -131,7 +132,8 @@ bool fuzzSettings (double secondsPerRate, int cores)
     int seed = 1;
     for (double sr : rates)
     {
-        MajonezProcessor p;
+        auto pOwner = std::make_unique<MajonezProcessor>();
+        auto& p = *pOwner;
         const int maxBlock = 2048;
         p.setRateAndBufferSizeDetails (sr, maxBlock);
         p.prepareToPlay (sr, maxBlock);
@@ -203,7 +205,8 @@ bool fuzzSettings (double secondsPerRate, int cores)
 bool sameOnAllCores()
 {
     auto render = [] (int cores) {
-        MajonezProcessor p;
+        auto pOwner = std::make_unique<MajonezProcessor>();
+        auto& p = *pOwner;
         p.setRateAndBufferSizeDetails (48000.0, 512);
         p.prepareToPlay (48000.0, 512);
         p.loadPreset (0);
@@ -304,7 +307,8 @@ void coreSpeed()
 {
     for (int cores : { 1, 2, 4 })
     {
-        MajonezProcessor p;
+        auto pOwner = std::make_unique<MajonezProcessor>();
+        auto& p = *pOwner;
         p.setRateAndBufferSizeDetails (48000.0, 256);
         p.prepareToPlay (48000.0, 256);
         p.loadPreset (0);
@@ -331,7 +335,8 @@ void coreSpeed()
 // and start over (a click): the biggest step between samples at the steal against the biggest in the moments before
 bool stealingIsSmooth()
 {
-    MajonezProcessor p;
+    auto pOwner = std::make_unique<MajonezProcessor>();
+    auto& p = *pOwner;
     p.setRateAndBufferSizeDetails (48000.0, 512);
     p.prepareToPlay (48000.0, 512);
     p.loadPreset (0);
@@ -363,7 +368,8 @@ bool stealingIsSmooth()
 // the window open and drawing while notes play on other threads: what it reads of the sound must be safe to read
 bool editorWhilePlaying (double seconds)
 {
-    MajonezProcessor p;
+    auto pOwner = std::make_unique<MajonezProcessor>();
+    auto& p = *pOwner;
     p.setRateAndBufferSizeDetails (48000.0, 256);
     p.prepareToPlay (48000.0, 256);
     p.loadPreset (1);
