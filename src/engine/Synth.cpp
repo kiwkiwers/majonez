@@ -74,8 +74,16 @@ void Synth::allOff() noexcept
 
 Voice* Synth::voiceFor (int id) noexcept
 {
-    for (auto& v : voices) if (v.isActive() && v.id() == id) return &v;
-    return nullptr;
+    // a key's id is the same every time it goes down (JUCE makes it from the channel and the note), so the tail
+    // of the last time can still be ringing: the note that is held comes first
+    Voice* tail = nullptr;
+    for (auto& v : voices)
+        if (v.isActive() && v.id() == id)
+        {
+            if (! v.isReleased()) return &v;
+            if (tail == nullptr) tail = &v;
+        }
+    return tail;
 }
 
 Voice* Synth::freeVoice() noexcept
@@ -114,6 +122,9 @@ void Synth::noteAdded (juce::MPENote n)
     const float vel = n.noteOnVelocity.asUnsignedFloat();
     if (in != nullptr && in->rain != nullptr) in->rain->note (in->clock + segOffset, n.initialNote, vel, true);
     const bool glideOn = ctx.glide > 0.0005f;
+    // the key's last note may still be ringing out with the same id: it lets go of the id, or the key's next release
+    // (and its pressure and bends) would go to that tail and leave this note sounding for ever
+    for (auto& v : voices) if (v.isActive() && v.id() == n.noteID) v.forgetId();
     if (mode == 0)
     {
         Voice* v = freeVoice();

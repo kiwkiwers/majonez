@@ -81,6 +81,7 @@ public:
     bool isReleased() const noexcept { return released; }
     int noteNumber() const noexcept { return note; }
     int id() const noexcept { return noteId; }
+    void forgetId() noexcept { noteId = -1; }       // a ringing tail whose key was pressed again: the new note owns the id
     long long order() const noexcept { return ord; }
     float level() const noexcept { return amp.v; }
     float velocity() const noexcept { return vel; }

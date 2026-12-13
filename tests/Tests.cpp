@@ -13,6 +13,7 @@ bool effectsHold (int trials);
 void coreSpeed();
 bool stealingIsSmooth();
 bool editorWhilePlaying (double seconds);
+bool notesEnd (int rounds);
 
 namespace
 {
@@ -101,6 +102,7 @@ int main (int argc, char** argv)
         if (only.startsWith ("speed")) { coreSpeed(); return 0; }
         if (only.startsWith ("steal")) return stealingIsSmooth() ? 0 : 1;
         if (only.startsWith ("window")) return editorWhilePlaying (secs) ? 0 : 1;
+        if (only.startsWith ("notes")) return notesEnd (juce::jmax (1, c)) ? 0 : 1;
     }
 
     // ---- every preset plays
@@ -210,6 +212,7 @@ int main (int argc, char** argv)
         if (! sameOnAllCores()) ++fails;
         coreSpeed();
         if (! stealingIsSmooth()) ++fails;
+        if (! notesEnd (longRun ? 400 : 60)) ++fails;
         if (! stressThreads (longRun ? 60.0 : 8.0, 4)) ++fails;
         if (! stressThreads (longRun ? 20.0 : 3.0, 1)) ++fails;
         if (! fuzzSettings (longRun ? 30.0 : 4.0, 3)) ++fails;

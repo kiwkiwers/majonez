@@ -417,3 +417,118 @@ bool editorWhilePlaying (double seconds)
     std::printf ("%s  the window drew %d frames while notes played\n", ok ? "ok  " : "FAIL", frames);
     return ok;
 }
+
+// play, let go of every key (and the pedal): no voice may still be held. Every preset, voice count, mode, MPE,
+// pedal, block size and core count, with chords, repeated notes and notes ending where others start
+bool notesEnd (int rounds)
+{
+    int stuck = 0, runs = 0;
+    juce::String first;
+    juce::Random r (99);
+    for (int round = 0; round < rounds; ++round)
+    {
+        auto pOwner = std::make_unique<MajonezProcessor>();
+        auto& p = *pOwner;
+        const int blocks[] = { 32, 64, 128, 256, 441, 480, 512, 1024, 2048 };
+        const int bs = blocks[r.nextInt (9)];
+        p.setRateAndBufferSizeDetails (48000.0, bs);
+        p.prepareToPlay (48000.0, bs);
+        p.loadPreset (r.nextInt ((int) p.presets.size()));
+        const int voiceCounts[] = { 1, 2, 4, 6, 8, 12, 16 };
+        p.setValue (P::Voices, (float) voiceCounts[r.nextInt (7)]);
+        if (r.nextInt (4) == 0) p.setValue (P::Mode, (float) r.nextInt (3));
+        const bool mpe = r.nextInt (4) == 0;
+        p.setValue (P::Mpe, mpe ? 1.f : 0.f);
+        if (r.nextInt (3) == 0) p.setValue (P::Trig, 1.f);
+        if (r.nextInt (3) == 0) p.setValue (P::Glide, r.nextFloat());
+        p.setQuality (r.nextInt (3));
+        p.setCores (r.nextBool() ? 1 : 4);
+        p.engine.syncSlots();
+        const bool pedal = r.nextBool();
+        juce::AudioBuffer<float> buf (2, bs);
+        std::array<int, 128> chOf {};     // the channel a key went down on, 0 = up
+        int t = 0;
+        std::vector<std::pair<int, juce::MidiMessage>> log;
+        const int total = 48000 * 3;
+        while (t < total)
+        {
+            juce::MidiBuffer m;
+            const int events = r.nextInt (6);
+            std::array<int, 6> ats {};
+            for (int e = 0; e < events; ++e) ats[(size_t) e] = r.nextInt (bs);
+            std::sort (ats.begin(), ats.begin() + events);         // in time order, or the keys held would not be the keys we think
+            for (int e = 0; e < events; ++e)
+            {
+                const int at = ats[(size_t) e];
+                const int kind = r.nextInt (10);
+                if (kind < 2)       // a chord, all at once
+                {
+                    const int root = 36 + r.nextInt (48);
+                    for (int k : { 0, 4, 7, 11 })
+                        if (chOf[(size_t) (root + k)] == 0) { const int ch = mpe ? 2 + r.nextInt (14) : 1; m.addEvent (juce::MidiMessage::noteOn (ch, root + k, (juce::uint8) (1 + r.nextInt (127))), at); chOf[(size_t) (root + k)] = ch; }
+                }
+                else if (kind < 5)  // one key down, or (repeated) up then down again at the same moment
+                {
+                    const int note = 36 + r.nextInt (60);
+                    if (chOf[(size_t) note] != 0) m.addEvent (juce::MidiMessage::noteOff (chOf[(size_t) note], note, (juce::uint8) 64), at);
+                    const int ch = mpe ? 2 + r.nextInt (14) : 1;
+                    m.addEvent (juce::MidiMessage::noteOn (ch, note, (juce::uint8) (1 + r.nextInt (127))), at);
+                    chOf[(size_t) note] = ch;
+                }
+                else if (kind < 9)  // keys up
+                {
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const int note = 36 + r.nextInt (60);
+                        if (chOf[(size_t) note] != 0)
+                        {
+                            const bool asZeroVel = r.nextInt (3) == 0;
+                            m.addEvent (asZeroVel ? juce::MidiMessage::noteOn (chOf[(size_t) note], note, (juce::uint8) 0)
+                                                  : juce::MidiMessage::noteOff (chOf[(size_t) note], note, (juce::uint8) r.nextInt (128)), at);
+                            chOf[(size_t) note] = 0;
+                        }
+                    }
+                }
+                else if (pedal) m.addEvent (juce::MidiMessage::controllerEvent (1, 64, r.nextBool() ? 127 : 0), at);
+            }
+            if (r.nextInt (5) == 0) m.addEvent (juce::MidiMessage::pitchWheel (1, r.nextInt (16384)), r.nextInt (bs));
+            for (const auto ev : m) log.push_back ({ t + ev.samplePosition, ev.getMessage() });
+            p.processBlock (buf, m);
+            t += bs;
+        }
+        // everything up, somewhere in a block, then a moment more
+        juce::MidiBuffer m;
+        const int at = r.nextInt (bs);
+        for (int note = 0; note < 128; ++note) if (chOf[(size_t) note] != 0) m.addEvent (juce::MidiMessage::noteOff (chOf[(size_t) note], note, (juce::uint8) 64), at);
+        if (pedal) for (int ch = 1; ch <= 16; ++ch) m.addEvent (juce::MidiMessage::controllerEvent (ch, 64, 0), at);
+        p.processBlock (buf, m);
+        juce::MidiBuffer none;
+        p.processBlock (buf, none);
+        ++runs;
+        const int held = p.engine.synth.heldVoices();
+        if (held > 0)
+        {
+            ++stuck;
+            if (first.isEmpty())
+                first << "preset " << p.presetName << ", voices " << (int) p.value (P::Voices) << ", mode " << (int) p.value (P::Mode) << ", mpe " << (int) mpe
+                      << ", trig " << (int) p.value (P::Trig) << ", pedal " << (int) pedal << ", block " << bs << ", quality " << p.quality << ", cores " << p.cores
+                      << ": " << held << " held";
+            if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_SHOW", {}).isNotEmpty())
+            {
+                SynthView sv;
+                p.engine.synth.view.read (sv);
+                for (const auto& vv : sv.voices)
+                    if (vv.note >= 0 && ! vv.released)
+                    {
+                        std::printf ("  held: note %d (block %d)\n", vv.note, bs);
+                        for (auto& [when, msg] : log)
+                            if (msg.isNoteOnOrOff() && msg.getNoteNumber() == vv.note)
+                                std::printf ("    %8d (block %d +%d): %s\n", when, when / bs, when % bs, msg.getDescription().toRawUTF8());
+                    }
+            }
+        }
+    }
+    const bool ok = stuck == 0;
+    std::printf ("%s  every key let go: no note left held (%d of %d runs had some)%s%s\n", ok ? "ok  " : "FAIL", stuck, runs, ok ? "" : "\n      first: ", first.toRawUTF8());
+    return ok;
+}

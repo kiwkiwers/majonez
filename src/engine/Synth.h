@@ -41,6 +41,7 @@ struct SynthView
 class Synth : private juce::MPEInstrument::Listener
 {
 public:
+    int heldVoices() const noexcept { int k = 0; for (auto& v : voices) k += v.isActive() && ! v.isReleased() ? 1 : 0; return k; }   // (for the tests)
     Synth();
     ~Synth() override;
     void prepare (double sampleRate, int maxBlock);
