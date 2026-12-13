@@ -129,6 +129,286 @@ const Factory kFactory[] = {
         b.link (Src::Press, "obsX", -0.2f, 0.2f);
         b.link (Src::Wheel, "chaos", 0.f, 0.5f);
         b.fx (0, chimera::FXAmbient, { { "mix", 0.25f } }); } },
+
+    // ---------------------------------------------------------------- after the Nodes playthrough: one key, a small
+    // ensemble or a swarm; the field does the moving (proximity is brightness, loudness, timbre, pitch); the ring
+    // turns motion into rhythm; the mod wheel is the one hand on it all
+    { "civic hum", "pad", [] (Builder& b) {             // a few breathy band-passed nodes, wheel opens the throat
+        b.set ("nodes", 4); b.set ("snap", 0); b.set ("spread", 0.12f); b.set ("position", 9.6f); b.set ("fmode", 1); b.set ("cutoff", 0.42f);
+        b.set ("res", 0.55f); b.set ("focus", 0.55f); b.set ("reach", 0.5f); b.set ("speed", 0.2f); b.set ("chaos", 0.35f);
+        b.set ("att", 0.55f); b.set ("dec", 0.6f); b.set ("sus", 0.8f); b.set ("rel", 0.7f); b.set ("fm", 0.05f); b.set ("net", 0.1f);
+        b.link (Src::Field, "cutoff", 0.f, 0.18f);
+        b.link (Src::Wheel, "cutoff", 0.f, 0.22f);
+        b.link (Src::Wheel, "res", 0.f, 0.25f);
+        b.link (Src::Lfo2, "obsX", -0.25f, 0.25f, CurveKind::S);
+        b.fx (0, chimera::FXTape, { { "hiss", 0.3f }, { "wow", 0.25f }, { "mix", 1.f } });
+        b.fx (1, chimera::FXAmbient, { { "engine", 1.f }, { "mix", 0.32f }, { "decay", 7.f } });
+        b.set ("master", -1.0f); } },
+    { "home again", "keys", [] (Builder& b) {           // two nodes an octave or a fifth apart over a steady root
+        b.set ("nodes", 2); b.set ("anchor", 0.5f); b.set ("snap", 1); b.set ("spread", 0.55f); b.set ("position", 2.f); b.set ("fmodel", 1);
+        b.set ("cutoff", 0.64f); b.set ("res", 0.15f); b.set ("att", 0.3f); b.set ("dec", 0.6f); b.set ("sus", 0.7f); b.set ("rel", 0.62f);
+        b.set ("focus", 0.2f); b.set ("speed", 0.15f); b.set ("chaos", 0.15f); b.set ("fm", 0.f); b.set ("net", 0.f); b.set ("fold", 0.05f);
+        b.link (Src::Field, "fine", 0.f, 0.05f);
+        b.link (Src::Wheel, "cutoff", 0.f, 0.15f);
+        b.link (Src::Wheel, "fold", 0.f, 0.2f);
+        b.fx (0, chimera::FXTape, { { "wow", 0.3f }, { "flutter", 0.15f }, { "mix", 1.f } });
+        b.fx (1, chimera::FXStereo, { { "width", 0.6f } });
+        b.fx (2, chimera::FXAmbient, { { "mix", 0.25f }, { "decay", 4.f } });
+        b.set ("master", -2.5f); } },
+    { "minor weather", "pad", [] (Builder& b) {         // four nodes on the minor scale, drifting through the light
+        b.set ("nodes", 4); b.set ("snap", 2); b.set ("scaleType", 0); b.set ("spread", 0.4f); b.set ("position", 2.f); b.set ("fmodel", 1);
+        b.set ("cutoff", 0.53f); b.set ("res", 0.2f); b.set ("att", 0.5f); b.set ("dec", 0.7f); b.set ("sus", 0.75f); b.set ("rel", 0.75f);
+        b.set ("chaos", 0.3f); b.set ("speed", 0.25f); b.set ("focus", 0.35f); b.set ("fm", 0.04f); b.set ("net", 0.1f);
+        b.link (Src::Field, "cutoff", 0.f, 0.2f);
+        b.link (Src::Lfo1, "obsY", -0.3f, 0.3f);
+        b.link (Src::Wheel, "spread", 0.f, 0.3f);
+        b.fx (0, chimera::FXChorus, { { "mode", 1.f }, { "mix", 0.3f } });
+        b.fx (1, chimera::FXAmbient, { { "engine", 2.f }, { "mix", 0.35f }, { "decay", 8.f } });
+        b.set ("master", 1.3f); } },
+    { "rope bridge", "pad", [] (Builder& b) {           // three bowed saws; the wheel sets them swinging
+        b.set ("nodes", 3); b.set ("position", 3.f); b.set ("fmodel", 1); b.set ("cutoff", 0.62f); b.set ("res", 0.1f); b.set ("snap", 1);
+        b.set ("spread", 0.2f); b.set ("chaos", 0.5f); b.set ("speed", 0.3f); b.set ("att", 0.45f); b.set ("dec", 0.6f); b.set ("sus", 0.85f);
+        b.set ("rel", 0.6f); b.set ("velsens", 0.5f); b.set ("fm", 0.f); b.set ("net", 0.12f); b.set ("fold", 0.f);
+        b.link (Src::Wheel, "speed", 0.f, 0.4f);
+        b.link (Src::Wheel, "chaos", 0.f, 0.3f);
+        b.link (Src::Field, "cutoff", 0.f, 0.15f);
+        b.link (Src::Field, "fine", -0.04f, 0.04f);
+        b.fx (0, chimera::FXChorus, { { "mode", 1.f }, { "mix", 0.4f } });
+        b.fx (1, chimera::FXTape, { { "mix", 1.f } });
+        b.fx (2, chimera::FXAmbient, { { "mix", 0.2f } });
+        b.set ("master", 1.4f); } },
+    { "high aerial", "atmosphere", [] (Builder& b) {    // glass up high, the wheel adds the shimmer
+        b.set ("nodes", 12); b.set ("position", 15.f); b.set ("snap", 1); b.set ("spread", 0.45f); b.set ("octave", 1); b.set ("fm", 0.12f);
+        b.set ("ratio", 2.f); b.set ("cutoff", 0.78f); b.set ("res", 0.1f); b.set ("att", 0.7f); b.set ("dec", 0.7f); b.set ("sus", 0.8f);
+        b.set ("rel", 0.85f); b.set ("speed", 0.4f); b.set ("chaos", 0.2f); b.set ("spin", 0.3f); b.set ("focus", 0.4f);
+        b.link (Src::Field, "position", 0.f, 0.1f);
+        b.link (Src::Lfo1, "fm", 0.f, 0.1f);
+        b.link (Src::Wheel, "fm", 0.f, 0.3f);
+        b.fx (0, chimera::FXChorus, { { "mix", 0.3f } });
+        b.fx (1, chimera::FXAmbient, { { "engine", 1.f }, { "mix", 0.45f }, { "size", 0.8f }, { "decay", 12.f } });
+        b.fx (A0, chimera::FXKorale);
+        b.set ("sendA", 0.25f);
+        b.set ("master", -5.9f); } },
+    { "warm bath", "atmosphere", [] (Builder& b) {      // slow sine bowls, beating, as wide as it goes
+        b.set ("nodes", 6); b.set ("position", 0.f); b.set ("fold", 0.15f); b.set ("snap", 1); b.set ("spread", 0.35f); b.set ("octave", -1);
+        b.set ("anchor", 0.4f); b.set ("att", 0.8f); b.set ("dec", 0.8f); b.set ("sus", 1.f); b.set ("rel", 0.9f); b.set ("cutoff", 0.6f);
+        b.set ("speed", 0.12f); b.set ("chaos", 0.2f); b.set ("focus", 0.3f); b.set ("fm", 0.f); b.set ("net", 0.05f);
+        b.link (Src::NodeRnd, "fine", -0.04f, 0.04f);
+        b.link (Src::Field, "fold", 0.f, 0.15f);
+        b.link (Src::Wheel, "fold", 0.f, 0.25f);
+        b.fx (0, chimera::FXStereo, { { "width", 2.f }, { "haas", 12.f }, { "monobelow", 120.f } });
+        b.fx (1, chimera::FXAmbient, { { "engine", 2.f }, { "mix", 0.5f }, { "decay", 14.f } });
+        b.set ("master", -15.f); } },
+
+    { "chain link", "sequence", [] (Builder& b) {       // the ring as a sequencer: a triangle turning through it, minor
+        b.set ("nodes", 16); b.set ("trig", 1); b.set ("ring", 0.55f); b.set ("shape", 1.f); b.set ("scale", 0.9f); b.set ("speed", 0.45f);
+        b.set ("chaos", 0.1f); b.set ("snap", 2); b.set ("scaleType", 0); b.set ("spread", 0.6f); b.set ("position", 4.f); b.set ("cutoff", 0.5f);
+        b.set ("res", 0.3f); b.set ("att", 0.12f); b.set ("dec", 0.5f); b.set ("sus", 0.f); b.set ("rel", 0.3f); b.set ("focus", 0.3f);
+        b.link (Src::Hit, "cutoff", 0.f, 0.2f);
+        b.link (Src::Field, "position", 0.f, 0.15f);
+        b.link (Src::Wheel, "chaos", 0.f, 0.4f);
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.4f } });
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.2f } });
+        b.set ("sendA", 0.3f);
+        b.set ("master", 6.0f);
+        b.fx (5, chimera::FXStereo, { { "out", 1.4f } }); } },   // (trigger notes are short: brought up to the rest)
+    { "fuse", "sequence", [] (Builder& b) {             // a bright square, quick, sync-wave ticks
+        b.set ("nodes", 8); b.set ("trig", 1); b.set ("ring", 0.6f); b.set ("shape", 2.f); b.set ("speed", 0.6f); b.set ("chaos", 0.05f);
+        b.set ("snap", 2); b.set ("scaleType", 8); b.set ("spread", 0.7f); b.set ("octave", 1); b.set ("position", 7.f); b.set ("fm", 0.2f);
+        b.set ("cutoff", 0.75f); b.set ("res", 0.35f); b.set ("fmodel", 2); b.set ("att", 0.12f); b.set ("dec", 0.45f); b.set ("sus", 0.f); b.set ("rel", 0.25f);
+        b.link (Src::Hit, "fm", 0.f, 0.2f);
+        b.link (Src::Wheel, "speed", 0.f, 0.3f);
+        b.fx (0, chimera::FXStereo, { { "width", 1.3f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.35f } });
+        b.set ("sendA", 0.35f);
+        b.set ("master", 6.0f);
+        b.fx (5, chimera::FXStereo, { { "out", 3.2f } }); } },   // (trigger notes are short: brought up to the rest)
+    { "figure eight", "sequence", [] (Builder& b) {     // a turning star of fm sines; the wheel pulls the ratio out of tune
+        b.set ("nodes", 32); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("shape", 3.f); b.set ("spin", 0.25f); b.set ("speed", 0.55f);
+        b.set ("chaos", 0.15f); b.set ("snap", 2); b.set ("scaleType", 0); b.set ("spread", 0.65f); b.set ("position", 0.f); b.set ("fm", 0.35f);
+        b.set ("ratio", 3.f); b.set ("cutoff", 0.7f); b.set ("att", 0.12f); b.set ("dec", 0.5f); b.set ("sus", 0.f); b.set ("rel", 0.4f); b.set ("focus", 0.5f);
+        b.link (Src::Field, "fm", 0.f, 0.25f);
+        b.link (Src::Wheel, "ratio", 0.f, 0.2f);
+        b.fx (0, chimera::FXChorus, { { "mix", 0.25f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.25f } });
+        b.set ("master", 6.0f); } },   // (trigger notes are short: brought up to the rest)
+    { "dorian skip", "sequence", [] (Builder& b) {      // reedy steps in dorian, bouncing off a half-square
+        b.set ("nodes", 8); b.set ("trig", 1); b.set ("ring", 0.62f); b.set ("shape", 1.5f); b.set ("speed", 0.5f); b.set ("chaos", 0.2f);
+        b.set ("snap", 2); b.set ("scaleType", 2); b.set ("spread", 0.55f); b.set ("position", 12.f); b.set ("cutoff", 0.55f); b.set ("res", 0.25f);
+        b.set ("att", 0.12f); b.set ("dec", 0.45f); b.set ("sus", 0.f); b.set ("rel", 0.25f); b.set ("impact", 0.5f);
+        b.link (Src::Wheel, "speed", 0.f, 0.35f);
+        b.link (Src::Field, "cutoff", 0.f, 0.2f);
+        b.fx (0, chimera::FXSpring, { { "mix", 0.3f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.3f } });
+        b.set ("sendA", 0.25f);
+        b.set ("master", 4.8f); } },   // (trigger notes are short: brought up to the rest)
+    { "cube walk", "sequence", [] (Builder& b) {        // a low square walking the minor pentatonic, squelched
+        b.set ("nodes", 8); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("shape", 2.f); b.set ("speed", 0.4f); b.set ("chaos", 0.05f);
+        b.set ("snap", 2); b.set ("scaleType", 8); b.set ("spread", 0.5f); b.set ("octave", -1); b.set ("position", 5.f); b.set ("fmodel", 3);
+        b.set ("cutoff", 0.48f); b.set ("res", 0.5f); b.set ("att", 0.12f); b.set ("dec", 0.45f); b.set ("sus", 0.f); b.set ("rel", 0.2f);
+        b.link (Src::Hit, "cutoff", 0.f, 0.25f);
+        b.link (Src::Wheel, "res", 0.f, 0.3f);
+        b.fx (0, chimera::FXDrive, { { "type", 1.f }, { "amt", 0.3f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.3f } });
+        b.set ("sendA", 0.22f);
+        b.set ("master", 6.0f);
+        b.fx (5, chimera::FXStereo, { { "out", 3.4f } }); } },   // (trigger notes are short: brought up to the rest)
+    { "talk box", "sequence", [] (Builder& b) {         // formant waves through a band pass: the swarm says a and o
+        b.set ("nodes", 16); b.set ("trig", 1); b.set ("ring", 0.55f); b.set ("shape", 3.f); b.set ("speed", 0.5f); b.set ("snap", 2);
+        b.set ("scaleType", 8); b.set ("spread", 0.5f); b.set ("position", 9.5f); b.set ("fmode", 1); b.set ("cutoff", 0.55f); b.set ("res", 0.6f);
+        b.set ("att", 0.12f); b.set ("dec", 0.5f); b.set ("sus", 0.f); b.set ("rel", 0.3f);
+        b.link (Src::Field, "position", 0.f, 0.06f);
+        b.link (Src::NodeY, "cutoff", -0.12f, 0.12f);
+        b.link (Src::Wheel, "cutoff", 0.f, 0.2f);
+        b.fx (0, chimera::FXChorus, { { "mix", 0.25f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.35f } });
+        b.set ("sendA", 0.25f);
+        b.set ("master", 6.0f);
+        b.fx (5, chimera::FXStereo, { { "out", 5.5f } }); } },   // (trigger notes are short: brought up to the rest)
+    { "carousel", "sequence", [] (Builder& b) {         // a slowly turning triangle of soft notes, warped tape
+        b.set ("nodes", 12); b.set ("trig", 1); b.set ("ring", 0.58f); b.set ("shape", 1.f); b.set ("speed", 0.42f); b.set ("chaos", 0.f);
+        b.set ("spin", 0.4f); b.set ("snap", 2); b.set ("scaleType", 0); b.set ("spread", 0.5f); b.set ("position", 1.f); b.set ("cutoff", 0.5f);
+        b.set ("att", 0.12f); b.set ("dec", 0.55f); b.set ("sus", 0.f); b.set ("rel", 0.5f);
+        b.link (Src::Wheel, "spin", 0.f, 0.3f);
+        b.fx (0, chimera::FXTape, { { "wow", 0.45f }, { "flutter", 0.25f }, { "mix", 1.f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.3f } });
+        b.set ("master", 1.5f); } },
+    { "bop", "sequence", [] (Builder& b) {              // round folded sines, pentatonic, gently
+        b.set ("nodes", 24); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("shape", 0.5f); b.set ("speed", 0.35f); b.set ("chaos", 0.1f);
+        b.set ("snap", 2); b.set ("scaleType", 7); b.set ("spread", 0.45f); b.set ("position", 0.f); b.set ("fold", 0.2f); b.set ("cutoff", 0.5f);
+        b.set ("att", 0.12f); b.set ("dec", 0.5f); b.set ("sus", 0.f); b.set ("rel", 0.35f); b.set ("focus", 0.6f);
+        b.link (Src::Field, "fold", 0.f, 0.2f);
+        b.link (Src::Wheel, "speed", 0.f, 0.3f);
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.4f } });
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.22f } });
+        b.set ("sendA", 0.3f);
+        b.set ("master", 6.0f);
+        b.fx (5, chimera::FXStereo, { { "out", 2.2f } }); } },   // (trigger notes are short: brought up to the rest)
+
+    { "tumbler", "bell", [] (Builder& b) {              // glass, wandering, now and then across the ring
+        b.set ("nodes", 16); b.set ("trig", 1); b.set ("ring", 0.7f); b.set ("shape", 0.55f); b.set ("speed", 0.3f); b.set ("chaos", 0.6f);
+        b.set ("snap", 2); b.set ("scaleType", 0); b.set ("spread", 0.7f); b.set ("octave", 1); b.set ("position", 15.f); b.set ("cutoff", 0.6f);
+        b.set ("att", 0.12f); b.set ("dec", 0.62f); b.set ("sus", 0.f); b.set ("rel", 0.8f);
+        b.link (Src::Hit, "position", 0.f, 0.05f);
+        b.link (Src::Wheel, "chaos", 0.f, 0.3f);
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.35f } });
+        b.fx (A0, chimera::FXKorale);
+        b.set ("sendA", 0.2f);
+        b.set ("master", 6.0f);
+        b.fx (5, chimera::FXStereo, { { "out", 0.3f } }); } },   // (trigger notes are short: brought up to the rest)
+    { "tin box", "bell", [] (Builder& b) {              // a music box: bells in major, the loud ones near the Observer
+        b.set ("nodes", 24); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("shape", 1.f); b.set ("speed", 0.3f); b.set ("chaos", 0.3f);
+        b.set ("snap", 2); b.set ("scaleType", 1); b.set ("spread", 0.6f); b.set ("octave", 1); b.set ("position", 14.f); b.set ("fm", 0.1f);
+        b.set ("ratio", 4.f); b.set ("cutoff", 0.68f); b.set ("focus", 0.7f); b.set ("att", 0.12f); b.set ("dec", 0.62f); b.set ("sus", 0.f); b.set ("rel", 0.7f);
+        b.link (Src::Wheel, "speed", 0.f, 0.3f);
+        b.fx (0, chimera::FXTape, { { "wow", 0.35f }, { "flutter", 0.2f }, { "mix", 1.f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.25f } });
+        b.set ("master", -1.0f); } },
+    { "dew", "bell", [] (Builder& b) {                  // many small drops, major, the field picks their wave
+        b.set ("nodes", 40); b.set ("trig", 1); b.set ("ring", 0.45f); b.set ("shape", 0.6f); b.set ("speed", 0.25f); b.set ("chaos", 0.45f);
+        b.set ("snap", 2); b.set ("scaleType", 1); b.set ("spread", 0.75f); b.set ("position", 0.f); b.set ("fold", 0.f); b.set ("cutoff", 0.7f);
+        b.set ("att", 0.12f); b.set ("dec", 0.55f); b.set ("sus", 0.f); b.set ("rel", 0.6f); b.set ("focus", 0.6f);
+        b.link (Src::Field, "position", 0.f, 0.12f);
+        b.link (Src::Wheel, "fold", 0.f, 0.2f);
+        b.fx (A0, chimera::FXDelay, { { "mode", 2.f }, { "fb", 0.45f } });
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.4f } });
+        b.set ("sendA", 0.25f);
+        b.set ("master", 5.7f); } },   // (trigger notes are short: brought up to the rest)
+
+    { "bowed iron", "texture", [] (Builder& b) {        // four metal voices rubbed: fm, network, wheel for pressure
+        b.set ("nodes", 4); b.set ("position", 13.f); b.set ("fm", 0.14f); b.set ("ratio", 3.f); b.set ("net", 0.18f); b.set ("netMode", 0);
+        b.set ("fold", 0.06f); b.set ("cutoff", 0.7f); b.set ("res", 0.35f); b.set ("att", 0.6f); b.set ("dec", 0.8f); b.set ("sus", 0.85f);
+        b.set ("rel", 0.75f); b.set ("speed", 0.3f); b.set ("chaos", 0.4f); b.set ("focus", 0.3f); b.set ("snap", 1); b.set ("spread", 0.2f);
+        b.link (Src::Wheel, "fm", 0.f, 0.2f);
+        b.link (Src::Wheel, "net", 0.f, 0.2f);
+        b.link (Src::Field, "cutoff", 0.f, 0.2f);
+        b.link (Src::Lfo2, "ratio", -0.01f, 0.01f);
+        b.fx (0, chimera::FXStereo, { { "width", 1.5f } });
+        b.fx (1, chimera::FXAmbient, { { "engine", 3.f }, { "mix", 0.35f } });
+        b.set ("master", -5.3f); } },
+    { "odd tines", "keys", [] (Builder& b) {            // two struck tines and a root, harder is brighter
+        b.set ("nodes", 2); b.set ("position", 14.f); b.set ("fm", 0.25f); b.set ("ratio", 3.5f); b.set ("att", 0.f); b.set ("dec", 0.55f);
+        b.set ("sus", 0.f); b.set ("rel", 0.55f); b.set ("velsens", 0.8f); b.set ("snap", 1); b.set ("spread", 0.3f); b.set ("anchor", 0.3f);
+        b.set ("cutoff", 0.7f); b.set ("speed", 0.2f); b.set ("net", 0.f);
+        b.link (Src::Vel, "fm", 0.f, 0.25f, CurveKind::Exp);
+        b.link (Src::Field, "ratio", 0.f, 0.03f);
+        b.link (Src::Wheel, "dec", 0.f, 0.3f);
+        b.fx (0, chimera::FXSpring, { { "mix", 0.3f } });
+        b.fx (1, chimera::FXStereo, { { "width", 0.5f } });
+        b.set ("master", 2.8f); } },
+    { "gong field", "texture", [] (Builder& b) {        // three inharmonic voices ringing into each other
+        b.set ("nodes", 3); b.set ("position", 0.f); b.set ("fm", 0.3f); b.set ("ratio", 1.41f); b.set ("fold", 0.05f); b.set ("net", 0.12f);
+        b.set ("netMode", 1); b.set ("cutoff", 0.65f); b.set ("att", 0.01f); b.set ("dec", 0.9f); b.set ("sus", 0.2f); b.set ("rel", 0.85f);
+        b.set ("speed", 0.2f); b.set ("chaos", 0.3f); b.set ("octave", -1); b.set ("snap", 0); b.set ("spread", 0.15f);
+        b.set ("e2a", 0.f); b.set ("e2d", 0.6f); b.set ("e2s", 0.f);
+        b.link (Src::Field, "fm", 0.f, 0.12f);
+        b.link (Src::Env2, "fm", 0.f, 0.15f);
+        b.link (Src::Vel, "fold", 0.f, 0.2f);
+        b.link (Src::Wheel, "net", 0.f, 0.3f);
+        b.fx (0, chimera::FXStereo, { { "width", 1.4f } });
+        b.fx (1, chimera::FXAmbient, { { "engine", 2.f }, { "mix", 0.35f }, { "decay", 10.f } });
+        b.set ("master", -2.7f); } },
+    { "starburst", "bell", [] (Builder& b) {            // a star of bells all wired together, struck
+        b.set ("nodes", 24); b.set ("net", 0.35f); b.set ("netMode", 0); b.set ("position", 14.f); b.set ("snap", 2); b.set ("scaleType", 8);
+        b.set ("spread", 0.6f); b.set ("att", 0.f); b.set ("dec", 0.5f); b.set ("sus", 0.05f); b.set ("rel", 0.6f); b.set ("chaos", 0.15f);
+        b.set ("shape", 3.f); b.set ("ratio", 2.76f); b.set ("fm", 0.2f); b.set ("cutoff", 0.6f);
+        b.link (Src::Field, "net", 0.f, 0.15f);
+        b.link (Src::Wheel, "fm", 0.f, 0.3f);
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.4f } });
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.3f } });
+        b.set ("sendA", 0.25f);
+        b.set ("master", -0.2f); } },
+
+    { "one eye", "bass", [] (Builder& b) {              // one voice, ten folded sines; the wheel folds harder
+        b.set ("mode", 1); b.set ("glide", 0.15f); b.set ("nodes", 10); b.set ("position", 0.f); b.set ("fold", 0.35f); b.set ("snap", 0);
+        b.set ("spread", 0.1f); b.set ("octave", -1); b.set ("cutoff", 0.55f); b.set ("fmodel", 1); b.set ("res", 0.25f); b.set ("att", 0.01f);
+        b.set ("dec", 0.4f); b.set ("sus", 0.8f); b.set ("rel", 0.2f); b.set ("fm", 0.f); b.set ("net", 0.05f);
+        b.link (Src::Wheel, "fold", 0.f, 0.45f);
+        b.link (Src::Field, "fold", 0.f, 0.15f);
+        b.fx (0, chimera::FXDrive, { { "type", 0.f }, { "amt", 0.2f } });
+        b.fx (1, chimera::FXComp, { { "character", 1.f } });
+        b.set ("master", -0.4f); } },
+    { "rave tower", "lead", [] (Builder& b) {           // eight saws stacked in octaves and fifths, detuned: a stab
+        b.set ("nodes", 8); b.set ("position", 3.f); b.set ("snap", 1); b.set ("spread", 0.7f); b.set ("cutoff", 0.8f); b.set ("res", 0.2f);
+        b.set ("fmodel", 2); b.set ("att", 0.f); b.set ("dec", 0.5f); b.set ("sus", 0.7f); b.set ("rel", 0.3f); b.set ("focus", 0.1f);
+        b.set ("speed", 0.3f); b.set ("chaos", 0.2f); b.set ("fm", 0.f); b.set ("net", 0.f);
+        b.link (Src::NodeRnd, "fine", -0.06f, 0.06f);
+        b.link (Src::Wheel, "cutoff", 0.f, 0.2f);
+        b.fx (0, chimera::FXChorus, { { "mode", 1.f }, { "mix", 0.5f } });
+        b.fx (1, chimera::FXDrive, { { "type", 1.f }, { "amt", 0.2f } });
+        b.fx (2, chimera::FXAmbient, { { "mix", 0.2f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.3f } });
+        b.set ("sendA", 0.2f);
+        b.set ("master", -3.5f); } },
+    { "chapel fm", "keys", [] (Builder& b) {            // three organ nodes through a notch that the field moves
+        b.set ("nodes", 3); b.set ("position", 11.f); b.set ("fm", 0.08f); b.set ("ratio", 2.f); b.set ("snap", 1); b.set ("spread", 0.4f);
+        b.set ("anchor", 0.5f); b.set ("fmode", 0); b.set ("cutoff", 0.5f); b.set ("res", 0.3f); b.set ("att", 0.05f); b.set ("dec", 0.5f);
+        b.set ("sus", 1.f); b.set ("rel", 0.25f); b.set ("speed", 0.1f); b.set ("chaos", 0.1f); b.set ("net", 0.f);
+        b.link (Src::Field, "cutoff", -0.1f, 0.1f);
+        b.link (Src::Lfo1, "cutoff", -0.04f, 0.04f);
+        b.link (Src::Wheel, "fm", 0.f, 0.25f);
+        b.fx (0, chimera::FXChorus, { { "mode", 3.f }, { "mix", 0.4f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.2f } });
+        b.set ("master", -2.5f); } },
+
+    { "breeze", "texture", [] (Builder& b) {            // noise-bright fm through a whistling band pass
+        b.set ("nodes", 3); b.set ("position", 17.f); b.set ("fm", 0.5f); b.set ("ratio", 7.3f); b.set ("fmode", 1); b.set ("cutoff", 0.42f);
+        b.set ("res", 0.6f); b.set ("att", 0.8f); b.set ("dec", 0.7f); b.set ("sus", 1.f); b.set ("rel", 0.85f); b.set ("speed", 0.2f);
+        b.set ("chaos", 0.6f); b.set ("snap", 0);
+        b.link (Src::Field, "cutoff", 0.f, 0.25f);
+        b.link (Src::Lfo1, "cutoff", -0.1f, 0.1f);
+        b.link (Src::Wheel, "res", 0.f, 0.3f);
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.4f } });
+        b.set ("master", -7.3f); } },
+    { "far sirens", "texture", [] (Builder& b) {        // nodes bend away from the note as they pass the Observer
+        b.set ("nodes", 4); b.set ("position", 2.f); b.set ("spread", 0.8f); b.set ("snap", 0); b.set ("speed", 0.6f); b.set ("chaos", 0.2f);
+        b.set ("focus", 0.6f); b.set ("reach", 0.5f); b.set ("cutoff", 0.6f); b.set ("res", 0.3f); b.set ("att", 0.5f); b.set ("sus", 0.9f);
+        b.set ("rel", 0.7f);
+        b.link (Src::Wheel, "speed", 0.f, 0.3f);
+        b.fx (A0, chimera::FXDelay, { { "mode", 2.f }, { "fb", 0.5f } });
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.45f } });
+        b.set ("sendA", 0.3f);
+        b.set ("master", -9.6f); } },
 };
 } // namespace
 

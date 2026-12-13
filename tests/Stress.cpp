@@ -532,3 +532,107 @@ bool notesEnd (int rounds)
     std::printf ("%s  every key let go: no note left held (%d of %d runs had some)%s%s\n", ok ? "ok  " : "FAIL", stuck, runs, ok ? "" : "\n      first: ", first.toRawUTF8());
     return ok;
 }
+
+// MAJONEZ_ONLY=render:<first preset>: each factory preset from there played a short phrase (a chord with the mod wheel
+// rising, single notes, a low held note), written as WAV files for listening and measuring
+void renderPresets (int first, const juce::File& dir)
+{
+    dir.createDirectory();
+    auto pOwner = std::make_unique<MajonezProcessor>();
+    auto& p = *pOwner;
+    const double sr = 48000.0; const int bs = 512;
+    p.setRateAndBufferSizeDetails (sr, bs);
+    p.prepareToPlay (sr, bs);
+    for (int idx = first; idx < (int) p.presets.size() && p.presets[(size_t) idx].factoryIndex >= 0; ++idx)
+    {
+        p.loadPreset (idx);
+        if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NOFX", {}).isNotEmpty())
+            for (int s = 0; s < kNumSlots; ++s) if (s != 5) p.clearSlot (s);   // (slot 5 holds the level)
+        p.engine.syncSlots();
+        p.prepareToPlay (sr, bs);       // fresh tails between presets
+        const int total = (int) (sr * 16.0);
+        juce::AudioBuffer<float> out (2, total);
+        juce::AudioBuffer<float> buf (2, bs);
+        struct Ev { double t; juce::MidiMessage m; };
+        std::vector<Ev> evs;
+        for (int k : { 48, 55, 63 }) evs.push_back ({ 0.0, juce::MidiMessage::noteOn (1, k, (juce::uint8) 90) });
+        for (int i = 0; i <= 40; ++i) evs.push_back ({ 1.0 + i * 0.1, juce::MidiMessage::controllerEvent (1, 1, i * 127 / 40) });
+        for (int k : { 48, 55, 63 }) evs.push_back ({ 6.0, juce::MidiMessage::noteOff (1, k) });
+        evs.push_back ({ 6.0, juce::MidiMessage::controllerEvent (1, 1, 0) });
+        const int line[] = { 60, 67, 70, 72 };
+        for (int i = 0; i < 4; ++i)
+        {
+            evs.push_back ({ 8.0 + i * 0.8, juce::MidiMessage::noteOn (1, line[i], (juce::uint8) (70 + i * 15)) });
+            evs.push_back ({ 8.0 + i * 0.8 + 0.6, juce::MidiMessage::noteOff (1, line[i]) });
+        }
+        evs.push_back ({ 11.6, juce::MidiMessage::noteOn (1, 36, (juce::uint8) 100) });
+        evs.push_back ({ 14.6, juce::MidiMessage::noteOff (1, 36) });
+        for (int pos = 0; pos < total; pos += bs)
+        {
+            const int n = std::min (bs, total - pos);
+            juce::MidiBuffer m;
+            for (auto& e : evs) { const int at = (int) (e.t * sr) - pos; if (at >= 0 && at < n) m.addEvent (e.m, at); }
+            buf.setSize (2, n, false, false, true);
+            p.processBlock (buf, m);
+            for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, buf, c, 0, n);
+        }
+        auto f = dir.getChildFile (juce::String (idx).paddedLeft ('0', 2) + " " + p.presetName + ".wav");
+        f.deleteFile();
+        {
+            // 32-bit float WAV, written by hand (the tests don't carry JUCE's audio formats)
+            juce::MemoryOutputStream w;
+            const uint32_t dataBytes = (uint32_t) total * 2u * 4u;
+            w.write ("RIFF", 4); w.writeInt ((int) (36 + dataBytes)); w.write ("WAVE", 4);
+            w.write ("fmt ", 4); w.writeInt (16); w.writeShort (3); w.writeShort (2); w.writeInt ((int) sr); w.writeInt ((int) sr * 8); w.writeShort (8); w.writeShort (32);
+            w.write ("data", 4); w.writeInt ((int) dataBytes);
+            for (int i = 0; i < total; ++i) { w.writeFloat (out.getSample (0, i)); w.writeFloat (out.getSample (1, i)); }
+            f.replaceWithData (w.getData(), w.getDataSize());
+        }
+        std::printf ("rendered %s (peak %.2f)\n", p.presetName.toRawUTF8(), out.getMagnitude (0, total));
+    }
+}
+
+// MAJONEZ_ONLY=tone: one held note of the init sound and a few variations, to measure how clean the oscillators are
+void renderTones (const juce::File& dir)
+{
+    dir.createDirectory();
+    struct V { const char* name; std::function<void (MajonezProcessor&)> set; };
+    const V vs[] = {
+        { "plain", [] (MajonezProcessor&) {} },
+        { "still", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); } },
+        { "still-nofx", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::Fm, 0.f); p.setValue (P::Net, 0.f); p.setValue (P::Fold, 0.f); } },
+        { "fm", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::Net, 0.f); p.setValue (P::Fold, 0.f); p.setValue (P::Fm, 0.3f); p.setValue (P::Ratio, 2.f); } },
+        { "fold", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::Net, 0.f); p.setValue (P::Fm, 0.f); p.setValue (P::Fold, 0.3f); } },
+        { "net", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::Fm, 0.f); p.setValue (P::Fold, 0.f); p.setValue (P::Net, 0.3f); } },
+    };
+    for (int q = 1; q <= 2; ++q)
+        for (const auto& v : vs)
+        {
+            auto pOwner = std::make_unique<MajonezProcessor>();
+            auto& p = *pOwner;
+            const double sr = 48000.0; const int bs = 512;
+            p.setRateAndBufferSizeDetails (sr, bs); p.prepareToPlay (sr, bs);
+            p.loadPreset (0);
+            for (int s = 0; s < kNumSlots; ++s) p.clearSlot (s);
+            p.setValue (P::Limiter, 0.f); p.setValue (P::Position, 2.f); p.setValue (P::Cutoff, 1.f); p.setValue (P::Res, 0.f);
+            v.set (p);
+            p.setQuality (q);
+            p.engine.syncSlots();
+            const int total = (int) (sr * 3.0);
+            juce::AudioBuffer<float> out (2, total), buf (2, bs);
+            for (int pos = 0; pos < total; pos += bs)
+            {
+                juce::MidiBuffer m;
+                if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 76, (juce::uint8) 100), 0);
+                p.processBlock (buf, m);
+                for (int c = 0; c < 2; ++c) out.copyFrom (c, pos, buf, c, 0, std::min (bs, total - pos));
+            }
+            juce::MemoryOutputStream w;
+            const uint32_t dataBytes = (uint32_t) total * 2u * 4u;
+            w.write ("RIFF", 4); w.writeInt ((int) (36 + dataBytes)); w.write ("WAVE", 4);
+            w.write ("fmt ", 4); w.writeInt (16); w.writeShort (3); w.writeShort (2); w.writeInt ((int) sr); w.writeInt ((int) sr * 8); w.writeShort (8); w.writeShort (32);
+            w.write ("data", 4); w.writeInt ((int) dataBytes);
+            for (int i = 0; i < total; ++i) { w.writeFloat (out.getSample (0, i)); w.writeFloat (out.getSample (1, i)); }
+            dir.getChildFile (juce::String ("q") + juce::String (q) + " " + v.name + ".wav").replaceWithData (w.getData(), w.getDataSize());
+        }
+}

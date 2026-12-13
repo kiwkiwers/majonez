@@ -14,6 +14,8 @@ void coreSpeed();
 bool stealingIsSmooth();
 bool editorWhilePlaying (double seconds);
 bool notesEnd (int rounds);
+void renderPresets (int first, const juce::File& dir);
+void renderTones (const juce::File& dir);
 
 namespace
 {
@@ -103,6 +105,8 @@ int main (int argc, char** argv)
         if (only.startsWith ("steal")) return stealingIsSmooth() ? 0 : 1;
         if (only.startsWith ("window")) return editorWhilePlaying (secs) ? 0 : 1;
         if (only.startsWith ("notes")) return notesEnd (juce::jmax (1, c)) ? 0 : 1;
+        if (only.startsWith ("render")) { renderPresets (c, out); return 0; }
+        if (only.startsWith ("tone")) { renderTones (out); return 0; }
     }
 
     // ---- every preset plays
