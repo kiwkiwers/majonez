@@ -58,8 +58,11 @@ void Swarm::init (uint32_t seed) noexcept
         d.rnd = r() * 2.f - 1.f;
         d.det = r() * 2.f - 1.f;
         d.phase0 = r();
-        d.vx = d.vy = 0.f; d.d0 = -1.f; d.w = 0.f; d.crossed = false; d.init = false;
+        d.vx = d.vy = 0.f; d.tx = d.ty = 0.f; d.d0 = -1.f; d.od = -1.f; d.vr = 0.f; d.w = 0.f; d.crossed = false; d.init = false;
+        nb[(size_t) i] = i;
     }
+    steps = 0;
+    strobeT = 0.f;
 }
 
 void Swarm::kick (float amount, int count) noexcept
@@ -74,31 +77,124 @@ void Swarm::kick (float amount, int count) noexcept
     }
 }
 
+void Swarm::findNeighbours (int count) noexcept
+{
+    for (int i = 0; i < count; ++i)
+    {
+        float best = 1e9f; int bi = i;
+        const float xi = n[(size_t) i].x, yi = n[(size_t) i].y;
+        for (int j = 0; j < count; ++j)
+        {
+            if (j == i) continue;
+            const float dx = n[(size_t) j].x - xi, dy = n[(size_t) j].y - yi, d = dx * dx + dy * dy;
+            if (d < best) { best = d; bi = j; }
+        }
+        nb[(size_t) i] = bi;
+    }
+}
+
 void Swarm::step (const SwarmStep& s, int count) noexcept
 {
     const float dt = s.dt;
     const float ox = (s.obsX - 0.5f) * kFieldW, oy = (s.obsY - 0.5f) * kFieldH;
     const float reach = (18.f + s.reach * 150.f * 1.4f) / 150.f;
     const float ringR = s.ring * s.b.scale;
+    // strobe: the nodes are seen (heard) where they were at the last frame
+    bool frame = true;
+    if (s.strobe > 0.f)
+    {
+        strobeT += dt;
+        if (strobeT >= s.strobe) strobeT = std::fmod (strobeT, s.strobe);
+        else frame = false;
+    }
     for (int i = 0; i < count; ++i)
     {
         auto& d = n[(size_t) i];
         const float spd = s.speed ? clamp01 (s.speed[i]) : 0.34f, ch = s.chaos ? clamp01 (s.chaos[i]) : 0.26f;
         const float sp = s.speedHz >= 0.f ? s.speedHz * kTwoPi : orbitRate (spd);
-        d.th += dt * sp * d.sm * d.dir;
+        // which way it turns: orbit swings more and more of the nodes one way
+        const float own = (d.rnd + 1.f) * 0.5f;
+        const float dir = std::abs (s.orbit) > own ? (s.orbit > 0.f ? 1.f : -1.f) : d.dir;
+        d.th += dt * sp * d.sm * dir;
         if (d.th > 1000.f || d.th < -1000.f) d.th = std::fmod (d.th, kTwoPi);
-        const float tr = d.rho * s.b.radius (d.th);
-        const float tx = std::cos (d.th) * tr, ty = std::sin (d.th) * tr;
-        if (! d.init) { d.x = tx; d.y = ty; d.init = true; }
+        // where its path wants it now
+        const float rho = 0.56f + (d.rho - 0.56f) * clamp01 (s.scatter);
+        float tx, ty;
+        switch (s.path)
+        {
+            case 1:     // figure 8, each turned its own way
+            {
+                const float fx = std::cos (d.th), fy = std::sin (2.f * d.th) * 0.6f;
+                const float q = std::fmod (d.ph, kTwoPi), cq = std::cos (q), sq = std::sin (q);
+                const float rx = fx * cq - fy * sq, ry = fx * sq + fy * cq;
+                const float r = rho * s.b.radius (std::atan2 (ry, rx));
+                tx = rx * r; ty = ry * r;
+                break;
+            }
+            case 2:     // spiral: breathing in and out as it goes round
+            {
+                const float tr = rho * (0.25f + 0.75f * (0.5f + 0.5f * std::sin (d.th * 0.5f + d.ph))) * s.b.radius (d.th);
+                tx = std::cos (d.th) * tr; ty = std::sin (d.th) * tr;
+                break;
+            }
+            case 3:     // swing: back and forth through the middle, along its own line
+            {
+                const float ax = std::fmod (d.ph, kTwoPi), sw = std::sin (d.th);
+                const float r = rho * s.b.radius (sw >= 0.f ? ax : ax + kPi);
+                tx = std::cos (ax) * sw * r; ty = std::sin (ax) * sw * r;
+                break;
+            }
+            case 4:     // wander: drifting from place to place
+            {
+                const float tt = s.time * (0.12f + 0.5f * sp * d.sm);
+                const float a = d.ph + 2.1f * std::sin (tt * 0.31f + d.ph) + 1.3f * std::sin (tt * 0.17f + d.ph * 2.3f);
+                const float tr = rho * (0.55f + 0.45f * std::sin (tt * 0.23f + d.ph * 0.7f)) * s.b.radius (a);
+                tx = std::cos (a) * tr; ty = std::sin (a) * tr;
+                break;
+            }
+            default:    // orbit
+            {
+                const float tr = rho * s.b.radius (d.th);
+                tx = std::cos (d.th) * tr; ty = std::sin (d.th) * tr;
+                break;
+            }
+        }
+        if (! d.init) { d.x = d.sx = d.tx = tx; d.y = d.sy = d.ty = ty; d.init = true; }
+        // how fast the path itself moves: the node is damped towards that, not towards standing still, so it keeps
+        // up with a fast (tempo-synced) orbit instead of falling in towards the middle
+        float pvx = dt > 0.f ? (tx - d.tx) / dt : 0.f, pvy = dt > 0.f ? (ty - d.ty) / dt : 0.f;
+        const float pv = std::hypot (pvx, pvy);
+        if (pv > 40.f) { pvx *= 40.f / pv; pvy *= 40.f / pv; }      // (a jump of the path is not a speed)
+        d.tx = tx; d.ty = ty;
         const float nt = s.time * (0.35f + sp) + d.ph;
         const float fx = std::sin (nt * 1.7f) + std::sin (nt * 0.73f + d.ph * 1.3f) * 0.8f;
         const float fy = std::cos (nt * 1.37f + d.ph) + std::sin (nt * 0.91f - d.ph) * 0.8f;
         const float k = 26.f * (1.f - ch);
         const float push = ch * 2.8f * (0.25f + sp);
-        d.vx += ((tx - d.x) * k + fx * push) * dt;
-        d.vy += ((ty - d.y) * k + fy * push) * dt;
-        const float damp = std::exp (-dt * (3.f + 7.f * (1.f - ch)));
-        d.vx *= damp; d.vy *= damp;
+        float ax = (tx - d.x) * k + fx * push;
+        float ay = (ty - d.y) * k + fy * push;
+        // gravity: the Observer pulls them in (or pushes them off), gently near it
+        if (s.gravity != 0.f)
+        {
+            const float gx = ox - d.x, gy = oy - d.y, gd = std::hypot (gx, gy) + 1e-3f;
+            const float g = s.gravity * 13.f * std::min (1.f, gd * 1.6f) / gd;
+            ax += gx * g; ay += gy * g;
+        }
+        // repel: away from its nearest neighbour
+        if (s.repel > 0.f && count > 1)
+        {
+            const auto& o = n[(size_t) nb[(size_t) i]];
+            const float rx = d.x - o.x, ry = d.y - o.y, r2 = rx * rx + ry * ry + 0.004f;
+            const float f = s.repel * 0.9f / r2;
+            ax += rx * f; ay += ry * f;
+        }
+        d.vx += ax * dt;
+        d.vy += ay * dt;
+        // (the faster its path turns, the tighter it rides it: a slow path leaves kicks and chaos room to play)
+        const float damp = std::exp (-dt * (3.f + 7.f * (1.f - ch) + 2.f * sp * d.sm * (1.f - 0.7f * ch)));
+        const float follow = 1.f - ch * 0.6f;
+        d.vx = pvx * follow + (d.vx - pvx * follow) * damp;
+        d.vy = pvy * follow + (d.vy - pvy * follow) * damp;
         d.x += d.vx * dt; d.y += d.vy * dt;
         // inside the Boundary: pushed back to its edge, bouncing off it
         const float r = std::hypot (d.x, d.y);
@@ -113,13 +209,19 @@ void Swarm::step (const SwarmStep& s, int count) noexcept
                 if (vr > 0.f) { d.vx -= 1.8f * vr * ux; d.vy -= 1.8f * vr * uy; }
             }
         }
-        if (! std::isfinite (d.x) || ! std::isfinite (d.y)) { d.x = tx; d.y = ty; d.vx = d.vy = 0.f; }
-        const float dist = std::hypot (d.x, d.y);
+        if (! std::isfinite (d.x) || ! std::isfinite (d.y) || ! std::isfinite (d.vx) || ! std::isfinite (d.vy)) { d.x = d.tx = tx; d.y = d.ty = ty; d.vx = d.vy = 0.f; }
+        if (frame) { d.sx = d.x; d.sy = d.y; }
+        // what the rest hears: where it is seen
+        const float dist = std::hypot (d.sx, d.sy);
         d.crossed = d.d0 >= 0.f && (d.d0 - ringR) * (dist - ringR) < 0.f;
         d.d0 = dist;
-        const float od = std::hypot (d.x - ox, d.y - oy);
+        const float od = std::hypot (d.sx - ox, d.sy - oy);
+        if (d.od >= 0.f && dt > 0.f) d.vr += ((od - d.od) / dt - d.vr) * std::min (1.f, dt * 25.f);
+        d.od = od;
         const float w = std::max (0.f, 1.f - od / reach);
         d.w = w * w * (3.f - 2.f * w);
     }
+    if ((steps & 3) == 0) findNeighbours (count);
+    ++steps;
 }
 } // namespace mz

@@ -125,20 +125,26 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     content.setBounds (0, 0, 1200, 740);
     content.addAndMakeVisible (soundPage);
     content.addChildComponent (fxPageComp);
-    soundPage.setBounds (0, 0, 1200, 740);
-    fxPageComp.setBounds (0, 0, 1200, 740);
-    soundPage.setInterceptsMouseClicks (false, true);
-    fxPageComp.setInterceptsMouseClicks (false, true);
+    content.addChildComponent (compactPage);
+    for (auto* c : { &soundPage, &fxPageComp, &compactPage }) { c->setBounds (0, 0, 1200, 740); c->setInterceptsMouseClicks (false, true); }
+    for (auto* c : { &soundRight, &nodesRight, &rowMotion, &rowForces })
+    {
+        soundPage.addChildComponent (*c);
+        c->setBounds (0, 0, 1200, 740);
+        c->setInterceptsMouseClicks (false, true);
+    }
+    soundRight.setVisible (true); rowMotion.setVisible (true);
 
     // header
-    tabSound = std::make_unique<Pill> (*this, "sound", [this] { setPage (false); });
+    tabSound = std::make_unique<Pill> (*this, "sound", [this] { setPage (0); });
     tabSound->setHelp ("sound: the swarm, how it moves and what each node sounds like");
-    tabFx = std::make_unique<Pill> (*this, "effects", [this] { setPage (true); });
+    tabNodes = std::make_unique<Pill> (*this, "nodes", [this] { setPage (1); });
+    tabNodes->setHelp ("nodes: the node lane (every node's own value of a control, drawn by hand) and each node's pitch and place");
+    tabFx = std::make_unique<Pill> (*this, "effects", [this] { setPage (2); });
     tabFx->setHelp ("effects: the main chain and two sends, in any order you like");
-    tabSound->setFontSize (12.f); tabFx->setFontSize (12.f);
-    content.addAndMakeVisible (*tabSound); content.addAndMakeVisible (*tabFx);
-    tabSound->setBounds (183, 17, 64, 26); tabFx->setBounds (250, 17, 70, 26);
-    prevB = std::make_unique<IconButton> (*this, iconLeft(), "previous preset", [this] {
+    tabSound->setFontSize (12.f); tabNodes->setFontSize (12.f); tabFx->setFontSize (12.f);
+    content.addAndMakeVisible (*tabSound); content.addAndMakeVisible (*tabNodes); content.addAndMakeVisible (*tabFx);
+        prevB = std::make_unique<IconButton> (*this, iconLeft(), "previous preset", [this] {
         auto& pr = processor;
         if (pr.presets.empty()) return;
         pr.loadPreset ((pr.presetIndex - 1 + (int) pr.presets.size()) % (int) pr.presets.size());
@@ -169,6 +175,8 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     meter->setBounds (1082, 14, 104, 30);
 
     buildSound();
+    buildNodes();
+    buildCompact();
     buildKeys();
     buildFx();
     overlay = std::make_unique<Overlay> (*this);
@@ -180,6 +188,7 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     setResizable (true, true);
     if (auto* c = getConstrainer()) { c->setFixedAspectRatio (1200.0 / 740.0); c->setSizeLimits (900, 555, 2400, 1480); }
     setScale (processor.uiScale);
+    setLayout (processor.compactLayout);
     startTimerHz (60);
 }
 
@@ -214,9 +223,18 @@ Knob* MajonezEditor::knob (int param, float size, int x, int y, juce::Component&
     return k;
 }
 
+MenuCell* MajonezEditor::menuCell (int param, float size, int x, int y, int w, juce::Component& parent, const juce::String& label)
+{
+    auto* m = menus.add (new MenuCell (*this, param, size, label));
+    m->setBounds (x, y, w, m->cellHeight());
+    parent.addAndMakeVisible (m);
+    return m;
+}
+
 void MajonezEditor::buildSound()
 {
     auto& sp = soundPage;
+    auto& sr = soundRight;
     // the field
     field = std::make_unique<FieldView> (*this);
     sp.addAndMakeVisible (*field);
@@ -228,67 +246,85 @@ void MajonezEditor::buildSound()
     seedPill->setHelp ("seed: lock it and the swarm moves the same way every time a note starts, so a bounce sounds like what you heard");
     sp.addAndMakeVisible (*seedPill);
     seedPill->setBounds (516, 69, 56, 22);
+    // the controls under the field: shape and motion, or forces and the trigger's grid
     const int ky = 456;
     int x = 30;
-    for (int p : { P::Shape, P::Scale, P::Spin, P::Warp }) { knob (p, 32.f, x, ky, sp, {}, 44); x += 44; }
-    x = 220;
-    for (int p : { P::Speed, P::Chaos, P::Impact }) { knob (p, 32.f, x, ky, sp, {}, 44); x += 44; }
+    for (int p : { P::Shape, P::Scale, P::Spin, P::Warp }) { knob (p, 32.f, x, ky, rowMotion, {}, 44); x += 44; }
+    x = 214;
+    for (int p : { P::Speed, P::Chaos, P::Impact }) { knob (p, 32.f, x, ky, rowMotion, {}, 44); x += 44; }
     knobs.getLast()->setHelp (synthParam (P::Impact).help);
-    x = 366;
-    for (int p : { P::Reach, P::Focus }) { knob (p, 32.f, x, ky, sp, {}, 44); x += 44; }
+    x = 354;
+    for (int p : { P::Reach, P::Focus }) { knob (p, 32.f, x, ky, rowMotion, {}, 44); x += 44; }
     trigPill = std::make_unique<Pill> (*this, "off", [this] { processor.setValue (P::Trig, processor.value (P::Trig) > 0.5f ? 0.f : 1.f); });
     trigPill->setHelp ("trigger: when on, a node only sounds as it crosses the ring, so the swarm plays itself like a sequencer");
-    sp.addAndMakeVisible (*trigPill);
-    trigPill->setBounds (470, ky + 6, 44, 22);
-    knob (P::Ring, 32.f, 518, ky, sp, {}, 44);
+    rowMotion.addAndMakeVisible (*trigPill);
+    trigPill->setBounds (448, ky + 6, 42, 22);
+    knob (P::Ring, 32.f, 494, ky, rowMotion, {}, 44);
+    // forces
+    menuCell (P::Path, 32.f, 30, ky, 84, rowForces);
+    x = 124;
+    for (int p : { P::Orbit, P::Scatter, P::Gravity, P::Repel, P::Strobe }) { knob (p, 32.f, x, ky, rowForces, {}, 44); x += 44; }
+    trigPill2 = std::make_unique<Pill> (*this, "off", [this] { processor.setValue (P::Trig, processor.value (P::Trig) > 0.5f ? 0.f : 1.f); });
+    trigPill2->setHelp ("trigger: when on, a node only sounds as it crosses the ring, so the swarm plays itself like a sequencer");
+    rowForces.addAndMakeVisible (*trigPill2);
+    trigPill2->setBounds (360, ky + 6, 42, 22);
+    menuCell (P::TrigSync, 32.f, 408, ky, 72, rowForces, "sync");
+    knob (P::Ring, 32.f, 486, ky, rowForces, {}, 44);
+    // which of the two rows: a pill at the end of the headings
+    rowMotionP = std::make_unique<Pill> (*this, juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xb9 motion")), [this] { setFieldRow (0); });
+    rowMotionP->setHelp ("back to the Boundary, motion, the Observer and the trigger");
+    rowForcesP = std::make_unique<Pill> (*this, juce::String (juce::CharPointer_UTF8 ("forces \xe2\x80\xba")), [this] { setFieldRow (1); });
+    rowForcesP->setHelp ("forces: the path the nodes take, what pushes and pulls them, stop-frame motion, and the trigger in time with the song");
+    for (auto* p : { rowMotionP.get(), rowForcesP.get() }) { p->setFontSize (9.5f); sp.addAndMakeVisible (*p); p->setBounds (514, 431, 62, 18); }
+    rowMotionP->setVisible (false);
     for (auto* k : knobs) { if (k->getParam() == P::Speed) k->setHelp (synthParam (P::Speed).help + ". right-click to lock it to the song's tempo"); if (k->getParam() == P::Spin) k->setHelp (synthParam (P::Spin).help + ". right-click to lock it to the song's tempo"); }
 
     // timbre
     timbre = std::make_unique<TimbreView> (*this, "the wavetable: 18 shapes from sine to fracture. gold is the wave you set; amber lines are what nodes read when position is linked to the field");
-    sp.addAndMakeVisible (*timbre);
+    sr.addAndMakeVisible (*timbre);
     timbre->setBounds (606, 92, 286, 110);
-    knob (P::Position, 46.f, 898, 108, sp, {}, 72);
+    knob (P::Position, 46.f, 898, 108, sr, {}, 72);
     // pitch
     auto* snap = choices.add (new ChoicePills (*this, P::Snap, { "free", "harm", "scale" },
         { "free: nodes drift to any pitch", "harmonic: nodes jump only to octaves and fifths", "scale: nodes stay on a scale (click the name in the picture to pick it)" }));
-    sp.addAndMakeVisible (snap);
-    snap->setBounds (1074, 67, snap->idealWidth(), 20);
+    sr.addAndMakeVisible (snap);
     snap->setBounds (1184 - 10 - snap->idealWidth(), 67, snap->idealWidth(), 20);
     pitch = std::make_unique<PitchView> (*this, "each dot is a node's pitch around the note you play. the faint lines are where they snap");
-    sp.addAndMakeVisible (*pitch);
+    sr.addAndMakeVisible (*pitch);
     pitch->setBounds (998, 94, 172, 48);
-    x = 998;
-    for (int p : { P::Spread, P::Octave, P::Fine }) { knob (p, 28.f, x, 150, sp, {}, 44); x += 48; }
+    x = 992;
+    for (int p : { P::Spread, P::Tune, P::Octave, P::Fine }) { knob (p, 28.f, x, 150, sr, {}, 44); x += 46; }
     // fm, network, fold
     fm = std::make_unique<FmView> (*this, "fm: the bars are the overtones it adds. more amount, more bars");
-    sp.addAndMakeVisible (*fm); fm->setBounds (606, 256, 161, 50);
-    knob (P::Fm, 30.f, 606, 314, sp, "amount"); knob (P::Ratio, 30.f, 658, 314, sp);
+    sr.addAndMakeVisible (*fm); fm->setBounds (606, 256, 161, 50);
+    knob (P::Fm, 30.f, 606, 314, sr, "amount"); knob (P::Ratio, 30.f, 658, 314, sr);
     net = std::make_unique<NetView> (*this, "network: every node reaches into its nearest neighbour. the pulses show how hard");
-    sp.addAndMakeVisible (*net); net->setBounds (803, 256, 161, 50);
-    knob (P::Net, 30.f, 803, 314, sp, "amount");
+    sr.addAndMakeVisible (*net); net->setBounds (803, 256, 161, 50);
+    knob (P::Net, 30.f, 803, 314, sr, "amount");
     auto* nm = choices.add (new ChoicePills (*this, P::NetMode, { "fm", "ring", "drive" },
         { "fm: each node bends its neighbour's pitch", "ring: each node multiplies with its neighbour", "drive: each node pushes its neighbour into saturation" }));
-    sp.addAndMakeVisible (nm); nm->setBounds (857, 322, nm->idealWidth(), 20);
+    sr.addAndMakeVisible (nm); nm->setBounds (857, 322, nm->idealWidth(), 20);
     fold = std::make_unique<FoldView> (*this, "fold: the line is what the folder does to the wave; the dot is the wave passing through it");
-    sp.addAndMakeVisible (*fold); fold->setBounds (1000, 256, 170, 50);
-    knob (P::Fold, 30.f, 1000, 314, sp, "amount"); knob (P::Anchor, 30.f, 1052, 314, sp);
+    sr.addAndMakeVisible (*fold); fold->setBounds (1000, 256, 170, 50);
+    knob (P::Fold, 30.f, 1000, 314, sr, "amount"); knob (P::Anchor, 30.f, 1052, 314, sr);
     // filter
-    auto* fmode = choices.add (new ChoicePills (*this, P::FMode, { "lp", "bp", "hp", "notch" },
-        { "low pass: keeps the lows", "band pass: keeps a band around the cutoff", "high pass: keeps the highs", "notch: takes out a band around the cutoff" }));
-    sp.addAndMakeVisible (fmode);
-    fmode->setBounds (932 - 12 - fmode->idealWidth(), 393, fmode->idealWidth(), 20);
+    auto* fmode = choices.add (new ChoicePills (*this, P::FMode, { "lp", "bp", "hp", "notch", "comb", "formant" },
+        { "low pass: keeps the lows", "band pass: keeps a band around the cutoff", "high pass: keeps the highs", "notch: takes out a band around the cutoff",
+          "comb: a ringing echo tuned by the cutoff (resonance: how long it rings; character: its colour)", "formant: a voice. the cutoff walks through the vowels a e i o u" }));
+    fmode->setGap (2);
+    sr.addAndMakeVisible (fmode);
+    fmode->setBounds (932 - 10 - fmode->idealWidth(), 393, fmode->idealWidth(), 20);
     filter = std::make_unique<FilterView> (*this, "the filter on every node: gold is its curve, the faint amber curves are nodes whose cutoff the links move");
-    sp.addAndMakeVisible (*filter); filter->setBounds (606, 420, 312, 48);
-    knob (P::Cutoff, 30.f, 606, 476, sp); knob (P::Res, 30.f, 654, 476, sp);
-    auto* fmodel = choices.add (new ChoicePills (*this, P::FModel, { "svf", "ladder", "ob-xd", "diode" },
-        { "svf: clean and smooth", "ladder: round and warm", "ob-xd: bright and pushy", "diode: squelchy" }));
-    sp.addAndMakeVisible (fmodel); fmodel->setBounds (712, 494, fmodel->idealWidth(), 20);
+    sr.addAndMakeVisible (*filter); filter->setBounds (606, 420, 312, 48);
+    x = 606;
+    for (int p : { P::Cutoff, P::Res, P::KeyTrack, P::Noise }) { knob (p, 28.f, x, 476, sr, p == P::Res ? juce::String ("res") : juce::String(), 44); x += 44; }
+    menuCell (P::FModel, 28.f, 786, 476, 70, sr);
+    menuCell (P::FQuant, 28.f, 860, 476, 60, sr, "steps");
     // amp
     amp = std::make_unique<AmpView> (*this, "the amp envelope. each dot is a note travelling along it");
-    sp.addAndMakeVisible (*amp); amp->setBounds (954, 418, 216, 50);
+    sr.addAndMakeVisible (*amp); amp->setBounds (954, 418, 216, 50);
     x = 954;
-    for (int p : { P::Att, P::Dec, P::Sus, P::Rel }) { knob (p, 28.f, x, 476, sp, {}, 50); x += 54; }
-    // modulation
+    for (int p : { P::Att, P::Dec, P::Sus, P::Rel }) { knob (p, 28.f, x, 476, sr, {}, 50); x += 54; }
     // modulation: on both pages (effects can be moved by the shared sources too)
     modStrip = std::make_unique<ModStrip> (*this);
     content.addAndMakeVisible (*modStrip);
@@ -297,6 +333,88 @@ void MajonezEditor::buildSound()
     modEditor->onClose = [this] { selectSource (-1); };
     content.addChildComponent (*modEditor);
     modEditor->setBounds (16, 238, 848, 304);
+}
+
+void MajonezEditor::buildNodes()
+{
+    auto& nr = nodesRight;
+    lane = std::make_unique<LaneEditor> (*this, true);
+    nr.addAndMakeVisible (*lane);
+    lane->setBounds (606, 70, 564, 300);
+    // each node's pitch: the lane's most musical place
+    auto* snap = choices.add (new ChoicePills (*this, P::Snap, { "free", "harm", "scale" },
+        { "free: tune and spread land anywhere", "harmonic: spread on octaves and fifths, tune on semitones", "scale: every node on the scale (pick it on the sound page's pitch picture)" }));
+    nr.addAndMakeVisible (snap);
+    snap->setBounds (880 - 12 - snap->idealWidth(), 393, snap->idealWidth(), 20);
+    auto touch = [this] (int p) { const int t = nodeTargetOf (p); if (t >= 0) lane->setTarget (t); };
+    int x = 606;
+    for (int p : { P::Tune, P::Detune, P::Doppler, P::Spread, P::Fine }) { knob (p, 32.f, x, 432, nr, {}, 52)->onTouch = touch; x += 54; }
+    x = 902;
+    for (int p : { P::Level, P::Pan, P::Width, P::Anchor }) { knob (p, 32.f, x, 432, nr, {}, 64)->onTouch = touch; x += 68; }
+}
+
+void MajonezEditor::buildCompact()
+{
+    auto& cp = compactPage;
+    // the seven main controls (Nodes' voices, timbre, filter, envelope, field, motion and trigger): each opens its own row
+    struct Main { const char* name; int param; const char* help; std::vector<int> subs; };
+    static const std::vector<Main> mains = {
+        { "voices", P::Nodes, "voices: how many nodes, and how each is tuned", { P::Spread, P::Snap, P::Tune, P::Detune, P::Octave, P::Doppler, P::Level, P::Pan, P::Width } },
+        { "timbre", P::Position, "timbre: the wavetable, fm, the network and the fold", { P::Fm, P::Ratio, P::Net, P::NetMode, P::Fold, P::Anchor } },
+        { "filter", P::Cutoff, "filter: on every node, with its mode, character and steps", { P::Res, P::KeyTrack, P::Noise, P::FMode, P::FModel, P::FQuant } },
+        { "envelope", P::Att, "envelope: how each note starts and ends", { P::Dec, P::Sus, P::Rel, P::VelSens, P::Glide, P::Impact } },
+        { "field", P::Focus, "field: the Observer and the Boundary", { P::Reach, P::ObsX, P::ObsY, P::Shape, P::Scale, P::Spin, P::Warp } },
+        { "motion", P::Speed, "motion: how the nodes move, and the forces on them", { P::Chaos, P::Path, P::Orbit, P::Scatter, P::Gravity, P::Repel, P::Strobe, P::SeedLock } },
+        { "trigger", P::Ring, "trigger: nodes sound as they cross the ring, in time with the song if you like", { P::Trig, P::TrigSync, P::Att, P::Dec, P::Sus } } };
+    auto touch = [this] (int p) { const int t = nodeTargetOf (p); if (t >= 0) lane->setTarget (t); };
+    const int cw = 84, x0 = 592 + 2;
+    for (int k = 0; k < 7; ++k)
+    {
+        const auto& m = mains[(size_t) k];
+        auto* tab = compactTabs.add (new Pill (*this, m.name, [this, k] { selectCompact (k); }));
+        tab->setHelp (m.help);
+        tab->setFontSize (10.5f);
+        cp.addAndMakeVisible (tab);
+        const int tw = tab->idealWidth();
+        tab->setBounds (x0 + k * cw + (cw - tw) / 2, 68, tw, 20);
+        auto* kn = knob (m.param, 40.f, x0 + k * cw + (cw - 64) / 2, 96, cp, {}, 64);
+        kn->onTouch = [this, k, touch] (int p) { selectCompact (k); touch (p); };
+        // its row
+        auto* holder = compactHolders.add (new juce::Component());
+        cp.addChildComponent (holder);
+        holder->setBounds (0, 0, 1200, 740);
+        holder->setInterceptsMouseClicks (false, true);
+        Canvas* view = nullptr;
+        if (k == 0) { cPitch = std::make_unique<PitchView> (*this, "each dot is a node's pitch around the note you play"); view = cPitch.get(); }
+        if (k == 1) { cTimbre = std::make_unique<TimbreView> (*this, "the wavetable: gold is the wave you set"); view = cTimbre.get(); }
+        if (k == 2) { cFilter = std::make_unique<FilterView> (*this, "the filter on every node"); view = cFilter.get(); }
+        if (k == 3) { cAmp = std::make_unique<AmpView> (*this, "the amp envelope"); view = cAmp.get(); }
+        if (k == 6) { cAmpTrig = std::make_unique<AmpView> (*this, "each hit's envelope: attack and decay from the amp"); view = cAmpTrig.get(); }
+        compactViews.push_back (view);
+        int y = 296;
+        if (view != nullptr) { holder->addAndMakeVisible (view); view->setBounds (606, 226, 564, 80); y = 326; }
+        // the controls: knobs, and menus for the choices (as wide as their longest choice)
+        const int n = (int) m.subs.size();
+        const int cell = n > 8 ? 58 : 64;
+        auto widthOf = [&] (int p) {
+            const auto& d = synthParam (p);
+            if (d.kind != PKind::Choice && d.kind != PKind::Bool) return cell;
+            float w = 0.f;
+            for (const auto& c : (d.kind == PKind::Bool ? juce::StringArray { "off", "on" } : d.choices)) w = std::max (w, juce::GlyphArrangement::getStringWidth (sans (10.5f, 500), c));
+            return std::max (cell, (int) w + 38);
+        };
+        int total = 0;
+        for (int p : m.subs) total += widthOf (p);
+        int x = 606 + std::max (0, (564 - total) / 2);
+        for (int p : m.subs)
+        {
+            const auto& d = synthParam (p);
+            const int w = widthOf (p);
+            if (d.kind == PKind::Choice || d.kind == PKind::Bool) menuCell (p, 32.f, x + 3, y, w - 6, *holder);
+            else knob (p, 32.f, x, y, *holder, {}, w)->onTouch = touch;
+            x += w;
+        }
+    }
 }
 
 void MajonezEditor::buildKeys()
@@ -332,7 +450,7 @@ void MajonezEditor::buildFx()
 
 void MajonezEditor::showPageForTests (bool fx, int slot)
 {
-    setPage (fx);
+    setPage (fx ? 2 : 0);
     routing->selected = slot;
 }
 
@@ -343,14 +461,60 @@ void MajonezEditor::openPopoverForTests (int which)
     else if (which == 1) openSettings();
 }
 
-void MajonezEditor::setPage (bool fx)
+void MajonezEditor::setPage (int p)
 {
-    fxPage = fx;
-    soundPage.setVisible (! fx);
-    fxPageComp.setVisible (fx);
+    if (compact && p == 1) p = 0;
+    page = p;
+    fxPage = p == 2;
+    soundPage.setVisible (! fxPage && ! compact);
+    compactPage.setVisible (! fxPage && compact);
+    soundRight.setVisible (p == 0);
+    nodesRight.setVisible (p == 1);
+    fxPageComp.setVisible (fxPage);
     closePopovers();
     if (modEditor->isVisible()) modEditor->toFront (false);
     repaint();
+}
+
+void MajonezEditor::setLayout (bool c)
+{
+    compact = c;
+    processor.compactLayout = c;
+    // the field, its header and the lane move to the layout's page
+    juce::Component& home = c ? compactPage : soundPage;
+    for (juce::Component* comp : { (juce::Component*) field.get(), (juce::Component*) nodesBox.get(), (juce::Component*) seedPill.get() }) home.addAndMakeVisible (comp);
+    if (c) { compactPage.addAndMakeVisible (*lane); lane->setBounds (30, 448, 1140, 88); }
+    else { nodesRight.addAndMakeVisible (*lane); lane->setBounds (606, 70, 564, 300); }
+    tabNodes->setVisible (! c);
+    if (c) { tabSound->setBounds (183, 17, 64, 26); tabFx->setBounds (250, 17, 70, 26); }
+    else { tabSound->setBounds (183, 17, 62, 26); tabNodes->setBounds (247, 17, 62, 26); tabFx->setBounds (311, 17, 68, 26); }
+    selectCompact (compactSel);
+    setPage (page == 1 && c ? 0 : page);
+    if (modEditor->isVisible()) modEditor->toFront (false);
+    overlay->toFront (false);
+}
+
+void MajonezEditor::setFieldRow (int k)
+{
+    fieldRow = k;
+    rowMotion.setVisible (k == 0);
+    rowForces.setVisible (k == 1);
+    rowMotionP->setVisible (k == 1); rowForcesP->setVisible (k == 0);
+    content.repaint (16, 430, 568, 24);
+}
+
+void MajonezEditor::selectCompact (int k)
+{
+    compactSel = juce::jlimit (0, 6, k);
+    for (int i = 0; i < compactHolders.size(); ++i) compactHolders[i]->setVisible (i == compactSel);
+    for (int i = 0; i < compactTabs.size(); ++i) compactTabs[i]->setOn (i == compactSel);
+    content.repaint (592, 58, 592, 482);
+}
+
+void MajonezEditor::placeModEditor()
+{
+    const int h = modEditor->idealHeight();
+    modEditor->setBounds (16, 542 - h, 848, h);
 }
 
 // ---------------------------------------------------------------- painting the frame
@@ -371,13 +535,13 @@ void MajonezEditor::paintContent (juce::Graphics& g)
         g.setFont (sans (21.f, 700)); g.setColour (Pl.text);
         g.drawSingleLineText ("majonez", 50, 36);
     }
-    well (g, { 180.f, 14.f, 143.f, 32.f }, 16.f);
+    well (g, { 180.f, 14.f, compact ? 143.f : 202.f, 32.f }, 16.f);
     well (g, { 436.f, 12.f, 330.f, 34.f }, 10.f);
     well (g, { 980.f, 14.f, 58.f, 30.f }, 9.f);
     if (! fxPage)
     {
-        // the panels of the sound page
-        panel (g, { 16.f, 58.f, 568.f, 482.f });
+        // the field's panel (shorter in the compact layout: the lane sits under it)
+        panel (g, { 16.f, 58.f, 568.f, compact ? 376.f : 482.f });
         heading (g, "field", 30.f, 70.f);
         g.setFont (sans (10.f, 500)); g.setColour (Pl.lab);
         const int nv = synthView.nVoices;
@@ -389,7 +553,7 @@ void MajonezEditor::paintContent (juce::Graphics& g)
             int shown = 0;
             for (const auto& vv : synthView.voices)
             {
-                if (vv.note < 0 || vv.released || shown >= 8) continue;
+                if (vv.note < 0 || vv.released || shown >= 6) continue;
                 const juce::String s = juce::String (nn[vv.note % 12]) + juce::String (vv.note / 12 - 1);
                 const float w = juce::GlyphArrangement::getStringWidth (mono (10.f, 500), s) + 12.f;
                 g.setColour (Pl.gold); g.fillRoundedRectangle (xx, 69.f, w, 18.f, 6.f);
@@ -398,10 +562,26 @@ void MajonezEditor::paintContent (juce::Graphics& g)
                 xx += w + 4.f; ++shown;
             }
         }
-        heading (g, "boundary", 30.f, 438.f);
-        heading (g, "motion", 220.f, 438.f);
-        heading (g, "observer", 366.f, 438.f);
-        heading (g, "trigger", 470.f, 438.f);
+        if (! compact)
+        {
+            if (fieldRow == 0)
+            {
+                heading (g, "boundary", 30.f, 438.f);
+                heading (g, "motion", 214.f, 438.f);
+                heading (g, "observer", 354.f, 438.f);
+                heading (g, "trigger", 448.f, 438.f);
+            }
+            else
+            {
+                heading (g, "path", 30.f, 438.f);
+                heading (g, "forces", 124.f, 438.f);
+                heading (g, "trigger", 360.f, 438.f);
+            }
+        }
+    }
+    if (! fxPage && ! compact && page == 0)
+    {
+        // the panels of the sound page
         panel (g, { 592.f, 58.f, 384.f, 158.f });
         heading (g, "timbre", 606.f, 72.f);
         {
@@ -417,8 +597,31 @@ void MajonezEditor::paintContent (juce::Graphics& g)
         panel (g, { 789.f, 222.f, 189.f, 156.f }); heading (g, "network", 803.f, 236.f);
         panel (g, { 986.f, 222.f, 198.f, 156.f }); heading (g, "fold", 1000.f, 236.f);
         panel (g, { 592.f, 384.f, 340.f, 156.f }); heading (g, "filter", 606.f, 398.f);
-        g.setFont (sans (10.f, 500)); g.setColour (Pl.lab); g.drawSingleLineText ("character", 712, 488);
         panel (g, { 940.f, 384.f, 244.f, 156.f }); heading (g, "amp", 954.f, 398.f);
+    }
+    if (! fxPage && ! compact && page == 1)
+    {
+        // the nodes page: the lane, and each node's pitch and place
+        panel (g, { 592.f, 58.f, 592.f, 320.f });
+        panel (g, { 592.f, 384.f, 288.f, 156.f }); heading (g, "node pitch", 606.f, 398.f);
+        panel (g, { 888.f, 384.f, 296.f, 156.f }); heading (g, "node mix", 902.f, 398.f);
+        g.setFont (sans (10.f, 500)); g.setColour (Pl.lab);
+        g.drawFittedText ("grab a knob and the lane shows it", juce::Rectangle<int> (902, 506, 270, 24), juce::Justification::centredLeft, 1);
+    }
+    if (! fxPage && compact)
+    {
+        // the compact layout: the main controls, the open one's row, the lane across the bottom
+        panel (g, { 592.f, 58.f, 592.f, 136.f });
+        panel (g, { 592.f, 200.f, 592.f, 234.f });
+        {
+            static const char* names[] = { "voices", "timbre", "filter", "envelope", "field", "motion", "trigger" };
+            heading (g, names[juce::jlimit (0, 6, compactSel)], 606.f, 214.f - (compactViews[(size_t) compactSel] != nullptr ? 0.f : 0.f));
+            // the open one, joined to its row
+            const auto* t = compactTabs[compactSel];
+            g.setColour (withA (Pl.gold, 0.5f));
+            g.fillRect ((float) t->getX() + 4.f, 194.f, (float) t->getWidth() - 8.f, 2.f);
+        }
+        panel (g, { 16.f, 440.f, 1168.f, 100.f });
     }
     // the keys' panel and the help line
     panel (g, { 16.f, 626.f, 1168.f, 78.f });
@@ -453,6 +656,7 @@ void MajonezEditor::selectSource (int src)
     if (src >= 0)
     {
         modEditor->setSource (src);
+        placeModEditor();
         modEditor->setVisible (true);
         modEditor->toFront (false);
     }
@@ -523,17 +727,26 @@ void MajonezEditor::timerCallback()
     processor.engine.synth.view.read (synthView);
     if (! fxPage)
     {
-        field->tick(); timbre->tick(); pitch->tick(); fm->tick(); net->tick(); fold->tick(); filter->tick(); amp->tick();
-        for (auto* k : knobs) if (k->isShowing()) k->tick();
-        for (auto* c : choices) c->tick();
+        field->highlight = lane->hoverNode;
+        field->tick();
+        if (! compact && page == 0) { timbre->tick(); pitch->tick(); fm->tick(); net->tick(); fold->tick(); filter->tick(); amp->tick(); }
+        if (compact) if (auto* cv = compactViews[(size_t) compactSel]) cv->tick();
+        if (compact || page == 1) lane->tick();
+        auto shown = [this] (juce::Component* c) {
+            for (auto* p = c; p != nullptr && p != &content; p = p->getParentComponent()) if (! p->isVisible()) return false;
+            return true;
+        };
+        for (auto* k : knobs) if (shown (k)) k->tick();
+        for (auto* c : choices) if (shown (c)) c->tick();
+        for (auto* m : menus) if (shown (m)) m->tick();
         nodesBox->tick();
         const bool trig = processor.value (P::Trig) > 0.5f;
-        trigPill->setOn (trig); trigPill->setText (trig ? "on" : "off");
+        for (auto* tp : { trigPill.get(), trigPill2.get() }) { tp->setOn (trig); tp->setText (trig ? "on" : "off"); }
         const bool lock = processor.value (P::SeedLock) > 0.5f;
         seedPill->setOn (lock); seedPill->setText (lock ? "seed 427" : "seed");
         // the notes sounding (header chips) and the voice count
         content.repaint (16, 58, 568, 40);
-        content.repaint (700, 64, 270, 22);
+        if (! compact && page == 0) content.repaint (700, 64, 270, 22);
     }
     else
     {
@@ -544,7 +757,7 @@ void MajonezEditor::timerCallback()
     modStrip->tick();
     if (modEditor->isVisible()) modEditor->tick();
     keys->tick(); bendStrip->tick(); wheelStrip->tick(); meter->tick();
-    tabSound->setOn (! fxPage); tabFx->setOn (fxPage);
+    tabSound->setOn (page == 0); tabNodes->setOn (page == 1); tabFx->setOn (page == 2);
     pickA->setOn (processor.abNow == 0); pickB->setOn (processor.abNow == 1);
     undoB->dim = processor.canUndo() ? 1.f : 0.35f; redoB->dim = processor.canRedo() ? 1.f : 0.35f;
     undoB->repaint(); redoB->repaint();
@@ -687,6 +900,9 @@ void MajonezEditor::openSettings()
     refreshers.push_back (row ("window", { "75%", "100%", "125%", "150%", "200%" },
         [this, scales] { for (int i = 0; i < 5; ++i) if (std::abs (scales[i] - processor.uiScale) < 0.02f) return i; return -1; },
         [this, scales] (int i) { juce::MessageManager::callAsync ([this, s = scales[i]] { setScale (s); }); }, "window: how big majonez is (you can also drag its corner)"));
+    refreshers.push_back (row ("layout", { "full", "compact" }, [this] { return compact ? 1 : 0; },
+        [this] (int i) { juce::MessageManager::callAsync ([this, i] { setLayout (i == 1); }); },
+        "layout: full shows every panel at once; compact is like Nodes: seven main controls, each opening its row, with the node lane under the field"));
     int x = 20;
     for (int prm : { P::Glide, P::VelSens, P::Master })
     {

@@ -96,6 +96,17 @@ std::vector<ParamInfo> build()
          "speed sync: the nodes\xe2\x80\x99 orbit takes this long, following the song\xe2\x80\x99s tempo (free: the speed knob)");
     b.c ("spinSync", "spin sync", "motion", sync, 0,
          "spin sync: the Boundary turns once in this long, following the song\xe2\x80\x99s tempo (free: the spin knob)");
+    b.c ("path", "path", "motion", { "orbit", "figure 8", "spiral", "swing", "wander" }, 0,
+         "path: the way the nodes travel. orbit goes round; figure 8 crosses over itself; spiral breathes in and out; swing passes back and forth through the middle; wander drifts from place to place");
+    b.f ("orbit", "orbit", "forces", -1.f, 1.f, 0.f, Scope::Voice, bip,
+         "orbit: which way the nodes turn. in the middle each goes its own way; to the right more and more of them turn clockwise, to the left the other way").bipolar = true;
+    b.f ("scatter", "scatter", "forces", 0.f, 1.f, 1.f, Scope::Voice, pct,
+         "scatter: how far apart the nodes\xe2\x80\x99 paths are. down: all on one ring; up: spread from the middle to the edge");
+    b.f ("gravity", "gravity", "forces", -1.f, 1.f, 0.f, Scope::Voice, bip,
+         "gravity: the Observer pulls the nodes towards it (right) or pushes them away (left)").bipolar = true;
+    b.f ("repel", "repel", "forces", 0.f, 1.f, 0.f, Scope::Voice, pct, "repel: the nodes push each other away, so they keep their distance");
+    b.f ("strobe", "strobe", "forces", 0.f, 1.f, 0.f, Scope::Voice, [] (float v) { return v < 0.01f ? juce::String ("off") : timeText (strobeSec (v)); },
+         "strobe: the nodes move in stop-frames: they hold still, then jump to where they would be, so the field changes in steps");
     b.f ("obsX", "observer x", "observer", 0.f, 1.f, 0.64f, Scope::Voice, pct, "observer x: where the Observer stands, left to right");
     b.f ("obsY", "observer y", "observer", 0.f, 1.f, 0.4f, Scope::Voice, pct, "observer y: where the Observer stands, top to bottom");
     b.f ("reach", "reach", "observer", 0.05f, 1.f, 0.42f, Scope::Voice, pct,
@@ -105,6 +116,8 @@ std::vector<ParamInfo> build()
     b.b ("trig", "trigger", "trigger", false,
          "trigger: nodes sound only as they cross the ring, each with its own short envelope (attack and decay from the amp)");
     b.f ("ring", "ring", "trigger", 0.1f, 0.95f, 0.56f, Scope::Voice, pct, "ring: where the trigger ring sits. a node sounds as it crosses it");
+    b.c ("trigSync", "trigger sync", "trigger", sync, 0,
+         "trigger sync: a node that crosses the ring waits for the next step of the song\xe2\x80\x99s grid, so the swarm plays in time (free: the moment it crosses)");
 
     b.f ("position", "position", "timbre", 0.f, 17.f, 3.4f, Scope::Node, [] (float v) { return waveNames()[juce::jlimit (0, 17, juce::roundToInt (v))]; },
          "position: where in the 18-shape wavetable each node reads");
@@ -117,6 +130,21 @@ std::vector<ParamInfo> build()
          [] (float v) { const int c = juce::roundToInt (v); return (c > 0 ? "+" : "") + juce::String (c) + " ct"; }, "fine: tune in cents").bipolar = true;
     b.c ("root", "root", "pitch", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0, "root: the key of the scale that snap = scale keeps the nodes on");
     b.c ("scaleType", "scale", "pitch", scaleNames(), 0, "scale: which scale snap = scale keeps the nodes on");
+    b.f ("tune", "tune", "pitch", -24.f, 24.f, 0.f, Scope::Node, [] (float v) {
+             const float r = std::round (v);
+             const juce::String s = std::abs (v - r) < 0.05f ? juce::String ((int) r) : juce::String (v, 1);
+             return (v > 0.05f ? "+" : "") + s + " st"; },
+         "tune: in semitones. draw it across the nodes (on the nodes page) and one key plays a chord. with snap = scale it stays on the scale").bipolar = true;
+    b.f ("detune", "detune", "pitch", 0.f, 1.f, 0.08f, Scope::Node,
+         [] (float v) { return juce::String (juce::CharPointer_UTF8 ("\xc2\xb1")) + juce::String (juce::roundToInt (v * 60.f)) + " ct"; },
+         "detune: how far each node is pulled off the note, each its own way. a little is a chorus, a lot is a cluster");
+    b.f ("doppler", "doppler", "pitch", 0.f, 1.f, 0.f, Scope::Node, pct,
+         "doppler: nodes rise in pitch as they rush towards the Observer and fall as they fly away, like a passing siren");
+    b.f ("level", "level", "mix", 0.f, 1.f, 1.f, Scope::Node, pct, "level: how loud each node is. draw it across the nodes to quiet some and bring others forward");
+    b.f ("pan", "pan", "mix", -1.f, 1.f, 0.f, Scope::Node,
+         [] (float v) { const int p = juce::roundToInt (v * 100.f); return p == 0 ? juce::String ("centre") : (p < 0 ? "L " + juce::String (-p) : "R " + juce::String (p)); },
+         "pan: moves the nodes left or right, on top of where they are in the field").bipolar = true;
+    b.f ("width", "width", "mix", 0.f, 1.f, 0.85f, Scope::Voice, pct, "width: how far apart left and right the nodes are, by where they are in the field. 0 is mono");
 
     b.f ("fm", "fm amount", "fm", 0.f, 1.f, 0.16f, Scope::Node, pct, "fm amount: adds metallic overtones");
     b.f ("ratio", "ratio", "fm", 0.5f, 8.f, 2.f, Scope::Node, [] (float v) { return juce::String (v, 2) + juce::String (juce::CharPointer_UTF8 ("\xc3\x97")); },
@@ -128,12 +156,19 @@ std::vector<ParamInfo> build()
     b.f ("anchor", "anchor", "fold", 0.f, 1.f, 0.f, Scope::Voice, pct,
          "anchor: a steady oscillator right on the note, under the swarm, that the field never moves");
 
-    b.c ("fmode", "filter mode", "filter", { "lp", "bp", "hp", "notch" }, 0, "filter mode: low pass, band pass, high pass or notch");
+    b.c ("fmode", "filter mode", "filter", { "lp", "bp", "hp", "notch", "comb", "formant" }, 0,
+         "filter mode: low pass, band pass, high pass, notch, comb (a ringing echo tuned by the cutoff) or formant (a voice: the cutoff picks the vowel)");
     b.c ("fmodel", "character", "filter", { "svf", "ladder", "ob-xd", "diode" }, 0,
          "character: svf is clean, ladder is round, ob-xd is bright and pushy, diode is squelchy");
     b.f ("cutoff", "cutoff", "filter", 0.f, 1.f, 0.64f, Scope::Node, [] (float v) { return hzText (cutoffHz (v)); },
          "cutoff: where the filter starts working, on every node");
-    b.f ("res", "resonance", "filter", 0.f, 1.f, 0.24f, Scope::Node, pct, "resonance: a peak at the cutoff");
+    b.f ("res", "resonance", "filter", 0.f, 1.f, 0.24f, Scope::Node, pct, "resonance: a peak at the cutoff (comb: how long it rings; formant: how sharp the vowel is)");
+    b.f ("keytrack", "key", "filter", 0.f, 1.f, 0.f, Scope::Voice, pct,
+         "key tracking: the cutoff follows each node\xe2\x80\x99s pitch. all the way up it moves a semitone with every semitone, so a comb rings every node\xe2\x80\x99s note");
+    b.f ("noise", "noise", "filter", 0.f, 1.f, 0.f, Scope::Node, pct,
+         "noise: breath mixed into every node before the filter. through band pass or formant it whispers; through comb it rings");
+    b.c ("fquant", "cutoff steps", "filter", { "free", "notes", "scale" }, 0,
+         "cutoff steps: the cutoff lands only on notes (or the scale\xe2\x80\x99s notes), so resonance, comb and formant stay in tune");
 
     b.f ("att", "attack", "amp", 0.f, 1.f, 0.22f, Scope::Voice, [] (float v) { return timeText (tAtt (v)); }, "attack: how quickly a note fades in");
     b.f ("dec", "decay", "amp", 0.f, 1.f, 0.42f, Scope::Voice, [] (float v) { return timeText (tDec (v)); }, "decay: how quickly it falls to the sustain level");
@@ -165,6 +200,31 @@ std::vector<ParamInfo> build()
         auto& t = b.b ("x", "retrigger", "lfo", false, "retrig"); t.id = pre + "retrig"; t.group = n;
         t.help = n + " retrigger: starts over with every note (off: one wave for everything, locked to the song while it plays)";
     }
+    // the step sequencer
+    b.f ("seqRate", "rate", "sequencer", 0.f, 1.f, 0.55f, Scope::Global, [] (float v) { return juce::String (seqHz (v), 2) + " /s"; },
+         "sequencer rate: how many steps a second (sync off)");
+    b.b ("seqSync", "sync", "sequencer", true, "sequencer sync: the steps follow the song\xe2\x80\x99s tempo");
+    b.c ("seqDiv", "division", "sequencer", syncNames(), 13, "sequencer division: how long one step lasts (sync on)");
+    b.i ("seqSteps", "steps", "sequencer", 1, kSeqSteps, 8, [] (float v) { return juce::String (juce::roundToInt (v)); },
+         "steps: how many steps before it starts over");
+    b.f ("seqGlide", "glide", "sequencer", 0.f, 1.f, 0.f, Scope::None, pct, "glide: slides from each step to the next instead of jumping");
+    b.b ("seqRetrig", "retrigger", "sequencer", false,
+         "retrigger: every note starts the sequence from its first step (off: one sequence for everything, locked to the song while it plays)");
+    b.i ("seqShift", "node shift", "sequencer", 0, kSeqSteps - 1, 1, [] (float v) { return "+" + juce::String (juce::roundToInt (v)); },
+         "node shift: for node seq, each node reads the sequence this many steps after the node before it, so the swarm plays it as a round or a chord");
+    // drift: every node's own random walk
+    b.f ("driftRate", "rate", "drift", 0.f, 1.f, 0.35f, Scope::None, [] (float v) { return juce::String (driftHz (v), 2) + " Hz"; },
+         "drift rate: how often each node picks a new random value");
+    b.f ("driftSmooth", "smooth", "drift", 0.f, 1.f, 1.f, Scope::None, pct, "smooth: from jumping to each new value (stepped) to gliding there");
+    // the follower: how loud the swarm is
+    b.f ("folAtt", "attack", "follower", 0.f, 1.f, 0.25f, Scope::None, [] (float v) { return timeText (tAtt (v)); }, "follower attack: how fast it rises with the sound");
+    b.f ("folRel", "release", "follower", 0.f, 1.f, 0.45f, Scope::None, [] (float v) { return timeText (tRel (v)); }, "follower release: how fast it falls back");
+    b.f ("folGain", "gain", "follower", -12.f, 24.f, 6.f, Scope::None,
+         [] (float v) { return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB"; }, "follower gain: how much louder it hears the sound");
+    b.i ("ccA", "cc A", "controllers", 0, 119, 2, [] (float v) { return "CC " + juce::String (juce::roundToInt (v)); },
+         "cc A: which MIDI controller (CC number) the cc A source follows");
+    b.i ("ccB", "cc B", "controllers", 0, 119, 16, [] (float v) { return "CC " + juce::String (juce::roundToInt (v)); },
+         "cc B: which MIDI controller (CC number) the cc B source follows");
     for (int m = 0; m < kNumMacros; ++m)
     {
         auto& p = b.f ("x", "macro", "macros", 0.f, 1.f, 0.f, Scope::None, pct, "macro");
@@ -233,12 +293,14 @@ Scope targetScope (int p) noexcept
 // ---------------------------------------------------------------- sources
 namespace
 {
-const char* kSrcIds[] = { "field", "nodex", "nodey", "noderand", "hit", "env2", "env3", "lfo1", "lfo2", "lfo3",
+const char* kSrcIds[] = { "field", "nodex", "nodey", "noderand", "hit", "drift", "nodeseq",
+                          "env2", "env3", "lfo1", "lfo2", "lfo3", "seq", "follow",
                           "vel", "lift", "key", "press", "slide", "bend", "noterand",
-                          "wheel", "at", "expr", "mac1", "mac2", "mac3", "mac4" };
-const char* kSrcLabels[] = { "field", "node x", "node y", "node random", "hit", "env 2", "env 3", "lfo 1", "lfo 2", "lfo 3",
+                          "wheel", "at", "expr", "cca", "ccb", "mac1", "mac2", "mac3", "mac4" };
+const char* kSrcLabels[] = { "field", "node x", "node y", "node random", "hit", "drift", "node seq",
+                             "env 2", "env 3", "lfo 1", "lfo 2", "lfo 3", "sequencer", "follower",
                              "velocity", "lift", "key", "pressure", "slide", "bend", "note random",
-                             "mod wheel", "aftertouch", "expression", "macro 1", "macro 2", "macro 3", "macro 4" };
+                             "mod wheel", "aftertouch", "expression", "cc A", "cc B", "macro 1", "macro 2", "macro 3", "macro 4" };
 static_assert (sizeof (kSrcIds) / sizeof (kSrcIds[0]) == Src::Count, "one id per source");
 }
 const char* srcId (int s) { return kSrcIds[juce::jlimit (0, Src::Count - 1, s)]; }

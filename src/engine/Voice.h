@@ -28,7 +28,17 @@ struct BlockCtx
     int nodes = 32, snap = 1, root = 0, netMode = 0, octave = 0;
     uint16_t scaleMask = 0xfff;
     int fType = 0, fSub = 0;              // sst filter type / subtype
+    int fMode = 0;                        // 0 lp 1 bp 2 hp 3 notch 4 comb 5 formant (formant is majonez's own)
+    int fQuant = 0;                       // cutoff on: 0 anywhere, 1 notes, 2 the scale
+    int path = 0;
     bool trig = false;
+    int trigDiv = 0;                      // trigger sync: 0 free, else waits for the grid
+    bool gridStep = false;                // a step of the trigger grid falls in this block
+    // the sequencer: where the shared one is (steps, 0..len), how far it moves in this block, how it reads
+    float seqPos = 0.f, seqInc = 0.f, seqGlide = 0.f;
+    int seqLen = 8, seqShift = 1;
+    bool seqRetrig = false;
+    float driftHz = 1.f, driftSmooth = 1.f;
     float velsens = 0.7f;
     float glide = 0.f;                    // seconds
     std::array<int, kNumLFOs> lfoShape {};
@@ -44,7 +54,7 @@ struct VoiceView
     float amp = 0.f, env2 = 0.f, env3 = 0.f, vel = 0.f, age = 0.f, relAge = 0.f;
     int stage = 0;
     bool released = false;
-    std::array<float, kMaxNodes> x {}, y {}, w {}, hit {}, pos {}, pitch {}, cut {}, level {};
+    std::array<float, kMaxNodes> x {}, y {}, w {}, hit {}, pos {}, pitch {}, cut {}, level {}, drift {}, nseq {};
     float spinA = 0.f, shape = 0.f, scale = 1.f, warp = 0.f, warpT = 0.f;
 };
 
@@ -94,6 +104,10 @@ public:
     // one control block: adds m * os samples to outL / outR (at the internal rate)
     void render (const BlockCtx& c, float* outL, float* outR) noexcept;
     void fillView (VoiceView& v) const noexcept;
+    // every node's value of every per-node control (knob units), for the node lane
+    void fillLaneValues (std::array<std::array<float, kMaxNodes>, kNodeTargets>& dst) const noexcept;
+    float seqValue() const noexcept { return seqNow; }
+    float seqPosition() const noexcept { return seqPh; }
 private:
     struct Lanes;
     std::unique_ptr<Lanes> L;
@@ -102,9 +116,12 @@ private:
     std::array<float, kNumLFOs> lfoPh {}, lfoHold {}, lfoPrev {};
     std::array<float, kMaxNodes> hit {}, hitAtt {};
     std::array<float, kMaxNodes> spd {}, chs {};
+    std::array<bool, kMaxNodes> pending {};          // crossed the ring, waiting for the grid (trigger sync)
+    std::array<float, kMaxNodes> driftV {}, nseqV {};
     // per-node targets, knob units 0..1: [target][node]
-    static constexpr int kNodeTargets = 11;
     std::array<std::array<float, kMaxLanes>, kNodeTargets> nv {};
+    float seqPh = 0.f, seqNow = 0.f;                 // this note's own sequencer (retrigger)
+    uint32_t seedNow = 1;
     bool active = false, released = false, fresh = false;
     bool jump = false;      // the first block of a note from silence: settings start where they belong (a stolen voice glides from where it was)
     int note = 60, noteId = -1, nodesNow = 0, laneCount = 0, block = 0;
@@ -114,10 +131,12 @@ private:
     float spinA = 0.f, gainNorm = 0.f, ampPrev = 0.f, age = 0.f, relAge = 0.f;
     float dcL = 0.f, dcR = 0.f, dcXL = 0.f, dcXR = 0.f;
     int lastFType = -1, lastFSub = -1;
+    float hitGain = 1.6f;
     int cap = -1;
     SwarmShape shapeNow;
     float impactPending = 0.f;
-    float noteOffset (int i, float spread, float w, const BlockCtx& c) const noexcept;
+    float noteOffset (int i, float spread, float w, float tune, const BlockCtx& c) const noexcept;
     float lfoValue (int l, float ph, int shape) noexcept;
+    void setFormant (int i, float cut01, float res01, float ktMul, bool jumpNow, float invNS, float srInt) noexcept;
 };
 } // namespace mz

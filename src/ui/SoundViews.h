@@ -33,6 +33,7 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void resized() override { bg = {}; }
+    int highlight = -1;                     // a node to ring (the node lane's hover)
 private:
     static constexpr float kR = 150.f;
     juce::Image bg;

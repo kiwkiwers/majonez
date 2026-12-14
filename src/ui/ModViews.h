@@ -2,6 +2,7 @@
 // settings, every link it has with both ends of its range, and the response curve of the link you pick.
 #pragma once
 #include "Widgets.h"
+#include "NodeViews.h"
 
 namespace mz::ui
 {
@@ -107,6 +108,7 @@ public:
     explicit ModEditor (UiHost& h);
     void setSource (int src);
     int source() const noexcept { return src; }
+    int idealHeight() const noexcept { return src == Src::Seq || src == Src::NodeSeq ? 392 : 304; }
     void paint (juce::Graphics&) override;
     void resized() override;
     void tick();
@@ -125,6 +127,9 @@ private:
     std::unique_ptr<Pill> close;
     juce::Viewport rowsView;
     juce::Component rowsHolder;
+    std::unique_ptr<SeqGrid> grid;
+    Pill* learnPill = nullptr;
+    int learnWhich = 0;
     void rebuildSource();
     void rebuildRows();
     juce::String targetName (int p) const;

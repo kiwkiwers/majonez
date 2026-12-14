@@ -33,7 +33,20 @@ struct Link
 };
 const char* curveName (CurveKind k);
 
-// everything the audio thread needs about the links, laid out for it
+// a node lane: what every node adds to one per-node control (offset, in the knob's 0..1 travel), and how much of
+// the control's modulation reaches each node (depth, 0..1)
+struct NodeLane
+{
+    std::array<float, kMaxNodes> offset {}, depth {};
+    NodeLane() noexcept { depth.fill (1.f); }
+    bool isFlat() const noexcept
+    {
+        for (int i = 0; i < kMaxNodes; ++i) if (offset[(size_t) i] != 0.f || depth[(size_t) i] != 1.f) return false;
+        return true;
+    }
+};
+
+// everything the audio thread needs about modulation, laid out for it: the links, the node lanes, the sequence
 struct LinkSet
 {
     std::array<Link, kMaxLinks> links {};
@@ -43,8 +56,30 @@ struct LinkSet
     int nNode = 0, nVoice = 0, nGlobal = 0;
     // per-node targets that have links from node sources (so per-node work is skipped when there are none)
     bool nodeSourced = false;
+    std::array<bool, Src::Count> uses {};          // sources with at least one link
+    std::array<NodeLane, kNodeTargets> lanes;
+    std::array<bool, kNodeTargets> laneOn {};       // computed by prepare(): lanes that are not flat
+    bool anyLane = false;
+    std::array<float, kSeqSteps> seq {};            // the step sequencer's steps (-1..1)
     void prepare() noexcept;
 };
+
+// the sequencer's value at pos (in steps): each step holds its value, or glides into the next over its last part
+inline float seqAt (const std::array<float, kSeqSteps>& s, float pos, int len, float glide) noexcept
+{
+    len = std::max (1, std::min (kSeqSteps, len));
+    const float fl = std::floor (pos);
+    const int k = (((int) fl) % len + len) % len;
+    const float fr = pos - fl;
+    float v = s[(size_t) k];
+    if (glide > 0.001f && fr > 1.f - glide)
+    {
+        float x = (fr - (1.f - glide)) / glide;
+        x = x * x * (3.f - 2.f * x);
+        v += (s[(size_t) ((k + 1) % len)] - v) * x;
+    }
+    return v;
+}
 
 // a lock-free triple buffer: the message thread publishes, the audio thread picks up the newest at block start
 template <typename T>

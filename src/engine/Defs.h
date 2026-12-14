@@ -18,6 +18,7 @@ constexpr int kNumLFOs = 3;
 constexpr int kNumMacros = 4;
 constexpr int kMaxLinks = 64;
 constexpr int kCurvePts = 65;          // a response curve: 65 points from source 0 to 1
+constexpr int kSeqSteps = 16;          // the step sequencer's most steps
 constexpr float kPi = 3.14159265358979f;
 constexpr float kTwoPi = 6.28318530717959f;
 
@@ -35,12 +36,14 @@ namespace P { enum : int {
     // the field
     Shape, Scale, Spin, Warp,
     Speed, Chaos, Nodes, Impact, SpeedSync, SpinSync,
+    Path, Orbit, Scatter, Gravity, Repel, Strobe,           // forces
     ObsX, ObsY, Reach, Focus,
-    Trig, Ring,
+    Trig, Ring, TrigSync,
     // the sound of each node
     Position, Snap, Spread, Octave, Fine, Root, ScaleType,
+    Tune, Detune, Doppler, Level, Pan, Width,
     Fm, Ratio, Net, NetMode, Fold, Anchor,
-    FMode, FModel, Cutoff, Res,
+    FMode, FModel, Cutoff, Res, KeyTrack, Noise, FQuant,
     // envelopes
     Att, Dec, Sus, Rel, VelSens,
     E2A, E2D, E2S, E2R, E3A, E3D, E3S, E3R,
@@ -48,10 +51,15 @@ namespace P { enum : int {
     L1Rate, L1Shape, L1Sync, L1Div, L1Retrig,
     L2Rate, L2Shape, L2Sync, L2Div, L2Retrig,
     L3Rate, L3Shape, L3Sync, L3Div, L3Retrig,
+    // the step sequencer, the nodes' own random walk, the follower, two MIDI controllers
+    SeqRate, SeqSync, SeqDiv, SeqSteps, SeqGlide, SeqRetrig, SeqShift,
+    DriftRate, DriftSmooth,
+    FolAtt, FolRel, FolGain,
+    CcA, CcB,
     M1, M2, M3, M4,
     // playing
     Voices, Mode, Glide, BendRange, Mpe, SeedLock,
-    // out
+    // out (the last group: global modulation of these happens after the voices)
     SendA, RetA, SendB, RetB, Master, Limiter,
     NumSynth }; }
 constexpr int kSlotBase = P::NumSynth;
@@ -66,27 +74,39 @@ constexpr int lfoParam (int lfo, int k) noexcept { return P::L1Rate + lfo * 5 + 
 // where a modulated parameter takes effect: per node, per voice, or once for everything (effects, sends)
 enum class Scope : uint8_t { None, Node, Voice, Global };
 
+// the controls every node has its own value of (in this order: the node lanes, Voice's per-node values)
+constexpr int kNodeTargets = 17;
+constexpr int kNodeTarget[kNodeTargets] = { P::Speed, P::Chaos, P::Position, P::Spread, P::Fine, P::Fm, P::Ratio, P::Net, P::Fold,
+                                            P::Cutoff, P::Res, P::Tune, P::Detune, P::Doppler, P::Level, P::Pan, P::Noise };
+namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise }; }
+inline int nodeTargetOf (int p) noexcept
+{
+    for (int i = 0; i < kNodeTargets; ++i) if (kNodeTarget[i] == p) return i;
+    return -1;
+}
+
 // ---------------------------------------------------------------- modulation sources
 namespace Src { enum : int {
-    Field, NodeX, NodeY, NodeRnd, Hit,                       // swarm: one value per node
-    Env2, Env3, Lfo1, Lfo2, Lfo3,                            // shapes
+    Field, NodeX, NodeY, NodeRnd, Hit, Drift, NodeSeq,       // swarm: one value per node
+    Env2, Env3, Lfo1, Lfo2, Lfo3, Seq, Follow,               // shapes
     Vel, Lift, Key, Press, Slide, Bend, NoteRnd,             // playing: one value per note
-    Wheel, Aftertouch, Expr, Mac1, Mac2, Mac3, Mac4,         // controllers: one value for everything
+    Wheel, Aftertouch, Expr, CcA, CcB, Mac1, Mac2, Mac3, Mac4,   // controllers: one value for everything
     Count }; }
 constexpr int kSrcSlots = Src::Count + 3;      // the sources, then the three lfos a quarter cycle on (circles)
+// Lfo: one wave for everything, or one per note when it starts over with every note (the lfos and the sequencer)
 enum class SrcKind : uint8_t { Node, Voice, Global, Lfo };
 inline SrcKind srcKind (int s) noexcept
 {
-    if (s <= Src::Hit) return SrcKind::Node;
-    if (s >= Src::Lfo1 && s <= Src::Lfo3) return SrcKind::Lfo;
-    if (s >= Src::Wheel) return SrcKind::Global;
+    if (s <= Src::NodeSeq) return SrcKind::Node;
+    if ((s >= Src::Lfo1 && s <= Src::Lfo3) || s == Src::Seq) return SrcKind::Lfo;
+    if (s == Src::Follow || s >= Src::Wheel) return SrcKind::Global;
     return SrcKind::Voice;
 }
 // bipolar sources run -1..1 (their middle is "nothing"), the others 0..1
 inline bool srcBipolar (int s) noexcept
 {
-    return s == Src::NodeX || s == Src::NodeY || s == Src::NodeRnd || (s >= Src::Lfo1 && s <= Src::Lfo3)
-        || s == Src::Key || s == Src::Bend || s == Src::NoteRnd;
+    return s == Src::NodeX || s == Src::NodeY || s == Src::NodeRnd || s == Src::Drift || s == Src::NodeSeq
+        || (s >= Src::Lfo1 && s <= Src::Lfo3) || s == Src::Seq || s == Src::Key || s == Src::Bend || s == Src::NoteRnd;
 }
 const char* srcId (int s);              // "field", "env2", ... (saved in presets)
 const char* srcLabel (int s);           // "field", "env 2", ...
@@ -109,6 +129,9 @@ inline float tRel (float v) noexcept { return 0.01f * std::pow (1000.f, v); }
 inline float cutoffHz (float v) noexcept { return 20.f * std::pow (1000.f, v); }
 inline float lfoHz (float v) noexcept { return 0.02f * std::pow (1000.f, v); }
 inline float glideSec (float v) noexcept { return v * v * 2.f; }
+inline float strobeSec (float v) noexcept { return 0.008f + 0.4f * v * v; }      // how long the nodes hold still
+inline float seqHz (float v) noexcept { return 0.25f * std::pow (160.f, v); }    // steps a second (free)
+inline float driftHz (float v) noexcept { return 0.05f * std::pow (400.f, v); }  // new random values a second
 
 struct Rng
 {

@@ -6,6 +6,7 @@
 #include "ui/ModViews.h"
 #include "ui/PlayViews.h"
 #include "ui/FxViews.h"
+#include "ui/NodeViews.h"
 
 namespace mz
 {
@@ -38,13 +39,20 @@ public:
     // tests: drive the window without a message loop
     void tickForTests() { timerCallback(); }
     void showPageForTests (bool fx, int slot);
+    void showNodesForTests() { setPage (1); }
+    void setLayoutForTests (bool compact) { setLayout (compact); }
+    void showCompactPageForTests (int k) { selectCompact (k); }
+    void showFieldRowForTests (int k) { setFieldRow (k); }
+    void setLaneForTests (int nodeTarget) { lane->setTarget (nodeTarget); }
     void openPopoverForTests (int which);
 private:
     MajonezProcessor& processor;
     SynthView synthView;
     double clock = 0.0, lastTick = 0.0;
     int selSource = -1;
-    bool fxPage = false;
+    int page = 0;                       // 0 sound, 1 nodes, 2 effects
+    bool fxPage = false, compact = false;
+    int fieldRow = 0, compactSel = 0;
     juce::String help, defaultHelp;
     double helpAt = 0.0;
 
@@ -58,12 +66,12 @@ private:
     Content content { *this };
 
     // header
-    std::unique_ptr<ui::Pill> tabSound, tabFx, pickA, pickB;
+    std::unique_ptr<ui::Pill> tabSound, tabNodes, tabFx, pickA, pickB;
     std::unique_ptr<ui::IconButton> undoB, redoB, settingsB, prevB, nextB;
     std::unique_ptr<ui::PresetButton> presetB;
     std::unique_ptr<ui::Meter> meter;
-    // sound page
-    juce::Component soundPage, fxPageComp;
+    // sound page: the field on the left; on the right the sound's panels, or the nodes' (lane and per-node controls)
+    juce::Component soundPage, fxPageComp, soundRight, nodesRight, rowMotion, rowForces, compactPage;
     std::unique_ptr<ui::FieldView> field;
     std::unique_ptr<ui::TimbreView> timbre;
     std::unique_ptr<ui::PitchView> pitch;
@@ -74,7 +82,18 @@ private:
     std::unique_ptr<ui::AmpView> amp;
     juce::OwnedArray<ui::Knob> knobs;
     juce::OwnedArray<ui::ChoicePills> choices;
-    std::unique_ptr<ui::Pill> trigPill, seedPill;
+    juce::OwnedArray<ui::MenuCell> menus;
+    std::unique_ptr<ui::Pill> trigPill, trigPill2, seedPill, rowMotionP, rowForcesP;
+    std::unique_ptr<ui::LaneEditor> lane;
+    // the compact layout: seven main controls, each with its own row of controls under it
+    struct CompactPage { juce::Component* holder; ui::Canvas* view; };
+    juce::OwnedArray<juce::Component> compactHolders;
+    juce::OwnedArray<ui::Pill> compactTabs;
+    std::vector<ui::Canvas*> compactViews;
+    std::unique_ptr<ui::PitchView> cPitch;
+    std::unique_ptr<ui::TimbreView> cTimbre;
+    std::unique_ptr<ui::FilterView> cFilter;
+    std::unique_ptr<ui::AmpView> cAmp, cAmpTrig;
     std::unique_ptr<ui::NodesBox> nodesBox;
     std::unique_ptr<ui::ModStrip> modStrip;
     std::unique_ptr<ui::ModEditor> modEditor;
@@ -96,7 +115,14 @@ private:
     friend class ui::Overlay;
     void paintContent (juce::Graphics& g);
     void timerCallback() override;
-    void setPage (bool fx);
+    void setPage (int p);
+    void setLayout (bool compactLayout);
+    void setFieldRow (int k);
+    void selectCompact (int k);
+    void placeModEditor();
+    void buildNodes();
+    void buildCompact();
+    ui::MenuCell* menuCell (int param, float size, int x, int y, int w, juce::Component& parent, const juce::String& label = {});
     void closePopovers();
     void openPresets();
     void openSettings();

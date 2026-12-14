@@ -36,6 +36,8 @@ struct SynthView
     std::array<VoiceView, kMaxVoices> voices;        // note < 0: not sounding
     int newest = -1;                                 // index of the newest voice (-1 none)
     int nVoices = 0;
+    std::array<std::array<float, kMaxNodes>, kNodeTargets> lanes {};   // the newest voice's per-node values (knob units)
+    float seqPos = 0.f;                              // where the sequencer is (steps): the newest note's own when it retriggers
 };
 
 class Synth : private juce::MPEInstrument::Listener
@@ -74,7 +76,7 @@ private:
     // after another (sources, the shared context, each voice's expression); then the voices render it on as many
     // cores as there are, each into its own buffer; then they are added up.
     static constexpr int kMaxStretch = 2048;
-    static constexpr int kMaxPlan = kMaxStretch / kCtl + 2;
+    static constexpr int kMaxPlan = kMaxStretch / kCtl + 8;
     struct Planned { BlockCtx ctx; std::array<float, kSrcSlots> src {}; int start = 0; };
     std::array<Planned, kMaxPlan> plan;
     int planCount = 0, stretchLen = 0;
@@ -90,7 +92,11 @@ private:
     std::vector<uint8_t> gateBuf;
     std::array<float, kSrcSlots> gsrc {};
     std::array<float, kNumLFOs> lfoPh {}, lfoHold {}, lfoPrev {};
-    float wheel = 0.f, at = 0.f, expr = 0.f;
+    float wheel = 0.f, at = 0.f, expr = 0.f, ccA = 0.f, ccB = 0.f;
+    // the sequencer (shared), the follower, the trigger grid
+    float seqPos = 0.f, seqInc = 0.f, follow = 0.f, folEnv = 0.f;
+    long long lastGrid = std::numeric_limits<long long>::min();
+    double gridBeats (int at) const noexcept;
     float spinA = 0.f;
     std::atomic<float> uiSpinA { 0.f };
     double time = 0.0;

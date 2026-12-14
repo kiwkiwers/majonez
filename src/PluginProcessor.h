@@ -61,7 +61,11 @@ public:
     int findLink (int src, int target) const;
     int addLink (int src, int target);                       // returns its index (or the one that was there)
     void removeLink (int index);
-    void linksChanged();                                     // publish to the engine (call after editing links[])
+    // node lanes (per-node offsets and depths of the per-node controls) and the sequencer's steps
+    std::array<NodeLane, kNodeTargets> lanes;
+    std::array<float, kSeqSteps> seqSteps {};
+    static std::array<float, kSeqSteps> defaultSeq() noexcept;
+    void linksChanged();                                     // publish links, lanes and steps to the engine (call after editing them)
     std::atomic<int> linksVersion { 0 };
 
     // ---- presets
@@ -86,12 +90,14 @@ public:
     std::array<std::atomic<int>, 128> ccMap;                 // cc -> parameter (-1 none)
     std::atomic<int> learning { -1 };                        // the parameter waiting for a controller
     std::atomic<int> learnedCc { -1 };                       // set when one was caught (the editor shows it)
+    std::atomic<int> ccSourceLearn { 0 };                    // 1: the next controller becomes cc A, 2: cc B
     int ccFor (int p) const;
     void forgetCc (int p);
 
     // ---- settings
     int quality = 1;                                         // 0 eco, 1 normal, 2 high
     float uiScale = 1.f;
+    bool compactLayout = false;                              // the editor's layout: full, or compact (like Nodes)
     uint32_t seed = 427;
     void setQuality (int q) { quality = juce::jlimit (0, 2, q); engine.setQuality (quality); }
     int cores = 0;                                           // 0: as many as make sense, else this many (the audio thread is one)
@@ -123,5 +129,7 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout layout (MajonezProcessor& self);
     juce::ValueTree linksToTree() const;
     void linksFromTree (const juce::ValueTree& t);
+    juce::ValueTree lanesToTree() const;
+    void lanesFromTree (const juce::ValueTree& lanesTree, const juce::ValueTree& seqTree);
 };
 } // namespace mz

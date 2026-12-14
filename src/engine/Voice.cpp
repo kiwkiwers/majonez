@@ -12,16 +12,40 @@ namespace sf = sst::filters;
 
 namespace
 {
-// the per-node targets, in the order Voice::nv keeps them
-constexpr int kNT[] = { P::Speed, P::Chaos, P::Position, P::Spread, P::Fine, P::Fm, P::Ratio, P::Net, P::Fold, P::Cutoff, P::Res };
-enum NT { tSpeed, tChaos, tPos, tSpread, tFine, tFm, tRatio, tNet, tFold, tCut, tRes };
-inline int nodeTargetOf (int p) noexcept
-{
-    for (int i = 0; i < (int) (sizeof (kNT) / sizeof (kNT[0])); ++i) if (kNT[i] == p) return i;
-    return -1;
-}
 const ParamInfo* defs() noexcept { static const ParamInfo* d = synthParams().data(); return d; }
 inline float real (int p, float n) noexcept { const auto& d = defs()[p]; return d.min + clamp01 (n) * (d.max - d.min); }
+// the nearest note of the scale to a pitch (semitones)
+inline int toScale (float semi, int root, uint16_t mask) noexcept
+{
+    const int t = (int) std::lround (semi);
+    if (mask == 0) return t;
+    int best = t; float bd = 1e9f;
+    for (int d = -12; d <= 12; ++d)
+    {
+        const int n = t + d;
+        const int pc = ((n - root) % 12 + 12) % 12;
+        if (((mask >> pc) & 1) && std::abs ((float) n - semi) < bd) { bd = std::abs ((float) n - semi); best = n; }
+    }
+    return best;
+}
+// a node's drift: smooth random, the same wherever it is asked (time, node, note)
+inline float driftAt (double t, uint32_t seed, int node, float smooth) noexcept
+{
+    const double fl = std::floor (t);
+    const float fr = (float) (t - fl);
+    const auto k = (uint32_t) (int64_t) fl;
+    auto h = [&] (uint32_t kk) { return (float) hash32 (seed ^ hash32 (kk * 0x9E3779B9u + (uint32_t) node * 0x85EBCA6Bu)) * (2.f / 4294967296.f) - 1.f; };
+    const float a = h (k);
+    if (smooth < 0.001f) return a;
+    if (fr < 1.f - smooth) return a;
+    float x = (fr - (1.f - smooth)) / smooth;
+    x = x * x * (3.f - 2.f * x);
+    return a + (h (k + 1) - a) * x;
+}
+// formant filter: the vowels' first three formants (Hz), a e i o u
+constexpr float kVowel[5][3] = { { 730.f, 1090.f, 2440.f }, { 530.f, 1840.f, 2480.f }, { 270.f, 2290.f, 3010.f },
+                                 { 570.f, 840.f, 2410.f }, { 300.f, 870.f, 2240.f } };
+constexpr float kFormantGain[3] = { 1.f, 0.62f, 0.3f };
 }
 
 float Env::step (float dt, float a, float d, float s, float r) noexcept
@@ -56,9 +80,15 @@ struct Voice::Lanes
     alignas (16) float pm[kMaxLanes], dpm[kMaxLanes], net[kMaxLanes], dnet[kMaxLanes];
     alignas (16) float fg[kMaxLanes], dfg[kMaxLanes], fmix[kMaxLanes], dfmix[kMaxLanes];
     alignas (16) float gl[kMaxLanes], dgl[kMaxLanes], gr[kMaxLanes], dgr[kMaxLanes];
-    alignas (16) float x1[kMaxLanes], c1[kMaxLanes], wf[kMaxLanes];
+    alignas (16) float x1[kMaxLanes], wf[kMaxLanes];
+    alignas (16) float nz[kMaxLanes], dnz[kMaxLanes];
+    alignas (16) float ex[kMaxLanes], dex[kMaxLanes];          // trigger: each hit's envelope, before the filter
     alignas (16) float outA[kMaxLanes], outB[kMaxLanes];
-    alignas (16) float tmp[4];
+    // the formant filter: three band passes (TPT state variable) a lane, their settings moving across the block
+    alignas (16) float fz1[3][kMaxLanes], fz2[3][kMaxLanes];
+    alignas (16) float fa1[3][kMaxLanes], fa2[3][kMaxLanes], fa3[3][kMaxLanes], fgn[3][kMaxLanes];
+    alignas (16) float dfa1[3][kMaxLanes], dfa2[3][kMaxLanes], dfa3[3][kMaxLanes], dfgn[3][kMaxLanes];
+    alignas (16) uint32_t rng[kMaxLanes];
     alignas (16) float vL[kCtl * 2], vR[kCtl * 2];
     const float* ta[kMaxLanes];
     const float* tb[kMaxLanes];
@@ -67,15 +97,27 @@ struct Voice::Lanes
     sf::QuadFilterUnitState fs[kMaxLanes / 4];
     sf::FilterCoefficientMaker<> cm[kMaxLanes];
     sf::FilterUnitQFPtr fn = nullptr;
-    void resetFilters (float sr, int blockLen) noexcept
+    // the comb filter's delay lines, one a lane (made once: they are big)
+    static constexpr int kCombLen = sf::utilities::MAX_FB_COMB + sf::utilities::SincTable::FIRipol_N;
+    std::vector<float> comb;
+    void resetFilters (float sr, int blockLen, bool combOn) noexcept
     {
-        for (auto& s : fs)
+        for (int g = 0; g < kMaxLanes / 4; ++g)
         {
+            auto& s = fs[g];
             std::memset (&s, 0, sizeof (s));
-            for (int i = 0; i < 4; ++i) { s.DB[i] = nullptr; s.active[i] = (int) 0xffffffff; s.WP[i] = 0; }
+            for (int i = 0; i < 4; ++i)
+            {
+                s.DB[i] = comb.empty() ? nullptr : comb.data() + (size_t) (g * 4 + i) * (size_t) kCombLen;
+                s.active[i] = (int) 0xffffffff; s.WP[i] = 0;
+            }
             s.sampleRate = sr; s.sampleRateInv = 1.f / sr;
         }
+        if (combOn && ! comb.empty()) std::fill (comb.begin(), comb.end(), 0.f);
         for (auto& c : cm) { c.Reset(); c.setSampleRateAndBlockSize (sr, blockLen); }
+        for (int f = 0; f < 3; ++f)
+            for (int i = 0; i < kMaxLanes; ++i) { fz1[f][i] = fz2[f][i] = 0.f; fa1[f][i] = 1.f; fa2[f][i] = fa3[f][i] = fgn[f][i] = 0.f;
+                                                  dfa1[f][i] = dfa2[f][i] = dfa3[f][i] = dfgn[f][i] = 0.f; }
     }
 };
 
@@ -86,7 +128,9 @@ void Voice::prepare (float srInt)
 {
     // the filters' pitch table fills itself on first use, unguarded: fill it here, before voices run on several cores
     (void) sf::detail::BasicTuningProvider::twoToThe (0.f);
-    L->resetFilters (srInt, kCtl);
+    if (L->comb.empty()) L->comb.assign ((size_t) kMaxLanes * (size_t) Lanes::kCombLen, 0.f);
+    L->resetFilters (srInt, kCtl, false);
+    for (int i = 0; i < kMaxLanes; ++i) L->rng[i] = 0x9E3779B9u * (uint32_t) (i + 1) + 12345u;
     lastFType = lastFSub = -1;
     active = false;
 }
@@ -98,6 +142,7 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
     pitchTarget = (float) s.note;
     pitch = s.fromPitch >= 0.f ? s.fromPitch : (float) s.note;
     Rng r (s.seed * 2654435761u + 17u);
+    seedNow = s.seed * 747796405u + 2891336453u;
     noteRnd = r.bi();
     lift = 0.f; bend = 0.f; pressure = 0.f; slideV = 0.f;
     if (! s.legato || ! active)
@@ -117,7 +162,9 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
                 L->pm[i] = L->dpm[i] = L->net[i] = L->dnet[i] = 0.f;
                 L->fg[i] = 1.f; L->dfg[i] = 0.f; L->fmix[i] = L->dfmix[i] = 0.f;
                 L->gl[i] = L->gr[i] = L->dgl[i] = L->dgr[i] = 0.f;
-                L->x1[i] = 0.f; L->c1[i] = 1.f; L->wf[i] = 0.f;
+                L->x1[i] = 0.f; L->wf[i] = 0.f;
+                L->nz[i] = L->dnz[i] = 0.f;
+                L->ex[i] = 1.f; L->dex[i] = 0.f;
                 L->outA[i] = L->outB[i] = 0.f;
                 L->ta[i] = L->tb[i] = Wavetable::get().table (0, 0);
                 L->pitchOff[i] = 0.f; L->level[i] = 0.f;
@@ -126,6 +173,9 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
             amp.v = 0.f;
         }
         for (int i = 0; i < kMaxLanes; ++i) L->nb[i] = i;
+        pending.fill (false);
+        seqPh = 0.f;
+        hitGain = 1.6f;
         jump = ! stolen;
         env2.v = env3.v = 0.f;
         spinA = c.spinA;
@@ -161,32 +211,53 @@ void Voice::kill() noexcept
     active = false; released = true; amp.v = 0.f; amp.stage = 0;
 }
 
-float Voice::noteOffset (int i, float spread, float w, const BlockCtx& c) const noexcept
+// how far a node is from the note (semitones): the spread (by where it is) and its tune, on the snap
+float Voice::noteOffset (int i, float spread, float w, float tune, const BlockCtx& c) const noexcept
 {
-    float o = spread * 24.f * w * sw.n[(size_t) i].dir;
+    float o = i >= 0 ? spread * 24.f * w * sw.n[(size_t) i].dir : 0.f;
     if (c.snap == 1)
     {
         static const float H[] = { 0.f, 12.f, 19.02f, 24.f };
         const float a = std::abs (o);
         float b = 0.f;
         for (float x : H) if (std::abs (x - a) < std::abs (b - a)) b = x;
-        o = o < 0.f ? -b : b;
+        o = (o < 0.f ? -b : b) + std::round (tune);
     }
     else if (c.snap == 2)
     {
-        if (std::abs (o) < 0.5f) return 0.f;
-        const int t = (int) std::lround ((float) note + o);
-        for (int d = 0; d < 12; ++d)
+        o += tune;
+        if (std::abs (o) < 0.5f && std::abs (tune) < 0.5f) return 0.f;
+        return (float) (toScale ((float) note + o, c.root, c.scaleMask) - note);
+    }
+    else o += tune;
+    return o;
+}
+
+void Voice::setFormant (int i, float cut01, float res01, float ktMul, bool jumpNow, float invNS, float srInt) noexcept
+{
+    // the cutoff walks through the vowels a e i o u
+    const float vp = clamp01 (cut01) * 4.f;
+    const int v0 = std::min (3, (int) vp);
+    const float fr = vp - (float) v0;
+    const float q = 2.5f + 22.f * res01 * res01 + 4.f * res01;
+    const float k = 1.f / q;
+    for (int f = 0; f < 3; ++f)
+    {
+        const float hz = std::exp (std::log (kVowel[v0][f]) * (1.f - fr) + std::log (kVowel[v0 + 1][f]) * fr) * ktMul;
+        const float g = std::tan (kPi * std::min (hz, 0.45f * srInt) / srInt);
+        const float a1 = 1.f / (1.f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+        const float gn = k * kFormantGain[f] * 2.6f;
+        if (jumpNow)
         {
-            for (int sgn = -1; sgn <= 1; sgn += 2)
-            {
-                const int n = t + d * sgn;
-                const int pc = ((n - c.root) % 12 + 12) % 12;
-                if ((c.scaleMask >> pc) & 1) return (float) (n - note);
-            }
+            L->fa1[f][i] = a1; L->fa2[f][i] = a2; L->fa3[f][i] = a3; L->fgn[f][i] = gn;
+            L->dfa1[f][i] = L->dfa2[f][i] = L->dfa3[f][i] = L->dfgn[f][i] = 0.f;
+        }
+        else
+        {
+            L->dfa1[f][i] = (a1 - L->fa1[f][i]) * invNS; L->dfa2[f][i] = (a2 - L->fa2[f][i]) * invNS;
+            L->dfa3[f][i] = (a3 - L->fa3[f][i]) * invNS; L->dfgn[f][i] = (gn - L->fgn[f][i]) * invNS;
         }
     }
-    return o;
 }
 
 float Voice::lfoValue (int l, float ph, int shape) noexcept
@@ -232,6 +303,18 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         vs[Src::Lfo1 + l] = lfoValue (l, ph, c.lfoShape[(size_t) l]);
         vs[Src::Count + l] = lfoValue (l, ph + 0.25f - std::floor (ph + 0.25f), c.lfoShape[(size_t) l]);
     }
+    // the sequencer: shared, or this note's own from its first step
+    float seqPos = c.seqPos;
+    if (c.seqRetrig)
+    {
+        if (! fresh) seqPh += c.seqInc;
+        const float len = (float) std::max (1, c.seqLen);
+        if (seqPh >= len) seqPh -= len * std::floor (seqPh / len);
+        seqPos = seqPh;
+        seqNow = seqAt (ls.seq, seqPh, c.seqLen, c.seqGlide);
+        vs[Src::Seq] = seqNow;
+    }
+    else { seqPh = c.seqPos; seqNow = vs[Src::Seq]; }
 
     // ---------------------------------------------------------------- what the links add (knob units)
     float off[P::NumSynth];
@@ -261,7 +344,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     if (c.glide <= 0.0005f) pitch = pitchTarget;
     else pitch += (pitchTarget - pitch) * (1.f - std::exp (-dt * 3.f / c.glide));
 
-    // ---------------------------------------------------------------- the Boundary and the swarm
+    // ---------------------------------------------------------------- the Boundary
     const float spin = V (P::Spin);
     if (c.spinSync) spinA += dt * c.spinHz * kTwoPi * (spin < 0.f ? -1.f : 1.f);
     else spinA += dt * spin * 1.3f;
@@ -269,11 +352,32 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     shapeNow.shape = V (P::Shape); shapeNow.scale = V (P::Scale); shapeNow.warp = V (P::Warp);
     shapeNow.spinA = spinA; shapeNow.t = (float) std::fmod (c.time, 10000.0);
 
-    // per-node targets: the knob and the voice's links, then the node's own sources
+    // ---------------------------------------------------------------- the nodes' own random sources
+    if (ls.uses[Src::Drift])
+    {
+        const double t = c.time * (double) c.driftHz;
+        for (int i = 0; i < N; ++i) driftV[(size_t) i] = driftAt (t + (double) sw.n[(size_t) i].phase0, seedNow, i, c.driftSmooth);
+    }
+    if (ls.uses[Src::NodeSeq])
+    {
+        const int len = std::max (1, c.seqLen);
+        const float fl = std::floor (seqPos), fr = seqPos - fl;
+        for (int i = 0; i < N; ++i) nseqV[(size_t) i] = seqAt (ls.seq, (float) ((((int) fl + i * c.seqShift) % len + len) % len) + fr, len, c.seqGlide);
+    }
+
+    // ---------------------------------------------------------------- per-node controls
+    // the knob and the voice's links, through the node lane (its offset, and how much of the modulation reaches
+    // the node), then the node's own sources
     for (int t = 0; t < kNodeTargets; ++t)
     {
-        const float b = base[kNT[t]] + off[kNT[t]];
-        std::fill (nv[(size_t) t].begin(), nv[(size_t) t].end(), b);
+        const int p = kNodeTarget[t];
+        auto& dst = nv[(size_t) t];
+        if (ls.laneOn[(size_t) t])
+        {
+            const auto& ln = ls.lanes[(size_t) t];
+            for (int i = 0; i < N; ++i) dst[(size_t) i] = base[p] + ln.offset[(size_t) i] + ln.depth[(size_t) i] * off[p];
+        }
+        else std::fill (dst.begin(), dst.begin() + N, base[p] + off[p]);
     }
     if (ls.nodeSourced)
     {
@@ -285,6 +389,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
             const int t = nodeTargetOf (lk.target);
             if (t < 0) continue;
             auto& dst = nv[(size_t) t];
+            const NodeLane* ln = ls.laneOn[(size_t) t] ? &ls.lanes[(size_t) t] : nullptr;
             for (int i = 0; i < N; ++i)
             {
                 const auto& nd = sw.n[(size_t) i];
@@ -292,23 +397,31 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
                 switch (lk.src)
                 {
                     case Src::Field:   s = nd.w; break;
-                    case Src::NodeX:   s = clampf (nd.x / sc, -1.f, 1.f); break;
-                    case Src::NodeY:   s = clampf (nd.y / sc, -1.f, 1.f); break;
+                    case Src::NodeX:   s = clampf (nd.sx / sc, -1.f, 1.f); break;
+                    case Src::NodeY:   s = clampf (nd.sy / sc, -1.f, 1.f); break;
                     case Src::NodeRnd: s = nd.rnd; break;
                     case Src::Hit:     s = hit[(size_t) i]; break;
+                    case Src::Drift:   s = driftV[(size_t) i]; break;
+                    case Src::NodeSeq: s = nseqV[(size_t) i]; break;
                     default: break;
                 }
-                dst[(size_t) i] += lk.apply (s);
+                const float a = lk.apply (s);
+                dst[(size_t) i] += ln != nullptr ? a * ln->depth[(size_t) i] : a;
             }
         }
     }
-    for (int i = 0; i < N; ++i) { spd[(size_t) i] = clamp01 (nv[tSpeed][(size_t) i]); chs[(size_t) i] = clamp01 (nv[tChaos][(size_t) i]); }
+    for (int i = 0; i < N; ++i) { spd[(size_t) i] = clamp01 (nv[NT::Speed][(size_t) i]); chs[(size_t) i] = clamp01 (nv[NT::Chaos][(size_t) i]); }
 
+    // ---------------------------------------------------------------- the swarm
     SwarmStep st;
     st.b = shapeNow;
     st.obsX = clamp01 (base[P::ObsX] + off[P::ObsX]); st.obsY = clamp01 (base[P::ObsY] + off[P::ObsY]);
     st.reach = V (P::Reach); st.ring = V (P::Ring);
     st.speed = spd.data(); st.chaos = chs.data(); st.speedHz = c.speedHz;
+    st.path = c.path;
+    st.orbit = V (P::Orbit); st.scatter = V (P::Scatter); st.gravity = V (P::Gravity); st.repel = V (P::Repel);
+    const float strobe = V (P::Strobe);
+    st.strobe = strobe < 0.01f ? 0.f : strobeSec (strobe);
     st.dt = dt; st.time = (float) std::fmod (c.time, 10000.0);
     sw.step (st, N);
     if (fresh)
@@ -318,51 +431,55 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     }
     nodesNow = N;
 
-    // hits: a node crossing the ring
+    // hits: a node crossing the ring (with trigger sync, on the next step of the grid)
     const float hitA = std::min (tAtt (V (P::Att)), 0.08f), hitD = tDec (V (P::Dec));
     const float hitK = std::exp (-dt * 4.6f / std::max (0.005f, hitD));
     for (int i = 0; i < N; ++i)
     {
         float& h = hit[(size_t) i];
-        if (sw.n[(size_t) i].crossed && ! fresh) hitAtt[(size_t) i] = 1.f;
+        if (sw.n[(size_t) i].crossed && ! fresh)
+        {
+            if (c.trigDiv > 0) pending[(size_t) i] = true;
+            else hitAtt[(size_t) i] = 1.f;
+        }
+        if (c.trigDiv <= 0) pending[(size_t) i] = false;
+        else if (c.gridStep && pending[(size_t) i]) { pending[(size_t) i] = false; hitAtt[(size_t) i] = 1.f; }
         if (hitAtt[(size_t) i] > 0.f) { h += dt / std::max (0.0005f, hitA); if (h >= 1.f) { h = 1.f; hitAtt[(size_t) i] = 0.f; } }
         else h *= hitK;
     }
 
-    // nearest neighbours (for the network), every fourth block
-    if ((block & 3) == 0 || fresh)
-    {
-        for (int i = 0; i < N; ++i)
-        {
-            float best = 1e9f; int bi = i;
-            const float xi = sw.n[(size_t) i].x, yi = sw.n[(size_t) i].y;
-            for (int j = 0; j < N; ++j)
-            {
-                if (j == i) continue;
-                const float dx = sw.n[(size_t) j].x - xi, dy = sw.n[(size_t) j].y - yi, d = dx * dx + dy * dy;
-                if (d < best) { best = d; bi = j; }
-            }
-            L->nb[i] = bi;
-        }
-    }
+    // the network's neighbours (the swarm finds them)
+    for (int i = 0; i < N; ++i) L->nb[i] = sw.nb[(size_t) i];
 
     // ---------------------------------------------------------------- the lanes for this block
     const float anchor = V (P::Anchor);
     const bool anchorOn = anchor > 0.001f;
     const int lanes = N + (anchorOn ? 1 : 0);
     const int groups = (lanes + 3) / 4;
+    for (int i = N; i < groups * 4; ++i) L->nb[i] = i;
     laneCount = lanes;
+    const bool formant = c.fType < 0;
     if (c.fType != lastFType || c.fSub != lastFSub)
     {
-        L->resetFilters (c.srInt, kCtl * c.os);
-        L->fn = sf::GetCompensatedQFPtrFilterUnit<true> ((sf::FilterType) c.fType, (sf::FilterSubType) c.fSub);
+        const bool combOn = c.fType == sf::fut_comb_pos || c.fType == sf::fut_comb_neg;
+        L->resetFilters (c.srInt, kCtl * c.os, combOn);
+        L->fn = formant ? nullptr : sf::GetCompensatedQFPtrFilterUnit<true> ((sf::FilterType) c.fType, (sf::FilterSubType) c.fSub);
         lastFType = c.fType; lastFSub = c.fSub;
     }
     const float focus = V (P::Focus);
-    float sumsq = 0.f;
-    for (int i = 0; i < N; ++i) { const float fgn = lerpf (1.f, sw.n[(size_t) i].w, focus) + 1e-3f; sumsq += fgn * fgn; }
+    float sumsq = 0.f, hitSq = 0.f;
+    for (int i = 0; i < N; ++i)
+    {
+        const float fw = lerpf (1.f, sw.n[(size_t) i].w, focus) + 1e-3f;
+        sumsq += fw * fw;
+        hitSq += fw * fw * hit[(size_t) i] * hit[(size_t) i];
+    }
     const float normT = 1.f / std::sqrt (std::max (sumsq, 0.01f));
     gainNorm = jump ? normT : gainNorm + (normT - gainNorm) * 0.35f;
+    // trigger: each hit about as loud as a note, however many nodes there are (a little more: hits are short and
+    // far between, and sound quieter than a held note at the same level); several at once share that
+    const float hitT = 1.6f / std::sqrt (std::max (1.f, hitSq));
+    hitGain += (hitT - hitGain) * (hitT < hitGain ? 0.6f : 0.08f);
     const float voiceGain = (ending ? 0.f : amp.v) * velGain * 0.5f;
     const float sus = V (P::Sus);
     const float invNS = 1.f / (float) nS;
@@ -370,70 +487,96 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     const auto& wt = Wavetable::get();
     const float scl = std::max (0.2f, shapeNow.scale);
     const float basePitch = pitch + bend + (float) c.octave * 12.f;
+    const float width = V (P::Width);
+    const float kt = V (P::KeyTrack);
 
     for (int i = 0; i < groups * 4; ++i)
     {
         if (i >= lanes)
         {
             L->inc[i] = L->minc[i] = 0.f; L->dgl[i] = -L->gl[i] * invNS; L->dgr[i] = -L->gr[i] * invNS;
-            L->dpm[i] = L->dnet[i] = L->dfg[i] = L->dfmix[i] = 0.f;
+            L->dpm[i] = L->dnet[i] = L->dfg[i] = L->dfmix[i] = 0.f; L->dnz[i] = 0.f; L->dex[i] = 0.f;
+            if (formant) for (int f = 0; f < 3; ++f) L->dfa1[f][i] = L->dfa2[f][i] = L->dfa3[f][i] = L->dfgn[f][i] = 0.f;
             continue;
         }
         const bool isAnchor = anchorOn && i == N;
-        auto node = [&] (int t) { return isAnchor ? clamp01 (base[kNT[t]] + off[kNT[t]]) : clamp01 (nv[(size_t) t][(size_t) i]); };
-        const float w = isAnchor ? 0.f : sw.n[(size_t) i].w;
-        const float spread = node (tSpread);
-        const float chaosR = node (tChaos);
-        float semi = basePitch + real (P::Fine, node (tFine)) * 0.01f;
-        float offS = 0.f;
+        auto node = [&] (int t) { return isAnchor ? clamp01 (base[kNodeTarget[t]] + off[kNodeTarget[t]]) : clamp01 (nv[(size_t) t][(size_t) i]); };
+        const auto& nd = sw.n[(size_t) std::min (i, kMaxNodes - 1)];
+        const float w = isAnchor ? 0.f : nd.w;
+        // pitch: the note, fine, the spread and tune (on the snap), the node's own detune, the doppler
+        const float tune = real (P::Tune, node (NT::Tune));
+        float semi = basePitch + real (P::Fine, node (NT::Fine)) * 0.01f;
+        const float offS = noteOffset (isAnchor ? -1 : i, isAnchor ? 0.f : node (NT::Spread), w, tune, c);
+        semi += offS;
         if (! isAnchor)
         {
-            offS = noteOffset (i, spread, w, c);
-            semi += offS + (1.5f + 8.f * chaosR) * sw.n[(size_t) i].det * 0.01f;
+            semi += 60.f * node (NT::Detune) * nd.det * 0.01f;
+            const float dop = node (NT::Doppler);
+            if (dop > 0.001f) semi -= dop * 12.f * std::log2 (1.f + clampf (nd.vr / 3.f, -0.6f, 2.f));
         }
         L->pitchOff[i] = offS;
         const float hz = clampf (midiHz (semi), 1.f, nyq);
         L->inc[i] = hz / c.srInt;
         const int mip = Wavetable::mipFor (hz, c.srInt);
-        const float pos = real (P::Position, node (tPos));
+        const float pos = real (P::Position, node (NT::Pos));
         const int wa = std::min (Wavetable::kWaves - 2, (int) pos);
         L->wf[i] = pos - (float) wa;
         L->ta[i] = wt.table (wa, mip);
         L->tb[i] = wt.table (wa + 1, mip);
-        const float fmA = node (tFm);
+        const float fmA = node (NT::Fm);
         const float pmT = fmA * fmA * 1.2f * std::min (1.f, 2500.f / hz);
         L->dpm[i] = jump ? 0.f : (pmT - L->pm[i]) * invNS;
         if (jump) L->pm[i] = pmT;
-        L->minc[i] = std::min (0.49f, hz * real (P::Ratio, node (tRatio)) / c.srInt);
-        const float netT = isAnchor ? 0.f : node (tNet);
+        L->minc[i] = std::min (0.49f, hz * real (P::Ratio, node (NT::Ratio)) / c.srInt);
+        const float netT = isAnchor ? 0.f : node (NT::Net);
         L->dnet[i] = jump ? 0.f : (netT - L->net[i]) * invNS;
         if (jump) L->net[i] = netT;
-        const float fo = node (tFold);
+        const float fo = node (NT::Fold);
         const float fgT = 1.5707963f * (1.f + 7.f * fo), fmT = std::min (1.f, fo * 4.f);
         L->dfg[i] = jump ? 0.f : (fgT - L->fg[i]) * invNS;
         L->dfmix[i] = jump ? 0.f : (fmT - L->fmix[i]) * invNS;
         if (jump) { L->fg[i] = fgT; L->fmix[i] = fmT; }
-        // the filter
-        if (L->fn != nullptr)
+        const float nzT = node (NT::Noise);
+        L->dnz[i] = jump ? 0.f : (nzT - L->nz[i]) * invNS;
+        if (jump) L->nz[i] = nzT;
+        // the filter (key tracking follows the node's own pitch: a comb or a formant stays with every node)
+        const float ktSemis = (semi - 60.f) * kt;
+        const float cut = node (NT::Cut), res = clamp01 (node (NT::Res));
+        if (formant) setFormant (i, cut, res, std::exp2 (ktSemis / 12.f), jump, invNS, c.srInt);
+        else if (L->fn != nullptr)
         {
             const int g = i >> 2, lane = i & 3;
-            const float fc = std::min (cutoffHz (node (tCut)), nyq);
+            float semis = 12.f * std::log2 (cutoffHz (cut) / 440.f) + ktSemis;
+            if (c.fQuant == 1) semis = std::round (semis);
+            else if (c.fQuant == 2) semis = (float) (toScale (semis + 69.f, c.root, c.scaleMask) - 69);
+            semis = std::min (semis, 12.f * std::log2 (nyq / 440.f));
             auto& cm = L->cm[i];
             if (! jump) cm.updateCoefficients (L->fs[g], lane);
-            cm.MakeCoeffs (12.f * std::log2 (fc / 440.f), clamp01 (node (tRes)) * 0.98f, (sf::FilterType) c.fType, (sf::FilterSubType) c.fSub, nullptr, false);
+            cm.MakeCoeffs (semis, res * 0.98f, (sf::FilterType) c.fType, (sf::FilterSubType) c.fSub, nullptr, false);
             cm.updateState (L->fs[g], lane);
         }
-        // level and place
-        float lvl;
+        // level and place. Trigger: the hit's envelope goes in before the filter (peaking at the wave's own level, so
+        // the filter is driven as hard as ever), and what the filter rings on after it is heard: a comb plucks
+        float lvl, exT = 1.f;
         if (isAnchor) lvl = anchor * 0.8f;
         else
         {
-            lvl = (lerpf (1.f, w, focus) + 1e-3f) * gainNorm;
-            // trigger: only a few nodes sound at once, so each is a little louder (the swarm stays about as loud)
-            if (c.trig) lvl *= (sus + (1.f - sus) * hit[(size_t) i]) * (1.f + 1.2f * (1.f - sus));
+            const float fw = lerpf (1.f, w, focus) + 1e-3f;
+            if (c.trig)
+            {
+                const float G = sus * gainNorm + (1.f - sus) * hitGain;
+                exT = G > 1e-6f ? (sus * gainNorm + (1.f - sus) * hit[(size_t) i] * hitGain) / G : 0.f;
+                lvl = fw * G;
+            }
+            else lvl = fw * gainNorm;
         }
-        L->level[i] = lvl;
-        const float px = isAnchor ? 0.f : clampf (sw.n[(size_t) i].x / scl, -1.f, 1.f) * 0.85f;
+        L->dex[i] = jump ? 0.f : (exT - L->ex[i]) * invNS;
+        if (jump) L->ex[i] = exT;
+        const float lv = node (NT::Level);
+        lvl *= lv * lv;
+        L->level[i] = lvl * exT;
+        const float pan = real (P::Pan, node (NT::Pan));
+        const float px = clampf ((isAnchor ? 0.f : clampf (nd.sx / scl, -1.f, 1.f) * width) + pan, -1.f, 1.f);
         const float th = (px + 1.f) * (kPi * 0.25f);
         const float gT = lvl * voiceGain;
         L->dgl[i] = (gT * std::cos (th) - L->gl[i]) * invNS;
@@ -461,19 +604,21 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     const int nm = c.netMode;
     float* prev = L->outA;
     float* cur = L->outB;
-    bool foldOn[kMaxLanes / 4], fmOn[kMaxLanes / 4];
+    bool foldOn[kMaxLanes / 4], fmOn[kMaxLanes / 4], nzOn[kMaxLanes / 4];
     for (int g = 0; g < groups; ++g)
     {
-        bool on = false, fm = false;
+        bool on = false, fm = false, nz = false;
         for (int j = 0; j < 4; ++j)
         {
             on = on || L->fmix[g * 4 + j] > 0.f || L->dfmix[g * 4 + j] > 0.f;
             fm = fm || L->pm[g * 4 + j] > 0.f || L->dpm[g * 4 + j] != 0.f;
+            nz = nz || L->nz[g * 4 + j] > 0.f || L->dnz[g * 4 + j] != 0.f;
         }
-        foldOn[g] = on; fmOn[g] = fm;
+        foldOn[g] = on; fmOn[g] = fm; nzOn[g] = nz;
     }
     const __m128 one = _mm_set1_ps (1.f), half = _mm_set1_ps (0.5f), two = _mm_set1_ps (2.f), eps = _mm_set1_ps (1e-4f);
     const __m128 tsz = _mm_set1_ps ((float) Wavetable::kSize);
+    const __m128 nzScale = _mm_set1_ps (0.8f / 2147483648.f);
     for (int s = 0; s < nS; ++s)
     {
         __m128 accL = _mm_setzero_ps(), accR = _mm_setzero_ps();
@@ -517,25 +662,78 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
             __m128 x = _mm_load_ps (v);
             if (nm == 1) x = _mm_mul_ps (x, _mm_add_ps (_mm_sub_ps (one, net), _mm_mul_ps (_mm_mul_ps (net, nbv), two)));
             else if (nm == 2) x = tanh4 (_mm_mul_ps (_mm_add_ps (one, _mm_mul_ps (net, _mm_set1_ps (4.f))), _mm_add_ps (x, _mm_mul_ps (net, nbv))));
-            // the fold: sin (g x), antiderivative anti-aliased
+            // the fold: sin (g x), antiderivative anti-aliased. (cos (g x1) - cos (g x)) / (g (x - x1)) written as
+            // sin (g (x + x1) / 2) * sinc (g (x - x1) / 2): no cancellation when the wave barely moves, and both ends
+            // with this sample's g (the cosine kept from the last sample had the last g: while the fold moved, a
+            // nearly flat wave divided their difference by almost nothing and spiked)
             if (foldOn[g])
             {
                 const __m128 fg = _mm_load_ps (L->fg + b);
-                const __m128 x1 = _mm_load_ps (L->x1 + b), c1 = _mm_load_ps (L->c1 + b);
-                __m128 sn, cc;
-                sincos4 (_mm_mul_ps (fg, x), sn, cc);
-                const __m128 dx = _mm_sub_ps (x, x1);
-                const __m128 big = _mm_cmpgt_ps (abs4 (dx), eps);
-                const __m128 safeDx = select (big, dx, one);
-                const __m128 ad = _mm_div_ps (_mm_sub_ps (c1, cc), _mm_mul_ps (fg, safeDx));
-                const __m128 folded = select (big, ad, sn);
-                _mm_store_ps (L->x1 + b, x); _mm_store_ps (L->c1 + b, cc);
+                const __m128 x1 = _mm_load_ps (L->x1 + b);
+                __m128 sm, cm, su, cu;
+                sincos4 (_mm_mul_ps (fg, _mm_mul_ps (_mm_add_ps (x, x1), half)), sm, cm);
+                const __m128 u = _mm_mul_ps (fg, _mm_mul_ps (_mm_sub_ps (x, x1), half));
+                const __m128 u2 = _mm_mul_ps (u, u);
+                __m128 sinc;
+                if (_mm_movemask_ps (_mm_cmpgt_ps (u2, _mm_set1_ps (0.25f))) == 0)
+                {
+                    // small steps (most of the time): the series, good to a few millionths
+                    sinc = _mm_add_ps (one, _mm_mul_ps (u2, _mm_add_ps (_mm_set1_ps (-1.f / 6.f), _mm_mul_ps (u2, _mm_set1_ps (1.f / 120.f)))));
+                }
+                else
+                {
+                    sincos4 (u, su, cu);
+                    const __m128 big = _mm_cmpgt_ps (abs4 (u), eps);
+                    sinc = select (big, _mm_div_ps (su, select (big, u, one)), _mm_sub_ps (one, _mm_mul_ps (u2, _mm_set1_ps (1.f / 6.f))));
+                }
+                const __m128 folded = _mm_mul_ps (sm, sinc);
+                _mm_store_ps (L->x1 + b, x);
                 const __m128 fm = _mm_load_ps (L->fmix + b);
                 x = _mm_add_ps (x, _mm_mul_ps (_mm_sub_ps (folded, x), fm));
                 _mm_store_ps (L->fg + b, _mm_add_ps (fg, _mm_load_ps (L->dfg + b)));
                 _mm_store_ps (L->fmix + b, _mm_add_ps (fm, _mm_load_ps (L->dfmix + b)));
             }
-            const __m128 y = L->fn != nullptr ? L->fn (&L->fs[g], x) : x;
+            // noise: breath in place of some of the wave
+            if (nzOn[g])
+            {
+                __m128i r = _mm_load_si128 ((const __m128i*) (L->rng + b));
+                r = _mm_xor_si128 (r, _mm_slli_epi32 (r, 13));
+                r = _mm_xor_si128 (r, _mm_srli_epi32 (r, 17));
+                r = _mm_xor_si128 (r, _mm_slli_epi32 (r, 5));
+                _mm_store_si128 ((__m128i*) (L->rng + b), r);
+                const __m128 nzv = _mm_mul_ps (_mm_cvtepi32_ps (r), nzScale);
+                const __m128 na = _mm_load_ps (L->nz + b);
+                x = _mm_add_ps (_mm_mul_ps (x, _mm_sub_ps (one, _mm_mul_ps (na, half))), _mm_mul_ps (nzv, na));
+                _mm_store_ps (L->nz + b, _mm_add_ps (na, _mm_load_ps (L->dnz + b)));
+            }
+            if (c.trig)
+            {
+                const __m128 e = _mm_load_ps (L->ex + b);
+                x = _mm_mul_ps (x, e);
+                _mm_store_ps (L->ex + b, _mm_add_ps (e, _mm_load_ps (L->dex + b)));
+            }
+            __m128 y;
+            if (formant)
+            {
+                y = _mm_setzero_ps();
+                for (int f = 0; f < 3; ++f)
+                {
+                    const __m128 a1 = _mm_load_ps (L->fa1[f] + b), a2 = _mm_load_ps (L->fa2[f] + b), a3 = _mm_load_ps (L->fa3[f] + b);
+                    const __m128 z1 = _mm_load_ps (L->fz1[f] + b), z2 = _mm_load_ps (L->fz2[f] + b);
+                    const __m128 v3 = _mm_sub_ps (x, z2);
+                    const __m128 v1 = _mm_add_ps (_mm_mul_ps (a1, z1), _mm_mul_ps (a2, v3));
+                    const __m128 v2 = _mm_add_ps (z2, _mm_add_ps (_mm_mul_ps (a2, z1), _mm_mul_ps (a3, v3)));
+                    _mm_store_ps (L->fz1[f] + b, _mm_sub_ps (_mm_mul_ps (two, v1), z1));
+                    _mm_store_ps (L->fz2[f] + b, _mm_sub_ps (_mm_mul_ps (two, v2), z2));
+                    const __m128 gn = _mm_load_ps (L->fgn[f] + b);
+                    y = _mm_add_ps (y, _mm_mul_ps (gn, v1));
+                    _mm_store_ps (L->fa1[f] + b, _mm_add_ps (a1, _mm_load_ps (L->dfa1[f] + b)));
+                    _mm_store_ps (L->fa2[f] + b, _mm_add_ps (a2, _mm_load_ps (L->dfa2[f] + b)));
+                    _mm_store_ps (L->fa3[f] + b, _mm_add_ps (a3, _mm_load_ps (L->dfa3[f] + b)));
+                    _mm_store_ps (L->fgn[f] + b, _mm_add_ps (gn, _mm_load_ps (L->dfgn[f] + b)));
+                }
+            }
+            else y = L->fn != nullptr ? L->fn (&L->fs[g], x) : x;
             _mm_store_ps (cur + b, y);
             const __m128 gl = _mm_load_ps (L->gl + b), gr = _mm_load_ps (L->gr + b);
             accL = _mm_add_ps (accL, _mm_mul_ps (y, gl));
@@ -584,12 +782,20 @@ void Voice::fillView (VoiceView& v) const noexcept
     for (int i = 0; i < nodesNow; ++i)
     {
         const auto& n = sw.n[(size_t) i];
-        v.x[(size_t) i] = n.x; v.y[(size_t) i] = n.y; v.w[(size_t) i] = n.w; v.hit[(size_t) i] = hit[(size_t) i];
-        v.pos[(size_t) i] = real (P::Position, nv[tPos][(size_t) i]);
+        v.x[(size_t) i] = n.sx; v.y[(size_t) i] = n.sy; v.w[(size_t) i] = n.w; v.hit[(size_t) i] = hit[(size_t) i];
+        v.pos[(size_t) i] = real (P::Position, nv[NT::Pos][(size_t) i]);
         v.pitch[(size_t) i] = L->pitchOff[i];
-        v.cut[(size_t) i] = clamp01 (nv[tCut][(size_t) i]);
+        v.cut[(size_t) i] = clamp01 (nv[NT::Cut][(size_t) i]);
         v.level[(size_t) i] = L->level[i];
+        v.drift[(size_t) i] = driftV[(size_t) i];
+        v.nseq[(size_t) i] = nseqV[(size_t) i];
     }
     v.spinA = shapeNow.spinA; v.shape = shapeNow.shape; v.scale = shapeNow.scale; v.warp = shapeNow.warp; v.warpT = shapeNow.t;
+}
+
+void Voice::fillLaneValues (std::array<std::array<float, kMaxNodes>, kNodeTargets>& dst) const noexcept
+{
+    for (int t = 0; t < kNodeTargets; ++t)
+        for (int i = 0; i < kMaxNodes; ++i) dst[(size_t) t][(size_t) i] = i < nodesNow ? clamp01 (nv[(size_t) t][(size_t) i]) : 0.f;
 }
 } // namespace mz

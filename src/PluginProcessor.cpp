@@ -126,6 +126,14 @@ void MajonezProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
             learning.store (-1);
             learnedCc.store (cc);
         }
+        const int sl = ccSourceLearn.load (std::memory_order_relaxed);
+        if (sl != 0 && cc < 120)
+        {
+            auto* prm = params[(size_t) (sl == 1 ? P::CcA : P::CcB)];
+            prm->setValueNotifyingHost (prm->convertTo0to1 ((float) cc));
+            ccSourceLearn.store (0);
+            learnedCc.store (cc);
+        }
         const int p = ccMap[(size_t) cc].load (std::memory_order_relaxed);
         if (p >= 0 && p < kNumParams) params[(size_t) p]->setValueNotifyingHost ((float) m.getControllerValue() / 127.f);
     }
@@ -283,6 +291,8 @@ void MajonezProcessor::linksChanged()
     auto& ls = engine.links.back();
     ls.count = (int) std::min (links.size(), (size_t) kMaxLinks);
     for (int i = 0; i < ls.count; ++i) ls.links[(size_t) i] = links[(size_t) i];
+    ls.lanes = lanes;
+    for (int i = 0; i < kSeqSteps; ++i) ls.seq[(size_t) i] = std::isfinite (seqSteps[(size_t) i]) ? juce::jlimit (-1.f, 1.f, seqSteps[(size_t) i]) : 0.f;
     ls.prepare();
     engine.links.publish();
     ++linksVersion;
@@ -342,20 +352,83 @@ void MajonezProcessor::linksFromTree (const juce::ValueTree& t)
     linksChanged();
 }
 
+std::array<float, kSeqSteps> MajonezProcessor::defaultSeq() noexcept
+{
+    return { 1.f, -0.25f, 0.5f, -1.f, 0.75f, 0.f, -0.5f, 0.25f, 1.f, -0.75f, 0.25f, -0.25f, 0.5f, -1.f, 0.f, 0.75f };
+}
+
+namespace
+{
+juce::String floatsText (const float* v, int n)
+{
+    juce::StringArray a;
+    for (int i = 0; i < n; ++i) a.add (juce::String (v[i], 4));
+    return a.joinIntoString (" ");
+}
+void floatsFrom (const juce::String& s, float* v, int n, float lo, float hi)
+{
+    auto a = juce::StringArray::fromTokens (s, " ", "");
+    for (int i = 0; i < n && i < a.size(); ++i)
+    {
+        const float x = a[i].getFloatValue();
+        v[i] = std::isfinite (x) ? juce::jlimit (lo, hi, x) : 0.f;
+    }
+}
+}
+
+juce::ValueTree MajonezProcessor::lanesToTree() const
+{
+    juce::ValueTree t ("lanes");
+    for (int k = 0; k < kNodeTargets; ++k)
+    {
+        const auto& ln = lanes[(size_t) k];
+        if (ln.isFlat()) continue;
+        juce::ValueTree e ("lane");
+        e.setProperty ("target", paramId (kNodeTarget[k]), nullptr);
+        e.setProperty ("offset", floatsText (ln.offset.data(), kMaxNodes), nullptr);
+        e.setProperty ("depth", floatsText (ln.depth.data(), kMaxNodes), nullptr);
+        t.appendChild (e, nullptr);
+    }
+    return t;
+}
+
+void MajonezProcessor::lanesFromTree (const juce::ValueTree& lt, const juce::ValueTree& st)
+{
+    for (auto& ln : lanes) ln = NodeLane();
+    for (const auto& e : lt)
+    {
+        const int k = nodeTargetOf (paramIndex (e["target"].toString()));
+        if (k < 0) continue;
+        auto& ln = lanes[(size_t) k];
+        floatsFrom (e["offset"].toString(), ln.offset.data(), kMaxNodes, -1.f, 1.f);
+        if (e.hasProperty ("depth")) floatsFrom (e["depth"].toString(), ln.depth.data(), kMaxNodes, 0.f, 1.f);
+    }
+    seqSteps = defaultSeq();
+    if (st.isValid() && st.hasProperty ("steps")) floatsFrom (st["steps"].toString(), seqSteps.data(), kSeqSteps, -1.f, 1.f);
+}
+
 // ---------------------------------------------------------------- the sound as a tree
+// version 2: node lanes, the sequencer, detune of its own (it followed chaos), trigger hits as loud as notes
 juce::ValueTree MajonezProcessor::captureSound() const
 {
     juce::ValueTree t ("sound");
+    t.setProperty ("version", 2, nullptr);
     juce::ValueTree p ("params");
     for (int i = 0; i < kNumParams; ++i) p.setProperty (paramId (i), value (i), nullptr);
     t.appendChild (p, nullptr);
     t.appendChild (linksToTree(), nullptr);
+    t.appendChild (lanesToTree(), nullptr);
+    juce::ValueTree s ("seq");
+    s.setProperty ("steps", floatsText (seqSteps.data(), kSeqSteps), nullptr);
+    t.appendChild (s, nullptr);
     return t;
 }
 
 void MajonezProcessor::applySound (const juce::ValueTree& t)
 {
     const auto p = t.getChildWithName ("params");
+    const bool old = (int) t.getProperty ("version", 1) < 2;
+    auto stored = [&] (int i, float def) { const float v = p.hasProperty (paramId (i)) ? (float) p.getProperty (paramId (i)) : def; return std::isfinite (v) ? v : def; };
     for (int i = 0; i < kNumParams; ++i)
     {
         auto* prm = params[(size_t) i];
@@ -364,9 +437,20 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
         if (p.hasProperty (id)) v = (float) p.getProperty (id);
         else if (i < P::NumSynth) v = synthParam (i).def;
         else v = fieldOfParam (i) == 1 ? 1.f : (fieldOfParam (i) == 0 ? 0.f : 0.5f);
+        if (old)
+        {
+            // sounds from before version 2: the detune each node had came from chaos; trigger hits were quieter
+            if (i == P::Detune) v = (1.5f + 8.f * juce::jlimit (0.f, 1.f, stored (P::Chaos, 0.26f))) / 60.f;
+            if (i == P::Master && stored (P::Trig, 0.f) > 0.5f)
+            {
+                const float n = juce::jlimit (1.f, 48.f, stored (P::Nodes, 32.f)), sus = juce::jlimit (0.f, 1.f, stored (P::Sus, 0.68f));
+                v -= juce::jlimit (0.f, 12.f, 20.f * std::log10 (0.65f * std::sqrt (n))) * (1.f - sus);
+            }
+        }
         if (! std::isfinite (v)) continue;
         prm->setValueNotifyingHost (prm->convertTo0to1 (v));
     }
+    lanesFromTree (t.getChildWithName ("lanes"), t.getChildWithName ("seq"));
     linksFromTree (t.getChildWithName ("links"));
     engine.syncSlots();
 }
@@ -452,6 +536,7 @@ void MajonezProcessor::getStateInformation (juce::MemoryBlock& dest)
     s.setProperty ("quality", quality, nullptr);
     s.setProperty ("cores", cores, nullptr);
     s.setProperty ("scale", uiScale, nullptr);
+    s.setProperty ("layout", compactLayout ? "compact" : "full", nullptr);
     s.setProperty ("seed", (int) seed, nullptr);
     s.setProperty ("preset", presetName, nullptr);
     st.appendChild (s, nullptr);
@@ -476,6 +561,7 @@ void MajonezProcessor::setStateInformation (const void* data, int size)
     const int c = (int) s.getProperty ("cores", 0);
     if (c != cores) setCores (c);
     uiScale = juce::jlimit (0.75f, 2.f, (float) s.getProperty ("scale", 1.f));
+    compactLayout = s.getProperty ("layout", "full").toString() == "compact";
     seed = (uint32_t) (int) s.getProperty ("seed", 427);
     presetName = s.getProperty ("preset", "init").toString();
     applying = false;

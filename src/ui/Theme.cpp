@@ -158,6 +158,12 @@ juce::Colour srcColour (int s)
         case Src::NodeY: return P.coral;
         case Src::NodeRnd: return P.lav;
         case Src::Hit: return P.cream;
+        case Src::Drift: return P.mint.interpolatedWith (P.lav, 0.5f);
+        case Src::NodeSeq: return P.gold.interpolatedWith (P.orchid, 0.55f);
+        case Src::Seq: return P.gold.interpolatedWith (P.orchid, 0.3f);
+        case Src::Follow: return P.cyan.interpolatedWith (P.mint, 0.4f);
+        case Src::CcA: return P.sky.interpolatedWith (P.mint, 0.5f);
+        case Src::CcB: return P.coral.interpolatedWith (P.peach, 0.5f);
         case Src::Env2: return P.mint;
         case Src::Env3: return P.mint.interpolatedWith (P.cyan, 0.45f);
         case Src::Lfo1: return P.coral;

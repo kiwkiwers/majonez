@@ -1,6 +1,7 @@
 #include "SoundViews.h"
 #include "../engine/Wavetable.h"
 #include <map>
+#include <complex>
 
 namespace mz::ui
 {
@@ -112,7 +113,13 @@ void FieldView::tick()
         st.b.spinA = pr.engine.synth.spinAngle(); st.b.t = idleTime;
         st.obsX = pr.norm (P::ObsX); st.obsY = pr.norm (P::ObsY); st.reach = pr.value (P::Reach); st.ring = pr.value (P::Ring);
         st.speed = sp.data(); st.chaos = ch.data(); st.dt = dt; st.time = idleTime;
-        idle.step (st, (int) pr.value (P::Nodes));
+        st.path = (int) pr.value (P::Path); st.orbit = pr.value (P::Orbit); st.scatter = pr.value (P::Scatter);
+        st.gravity = pr.value (P::Gravity); st.repel = pr.value (P::Repel);
+        st.strobe = pr.value (P::Strobe) < 0.01f ? 0.f : strobeSec (pr.value (P::Strobe));
+        // (in small steps: the forces are stiff)
+        const int sub = 4;
+        st.dt = dt / (float) sub;
+        for (int k = 0; k < sub; ++k) { idle.step (st, (int) pr.value (P::Nodes)); st.time += st.dt; }
     }
     // ripples where nodes cross the ring; trails behind every node
     for (int vi = 0; vi < kMaxVoices; ++vi)
@@ -201,6 +208,21 @@ void FieldView::paint (juce::Graphics& g)
         g.setColour (withA (Pl.amber, 0.45f));
         dashedCircle (g, { ox, oy }, reach, 2.f, 4.f, 1.f);
     }
+    // gravity: rings drawn in towards the Observer (or pushed out from it)
+    {
+        const float gv = real (P::Gravity, liveNorm (P::Gravity));
+        if (std::abs (gv) > 0.02f)
+        {
+            for (int k = 0; k < 3; ++k)
+            {
+                float ph = (float) std::fmod (t * 0.45 + k / 3.0, 1.0);
+                if (gv > 0.f) ph = 1.f - ph;
+                const float rr = 14.f + ph * 70.f;
+                g.setColour (withA (gv > 0.f ? Pl.amber : Pl.sky, std::abs (gv) * 0.28f * std::sin (ph * kPi)));
+                g.drawEllipse (ox - rr, oy - rr, rr * 2.f, rr * 2.f, 1.f);
+            }
+        }
+    }
     for (const auto& r : ripples)
     {
         const float k = (float) ((t - r.t) / 0.7);
@@ -263,7 +285,7 @@ void FieldView::paint (juce::Graphics& g)
     {
         const int N = (int) pr.value (P::Nodes);
         float xs[kMaxNodes], ys[kMaxNodes], ws[kMaxNodes];
-        for (int i = 0; i < N; ++i) { xs[i] = idle.n[(size_t) i].x; ys[i] = idle.n[(size_t) i].y; ws[i] = idle.n[(size_t) i].w; }
+        for (int i = 0; i < N; ++i) { xs[i] = idle.n[(size_t) i].sx; ys[i] = idle.n[(size_t) i].sy; ws[i] = idle.n[(size_t) i].w; }
         drawSwarm (0, xs, ys, ws, nullptr, N, 0.2f, true);
     }
     for (int vi = 0; vi < kMaxVoices; ++vi)
@@ -271,6 +293,19 @@ void FieldView::paint (juce::Graphics& g)
         const auto& vv = v.voices[(size_t) vi];
         if (vv.note < 0) continue;
         drawSwarm (vi, vv.x.data(), vv.y.data(), vv.w.data(), vv.hit.data(), vv.nodes, std::min (1.f, vv.amp * 1.2f), false);
+    }
+    // the node the lane points at
+    if (highlight >= 0 && v.newest >= 0 && highlight < v.voices[(size_t) v.newest].nodes)
+    {
+        const auto& vv = v.voices[(size_t) v.newest];
+        const auto p = toPx (vv.x[(size_t) highlight], vv.y[(size_t) highlight]);
+        g.setColour (withA (Pl.cream, 0.85f)); g.drawEllipse (p.x - 7.f, p.y - 7.f, 14.f, 14.f, 1.4f);
+        g.setFont (mono (9.f, 500)); g.drawSingleLineText (juce::String (highlight + 1), juce::roundToInt (p.x + 9.f), juce::roundToInt (p.y - 6.f));
+    }
+    else if (highlight >= 0 && v.nVoices == 0 && highlight < (int) pr.value (P::Nodes))
+    {
+        const auto p = toPx (idle.n[(size_t) highlight].sx, idle.n[(size_t) highlight].sy);
+        g.setColour (withA (Pl.cream, 0.6f)); g.drawEllipse (p.x - 7.f, p.y - 7.f, 14.f, 14.f, 1.2f);
     }
     // the Observer
     const float og = grabbing || dropHot ? 1.f : 0.f;
@@ -495,9 +530,35 @@ void FilterView::paint (juce::Graphics& g)
     const auto& v = host.view();
     const float w = (float) getWidth(), h = (float) getHeight();
     surface (g, getLocalBounds().toFloat());
-    const float q = 0.55f + liveNorm (P::Res) * 9.f;
+    const float res = liveNorm (P::Res);
+    const float q = 0.55f + res * 9.f;
     const int mode = (int) pr.value (P::FMode), model = (int) pr.value (P::FModel);
-    auto mag = [&] (float x) {
+    auto mag = [&] (float x, float nc) {
+        if (mode == 4)
+        {
+            // comb: peaks on every harmonic of the cutoff (or between them, minus), with or without the dry sound
+            const float r = res * 0.98f * (model == 1 || model == 3 ? -1.f : 1.f);
+            const float th = kTwoPi * x;
+            const std::complex<float> e (std::cos (th), -std::sin (th));
+            const std::complex<float> wet = e / (1.f - r * e);
+            return std::abs (model >= 2 ? wet : 0.5f + 0.5f * wet);
+        }
+        if (mode == 5)
+        {
+            // formant: three peaks where the vowel's formants are
+            static const float V[5][3] = { { 730.f, 1090.f, 2440.f }, { 530.f, 1840.f, 2480.f }, { 270.f, 2290.f, 3010.f }, { 570.f, 840.f, 2410.f }, { 300.f, 870.f, 2240.f } };
+            static const float G[3] = { 1.f, 0.62f, 0.3f };
+            const float vp = clamp01 (nc) * 4.f;
+            const int v0 = std::min (3, (int) vp);
+            const float fr = vp - (float) v0, f = x * cutoffHz (nc), fq = 2.5f + 22.f * res * res + 4.f * res;
+            float m = 0.f;
+            for (int k = 0; k < 3; ++k)
+            {
+                const float F = std::exp (std::log (V[v0][k]) * (1.f - fr) + std::log (V[v0 + 1][k]) * fr), y = f / F;
+                m += G[k] * (y / fq) / std::sqrt ((1.f - y * y) * (1.f - y * y) + (y / fq) * (y / fq));
+            }
+            return m * 1.3f;
+        }
         const float den = std::sqrt ((1.f - x * x) * (1.f - x * x) + (x / q) * (x / q));
         float m = mode == 2 ? x * x / den : (mode == 1 ? (x / q) / den : (mode == 3 ? std::abs (1.f - x * x) / den : 1.f / den));
         if (model == 1 && mode == 0) m = m * m * (1.f + 0.5f / q);
@@ -507,12 +568,13 @@ void FilterView::paint (juce::Graphics& g)
     auto curve = [&] (float nc, juce::Colour col, float lw, bool glow) {
         const float fc = cutoffHz (nc);
         juce::Path p;
-        for (int i = 0; i <= 120; ++i)
+        const int steps = mode == 4 ? 300 : 120;
+        for (int i = 0; i <= steps; ++i)
         {
-            const float f = 20.f * std::pow (1000.f, (float) i / 120.f);
-            const float db = 20.f * std::log10 (std::max (1e-4f, mag (f / fc)));
+            const float f = 20.f * std::pow (1000.f, (float) i / (float) steps);
+            const float db = 20.f * std::log10 (std::max (1e-4f, mag (f / fc, nc)));
             const float y = juce::jlimit (1.f, h - 1.f, h * 0.42f - db / 30.f * (h * 0.5f));
-            const float x = (float) i / 120.f * w;
+            const float x = (float) i / (float) steps * w;
             if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
         }
         if (glow) glowStroke (g, p, col, lw); else { g.setColour (col); g.strokePath (p, juce::PathStrokeType (lw)); }

@@ -42,6 +42,7 @@ public:
     void setShowText (bool b) { showText = b; }
     void setLabel (const juce::String& s) { label = s; repaint(); }
     void setAccent (juce::Colour c) { accent = c; hasAccent = true; repaint(); }
+    std::function<void (int)> onTouch;                  // called with the parameter when the knob is grabbed
     void tick();                                         // the editor's frame: repaint if anything changed
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override;

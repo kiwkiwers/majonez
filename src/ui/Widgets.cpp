@@ -151,6 +151,8 @@ void Knob::paint (juce::Graphics& g)
                         case Src::NodeX: s = clampf (vv.x[(size_t) i] / sc, -1.f, 1.f); break;
                         case Src::NodeY: s = clampf (vv.y[(size_t) i] / sc, -1.f, 1.f); break;
                         case Src::Hit: s = vv.hit[(size_t) i]; break;
+                        case Src::Drift: s = vv.drift[(size_t) i]; break;
+                        case Src::NodeSeq: s = vv.nseq[(size_t) i]; break;
                         default: s = 0.f; break;
                     }
                     const auto p = polar (c, ro, aOf (n + l.apply (s)));
@@ -207,6 +209,7 @@ void Knob::mouseExit (const juce::MouseEvent&) { hover = false; }
 
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
+    if (onTouch) onTouch (param);
     if (e.mods.isPopupMenu()) { menu(); return; }
     dragStart = (float) e.getScreenY();
     const int sel = host.selectedSource();

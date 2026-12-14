@@ -14,6 +14,12 @@ juce::String srcHelp (int s)
         case Src::NodeY:   return "node y: where each node is, top (-1) to bottom (+1)";
         case Src::NodeRnd: return "node random: a fixed random number for every node. spreads any knob across the swarm";
         case Src::Hit:     return "hit: flashes as a node crosses the trigger ring, and fades with the amp decay";
+        case Src::Drift:   return "drift: smooth random, every node its own. each wanders to a new value at the rate you set";
+        case Src::NodeSeq: return "node seq: the sequencer's steps, every node on its own step (node shift apart), so a pattern runs across the swarm";
+        case Src::Seq:     return "sequencer: up to 16 steps you draw, locked to the song or running free; one for everything or one per note";
+        case Src::Follow:  return "follower: how loud the swarm is right now. link it back in for sounds that answer themselves";
+        case Src::CcA:     return "cc A: any MIDI controller you pick (or learn), the same for every note";
+        case Src::CcB:     return "cc B: a second MIDI controller of your choice";
         case Src::Env2:    return "env 2: a second envelope, one per note";
         case Src::Env3:    return "env 3: a third envelope, one per note";
         case Src::Lfo1: case Src::Lfo2: case Src::Lfo3:
@@ -42,7 +48,7 @@ Chip::Chip (UiHost& h, int s) : src (s), host (h) {}
 void Chip::tick()
 {
     static int frame = 0;
-    if (src < Src::Lfo1 || src > Src::Lfo3 || (++frame % 3) == 0)
+    if ((src < Src::Lfo1 || src > Src::Lfo3) || (++frame % 3) == 0)
     {
         hist[(size_t) histPos] = host.sourceValue (src);
         histPos = (histPos + 1) % (int) hist.size();
@@ -92,6 +98,47 @@ void Chip::drawMini (juce::Graphics& g, juce::Rectangle<float> r)
                 g.setColour (withA (col, 0.45f + 0.55f * lit));
                 g.fillEllipse (x - s, y - s, s * 2.f, s * 2.f);
             }
+            break;
+        }
+        case Src::Drift: case Src::NodeSeq:
+        {
+            const int n = 10;
+            for (int i = 0; i < n; ++i)
+            {
+                float val = 0.f;
+                if (vv != nullptr && i < vv->nodes) val = src == Src::Drift ? vv->drift[(size_t) i] : vv->nseq[(size_t) i];
+                else val = src == Src::Drift ? std::sin (t * (0.7f + 0.13f * (float) i) + (float) i * 2.1f) : host.proc().seqSteps[(size_t) ((i + (int) (t * 4.f)) % kSeqSteps)];
+                const float x = 2.f + (float) i * (w - 4.f) / (float) n, y = h * 0.5f - val * (h * 0.5f - 3.f);
+                g.setColour (withA (col, 0.85f));
+                g.fillEllipse (x - 1.6f, y - 1.6f, 3.2f, 3.2f);
+            }
+            break;
+        }
+        case Src::Seq:
+        {
+            auto& pr = host.proc();
+            const int len = juce::jlimit (1, kSeqSteps, (int) pr.value (P::SeqSteps));
+            const int cur = (int) std::floor (v.seqPos) % len;
+            const float bw = (w - 2.f) / (float) len;
+            for (int i = 0; i < len; ++i)
+            {
+                const float s = pr.seqSteps[(size_t) i], y1 = h * 0.5f - s * (h * 0.5f - 2.f);
+                g.setColour (withA (col, i == cur ? 1.f : 0.4f));
+                g.fillRect (1.f + (float) i * bw, std::min (h * 0.5f, y1), std::max (1.f, bw - 1.f), std::max (1.f, std::abs (y1 - h * 0.5f)));
+            }
+            break;
+        }
+        case Src::Follow:
+        {
+            juce::Path p;
+            const int n = (int) hist.size();
+            for (int i = 0; i < n; ++i)
+            {
+                const float val = clamp01 (hist[(size_t) ((histPos + i) % n)]);
+                const float x = (float) i / (float) (n - 1) * (w - 2.f), y = h - 2.f - val * (h - 4.f);
+                if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+            }
+            g.setColour (withA (col, 0.85f)); g.strokePath (p, juce::PathStrokeType (1.3f));
             break;
         }
         case Src::Lfo1: case Src::Lfo2: case Src::Lfo3:
@@ -221,7 +268,7 @@ void ModStrip::paint (juce::Graphics& g)
 {
     panel (g, getLocalBounds().toFloat());
     heading (g, "modulate", 14.f, 12.f);
-    const int x0 = 160 + chips.size() * 100 + 10;
+    const int x0 = chips.isEmpty() ? 160 : chips.getLast()->getRight() + 12;
     g.setFont (sans (10.f, 500)); g.setColour (pal().lab);
     g.drawFittedText ("drag a source onto any knob to link it. click one to set its ranges and curves",
                       juce::Rectangle<int> (x0, 12, getWidth() - x0 - 16, 46), juce::Justification::centredLeft, 3);
@@ -234,7 +281,8 @@ void ModStrip::resized()
     tabs[0]->setBounds (14, 30, tw[0], 18); tabs[1]->setBounds (14 + tw[0] + 3, 30, tw[1], 18);
     tabs[2]->setBounds (14, 50, tw[2], 18); tabs[3]->setBounds (14 + tw[2] + 3, 50, tw[3], 18);
     int x = 160;
-    for (auto* c : chips) { c->setBounds (x, 9, 94, 52); x += 100; }
+    const int step = chips.size() > 7 ? 96 : 100, cw = step - 6;
+    for (auto* c : chips) { c->setBounds (x, 9, cw, 52); x += step; }
 }
 
 void ModStrip::tick()
@@ -492,6 +540,8 @@ void ModEditor::setSource (int s)
 void ModEditor::rebuildSource()
 {
     sourceKnobs.clear(); sourcePills.clear(); sourceControls.clear();
+    grid.reset();
+    learnPill = nullptr; learnWhich = 0;
     sourceHelp = srcHelp (src);
     auto knob = [this] (int p, float size, const juce::String& label = {}) { auto* k = sourceKnobs.add (new Knob (host, p, size, label)); addAndMakeVisible (k); return k; };
     if (src >= Src::Lfo1 && src <= Src::Lfo3)
@@ -519,6 +569,37 @@ void ModEditor::rebuildSource()
         knob (P::Ring, 32.f);
         auto* tp = sourcePills.add (new ChoicePills (host, P::Trig, { "always", "trigger" }, { "the nodes sound all the time", "trigger: nodes sound as they cross the ring" }));
         addAndMakeVisible (tp);
+    }
+    else if (src == Src::Seq || src == Src::NodeSeq)
+    {
+        knob (P::SeqRate, 28.f)->setCell (48);
+        knob (P::SeqDiv, 28.f)->setCell (48);
+        knob (P::SeqSteps, 28.f)->setCell (48);
+        knob (P::SeqGlide, 28.f)->setCell (48);
+        if (src == Src::NodeSeq) knob (P::SeqShift, 28.f)->setCell (48);
+        auto* sy = sourcePills.add (new ChoicePills (host, P::SeqSync, { "free", "sync" }, { "free: its own rate", "sync: one step every division of the song" }));
+        addAndMakeVisible (sy);
+        auto* rt = sourcePills.add (new ChoicePills (host, P::SeqRetrig, { "one for all", "per note" },
+                                                     { "one sequence for everything (on the song's grid while it plays)", "retrigger: every note starts its own from the first step" }));
+        addAndMakeVisible (rt);
+        grid.reset (new SeqGrid (host));
+        addAndMakeVisible (*grid);
+    }
+    else if (src == Src::Drift) { knob (P::DriftRate, 32.f); knob (P::DriftSmooth, 32.f); }
+    else if (src == Src::Follow) { knob (P::FolAtt, 28.f)->setCell (48); knob (P::FolRel, 28.f)->setCell (48); knob (P::FolGain, 28.f)->setCell (48); }
+    else if (src == Src::CcA || src == Src::CcB)
+    {
+        const int which = src == Src::CcA ? 1 : 2;
+        knob (src == Src::CcA ? P::CcA : P::CcB, 32.f, "controller");
+        auto* learn = new Pill (host, "learn", [this, which] {
+            auto& pr = host.proc();
+            pr.ccSourceLearn.store (pr.ccSourceLearn.load() == which ? 0 : which);
+        });
+        learn->setHelp ("learn: move a knob or fader on your MIDI controller and this source follows it");
+        sourceControls.add (learn);
+        addAndMakeVisible (learn);
+        learnPill = learn;
+        learnWhich = which;
     }
     resized();
 }
@@ -597,7 +678,9 @@ void ModEditor::resized()
         p->setBounds (16, y, 200, h);
         y += h + 6;
     }
-    helpY = sourceKnobs.isEmpty() && sourcePills.isEmpty() ? 66 : y + 6;
+    if (learnPill != nullptr) { learnPill->setBounds (16, y, 56, 22); y += 28; }
+    if (grid != nullptr) { grid->setBounds (16, y, 200, 70); y += 76; }
+    helpY = sourceKnobs.isEmpty() && sourcePills.isEmpty() && learnPill == nullptr ? 66 : y + 6;
     rowsView.setBounds (230, 64, 404, getHeight() - 76);
     curve.setBounds (650, 64, 184, 150);
     int px = 650, py = 222;
@@ -624,6 +707,13 @@ void ModEditor::tick()
     }
     for (auto* k : sourceKnobs) k->tick();
     for (auto* p : sourcePills) p->tick();
+    if (grid != nullptr) grid->tick();
+    if (learnPill != nullptr)
+    {
+        const bool waiting = host.proc().ccSourceLearn.load() == learnWhich;
+        learnPill->setOn (waiting);
+        learnPill->setText (waiting ? "move one" : "learn");
+    }
     for (auto* r : rows) r->tick();
     curve.repaint();
 }

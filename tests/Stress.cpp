@@ -165,6 +165,19 @@ bool fuzzSettings (double secondsPerRate, int cores)
                     const int i = p.addLink (r.nextInt (Src::Count), r.nextInt (kNumParams));
                     if (i >= 0) { p.links[(size_t) i].lo = r.nextBool() ? -1.f : 1.f; p.links[(size_t) i].hi = r.nextBool() ? -1.f : 1.f; p.linksChanged(); }
                 }
+                if (r.nextInt (4) == 0)
+                {
+                    // node lanes and the sequencer's steps, the ends often
+                    auto& ln = p.lanes[(size_t) r.nextInt (kNodeTargets)];
+                    for (int i = 0; i < kMaxNodes; ++i)
+                    {
+                        ln.offset[(size_t) i] = r.nextInt (3) == 0 ? (r.nextBool() ? -1.f : 1.f) : r.nextFloat() * 2.f - 1.f;
+                        ln.depth[(size_t) i] = r.nextInt (3) == 0 ? (r.nextBool() ? 0.f : 1.f) : r.nextFloat();
+                    }
+                    for (auto& st : p.seqSteps) st = r.nextFloat() * 2.f - 1.f;
+                    if (r.nextInt (4) == 0) for (auto& l2 : p.lanes) l2 = NodeLane();
+                    p.linksChanged();
+                }
                 if (r.nextInt (8) == 0) p.setQuality (r.nextInt (3));
                 p.engine.syncSlots();
                 nextChange = played + 0.05 + r.nextDouble() * 0.3;
@@ -181,6 +194,28 @@ bool fuzzSettings (double secondsPerRate, int cores)
            #endif
             p.processBlock (buf, m);
             busy += juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+            {
+                // MAJONEZ_SHOW: what was set when the voices first got loud
+                static const bool show = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_SHOW", {}).isNotEmpty();
+                static float shown = 6.f;
+                if (show && p.engine.synthPeak.load() > shown)
+                {
+                    shown = p.engine.synthPeak.load() * 1.5f;
+                    juce::String s;
+                    for (int q : { (int) P::FMode, (int) P::FModel, (int) P::Cutoff, (int) P::Res, (int) P::KeyTrack, (int) P::FQuant, (int) P::Noise, (int) P::Trig, (int) P::Sus,
+                                   (int) P::Nodes, (int) P::Level, (int) P::Fold, (int) P::Net, (int) P::NetMode, (int) P::Fm, (int) P::Anchor, (int) P::Tune, (int) P::Doppler, (int) P::Focus })
+                        s << paramId (q) << "=" << juce::String (p.value (q), 2) << " ";
+                    std::printf ("      voices reached %.2f at %.0f Hz, quality %d: %s\n", p.engine.synthPeak.load(), sr, p.quality, s.toRawUTF8());
+                    for (const auto& l : p.links) std::printf ("        link %s -> %s (%.2f..%.2f)\n", srcLabel (l.src), paramId (l.target).toRawUTF8(), l.lo, l.hi);
+                    juce::String all;
+                    for (int q = 0; q < P::NumSynth; ++q) all << paramId (q) << "=" << juce::String (p.value (q), 3) << " ";
+                    std::printf ("        all: %s\n", all.toRawUTF8());
+                    for (int t = 0; t < kNodeTargets; ++t)
+                        if (! p.lanes[(size_t) t].isFlat()) std::printf ("        lane %s: offset[0] %.2f depth[0] %.2f\n", paramId (kNodeTarget[t]).toRawUTF8(), p.lanes[(size_t) t].offset[0], p.lanes[(size_t) t].depth[0]);
+                    SynthView v; p.engine.synth.view.read (v);
+                    for (const auto& vv : v.voices) if (vv.note >= 0) std::printf ("        voice note %d amp %.2f nodes %d pitch0 %.1f cut0 %.2f level0 %.2f\n", vv.note, vv.amp, vv.nodes, vv.pitch[0], vv.cut[0], vv.level[0]);
+                }
+            }
             for (int c = 0; c < 2; ++c)
                 for (int i = 0; i < n; ++i)
                 {
@@ -400,12 +435,24 @@ bool editorWhilePlaying (double seconds)
         if (frames % 3 == 0) (void) e->createComponentSnapshot (e->getLocalBounds(), true, 1.f);
         if (frames % 40 == 0)
         {
-            switch (r.nextInt (5))
+            switch (r.nextInt (9))
             {
                 case 0: e->showPageForTests (r.nextBool(), r.nextInt (kNumSlots)); break;
                 case 1: e->selectSource (r.nextInt (6) == 0 ? -1 : r.nextInt (Src::Count)); break;
                 case 2: e->openPopoverForTests (r.nextInt (3) - 1); break;
                 case 3: p.loadPreset (r.nextInt ((int) p.presets.size())); break;
+                case 4: e->showNodesForTests(); e->setLaneForTests (r.nextInt (kNodeTargets)); break;
+                case 5: e->setLayoutForTests (r.nextBool()); e->showCompactPageForTests (r.nextInt (7)); break;
+                case 6: e->showFieldRowForTests (r.nextInt (2)); break;
+                case 7:
+                {
+                    // draw on a lane and the sequencer while it plays
+                    auto& ln = p.lanes[(size_t) r.nextInt (kNodeTargets)];
+                    for (int i = 0; i < kMaxNodes; ++i) { ln.offset[(size_t) i] = r.nextFloat() - 0.5f; ln.depth[(size_t) i] = r.nextFloat(); }
+                    for (auto& st : p.seqSteps) st = r.nextFloat() * 2.f - 1.f;
+                    p.linksChanged();
+                    break;
+                }
                 default: e->setScale (r.nextBool() ? 1.f : 1.25f); break;
             }
         }

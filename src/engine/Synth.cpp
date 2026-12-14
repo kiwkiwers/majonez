@@ -10,6 +10,16 @@ namespace
 {
 void filterOf (int mode, int model, int& type, int& sub) noexcept
 {
+    model = juce::jlimit (0, 3, model);
+    if (mode == 4)
+    {
+        // comb: the character picks how it rings (+ / -, half the dry sound in or none)
+        static const int CT[4] = { sf::fut_comb_pos, sf::fut_comb_neg, sf::fut_comb_pos, sf::fut_comb_neg };
+        static const int CS[4] = { sf::st_comb_pos_50, sf::st_comb_neg_50, sf::st_comb_pos_100, sf::st_comb_neg_100 };
+        type = CT[model]; sub = CS[model];
+        return;
+    }
+    if (mode == 5) { type = -1; sub = 0; return; }   // formant: majonez's own
     static const int T[4][4] = {
         { sf::fut_cytomic_svf, sf::fut_cytomic_svf, sf::fut_cytomic_svf, sf::fut_cytomic_svf },
         { sf::fut_vintageladder, sf::fut_bp24, sf::fut_hp24, sf::fut_notch24 },
@@ -182,7 +192,14 @@ void Synth::handleMidi (const juce::MidiMessage& m) noexcept
         else if (cc == 11) expr = v;
         else if (cc == 120 || cc == 123) { if (cc == 120) { for (auto& vv : voices) vv.kill(); } mpe.releaseAllNotes(); stack.clear(); return; }
     }
-    else if (m.isChannelPressure()) at = (float) m.getChannelPressureValue() / 127.f;
+    if (m.isController() && in != nullptr)
+    {
+        const int cc = m.getControllerNumber();
+        const float v = (float) m.getControllerValue() / 127.f;
+        if (cc == (int) in->real[P::CcA]) ccA = v;
+        if (cc == (int) in->real[P::CcB]) ccB = v;
+    }
+    if (m.isChannelPressure()) at = (float) m.getChannelPressureValue() / 127.f;
     else if (m.isPitchWheel()) uiBend.store ((float) (m.getPitchWheelValue() - 8192) / 8192.f, std::memory_order_relaxed);
     mpe.processNextMidiEvent (m);
 }
@@ -238,11 +255,13 @@ void Synth::updateSources (int m) noexcept
     const float* rv = in->real;
     // global links on the lfo rates (macros, controllers, other lfos)
     std::array<float, kNumLFOs> rateOff {};
+    float seqRateOff = 0.f;
     const auto& ls = *in->links;
     for (int k = 0; k < ls.nGlobal; ++k)
     {
         const auto& lk = ls.links[(size_t) ls.globalLinks[(size_t) k]];
         for (int l = 0; l < kNumLFOs; ++l) if (lk.target == lfoParam (l, 0)) rateOff[(size_t) l] += lk.apply (gsrc[(size_t) lk.slot()]);
+        if (lk.target == P::SeqRate) seqRateOff += lk.apply (gsrc[(size_t) lk.slot()]);
     }
     const double beatsNow = in->ppq + (double) segOffset / sr * in->bpm / 60.0;
     for (int l = 0; l < kNumLFOs; ++l)
@@ -262,8 +281,32 @@ void Synth::updateSources (int m) noexcept
         gsrc[(size_t) (Src::Lfo1 + l)] = lfoShapeValue (l, ph, (int) rv[lfoParam (l, 1)]);
         gsrc[(size_t) (Src::Count + l)] = lfoShapeValue (l, ph + 0.25f - std::floor (ph + 0.25f), (int) rv[lfoParam (l, 1)]);
     }
+    // the sequencer: on the song's grid while it plays, else running on its own
+    {
+        const int len = juce::jlimit (1, kSeqSteps, (int) rv[P::SeqSteps]);
+        const bool sync = rv[P::SeqSync] > 0.5f, retrig = rv[P::SeqRetrig] > 0.5f;
+        const double div = syncBeats ((int) rv[P::SeqDiv]);
+        const float stepsPerSec = sync ? (float) (in->bpm / 60.0 / div) : seqHz (clamp01 (nrm[P::SeqRate] + seqRateOff));
+        if (sync && in->playing && ! retrig) seqPos = (float) std::fmod (std::max (0.0, beatsNow) / div, (double) len);
+        else
+        {
+            seqPos += stepsPerSec * dt;
+            if (seqPos >= (float) len) seqPos -= (float) len * std::floor (seqPos / (float) len);
+        }
+        seqInc = stepsPerSec * dt;
+        gsrc[Src::Seq] = seqAt (ls.seq, seqPos, len, rv[P::SeqGlide]);
+    }
+    gsrc[Src::Follow] = follow;
+    gsrc[Src::CcA] = ccA; gsrc[Src::CcB] = ccB;
     gsrc[Src::Wheel] = wheel; gsrc[Src::Aftertouch] = at; gsrc[Src::Expr] = expr;
     for (int k = 0; k < kNumMacros; ++k) gsrc[(size_t) (Src::Mac1 + k)] = nrm[P::M1 + k];
+}
+
+// where the trigger grid is (beats) at sample `at` of the block: the song's place while it plays, else our own clock
+double Synth::gridBeats (int at) const noexcept
+{
+    if (in->playing) return in->ppq + (double) at / sr * in->bpm / 60.0;
+    return (time + (double) (at - segOffset) / sr) * in->bpm / 60.0;
 }
 
 void Synth::fillCtx (int m) noexcept
@@ -285,7 +328,15 @@ void Synth::fillCtx (int m) noexcept
     ctx.snap = (int) rv[P::Snap]; ctx.root = (int) rv[P::Root]; ctx.scaleMask = scaleMask ((int) rv[P::ScaleType]);
     ctx.netMode = (int) rv[P::NetMode]; ctx.octave = (int) rv[P::Octave];
     filterOf ((int) rv[P::FMode], (int) rv[P::FModel], ctx.fType, ctx.fSub);
+    ctx.fMode = (int) rv[P::FMode]; ctx.fQuant = (int) rv[P::FQuant];
+    ctx.path = (int) rv[P::Path];
     ctx.trig = rv[P::Trig] > 0.5f;
+    ctx.trigDiv = ctx.trig ? (int) rv[P::TrigSync] : 0;
+    ctx.gridStep = false;
+    ctx.seqPos = seqPos; ctx.seqInc = seqInc; ctx.seqGlide = rv[P::SeqGlide];
+    ctx.seqLen = juce::jlimit (1, kSeqSteps, (int) rv[P::SeqSteps]); ctx.seqShift = (int) rv[P::SeqShift];
+    ctx.seqRetrig = rv[P::SeqRetrig] > 0.5f;
+    ctx.driftHz = driftHz (rv[P::DriftRate]); ctx.driftSmooth = rv[P::DriftSmooth];
     ctx.velsens = rv[P::VelSens];
     ctx.glide = glideSec (rv[P::Glide]);
     for (int l = 0; l < kNumLFOs; ++l)
@@ -337,7 +388,8 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
         gateStart = false;
         while (it != end && (*it).samplePosition <= pos) { handleMidi ((*it).getMessage()); ++it; }
         // the stretch: up to the next event that starts or stops notes (at least 8 samples)
-        int stretchEnd = std::min (n, pos + kMaxStretch);
+        // (the follower moves the voices: it is heard every few milliseconds)
+        int stretchEnd = std::min (n, pos + (in->links->uses[Src::Follow] ? 256 : kMaxStretch));
         for (auto j = it; j != end && (*j).samplePosition < stretchEnd; ++j)
             if (startsOrStopsNotes ((*j).getMessage())) { stretchEnd = std::max (pos + 8, (*j).samplePosition); break; }
         stretchEnd = std::min (stretchEnd, n);
@@ -348,16 +400,33 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
             if (voices[(size_t) v].isActive()) { playing[(size_t) nPlaying++] = v; held = held || ! voices[(size_t) v].isReleased(); }
         // plan its control blocks, one after another
         planCount = 0;
-        for (int p = pos; p < stretchEnd && planCount < kMaxPlan; )
+        int p = pos;
+        for (; p < stretchEnd && planCount < kMaxPlan; )
         {
             if (planCount > 0)
             {
                 segOffset = p;
                 while (it != end && (*it).samplePosition <= p) { handleMidi ((*it).getMessage()); ++it; }   // bends, pressure, controllers
             }
-            const int m = std::min (kCtl, stretchEnd - p);
+            int m = std::min (kCtl, stretchEnd - p);
+            // trigger sync: a block starts on every step of the grid, so the waiting nodes sound right on it
+            bool onGrid = false;
+            const int td = rv[P::Trig] > 0.5f ? (int) rv[P::TrigSync] : 0;
+            if (td > 0)
+            {
+                const double div = syncBeats (td - 1);
+                const double b = gridBeats (p);
+                const auto g = (long long) std::floor (b / div + 1e-7);
+                onGrid = g != lastGrid;
+                lastGrid = g;
+                const double toNext = ((double) (g + 1) * div - b) * 60.0 / std::max (1.0, in->bpm) * sr;
+                const int k = (int) std::ceil (toNext - 1e-6);
+                if (k >= 1 && k < m) m = k;
+            }
+            else lastGrid = std::numeric_limits<long long>::min();
             updateSources (m);
             fillCtx (m);
+            ctx.gridStep = onGrid;
             auto& pl = plan[(size_t) planCount];
             pl.ctx = ctx;
             pl.src = gsrc;
@@ -368,6 +437,9 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
             p += m;
             ++planCount;
         }
+        // (the plan is full: the rest of the stretch is the next one)
+        stretchEnd = p;
+        stretchLen = stretchEnd - pos;
         // the voices, each on whichever core is free
         if (workers != nullptr) workers->run (nPlaying, &Synth::renderJob, this);
         else for (int i = 0; i < nPlaying; ++i) renderVoice (i);
@@ -411,6 +483,23 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
             dcL = xl - dcXL + 0.9995f * dcL; dcXL = xl; L[s] = dcL;
             dcR = xr - dcXR + 0.9995f * dcR; dcXR = xr; R[s] = dcR;
         }
+        // the follower hears what the voices made
+        if (in->links->uses[Src::Follow])
+        {
+            const float ka = 1.f - std::exp (-1.f / (std::max (0.0005f, tAtt (rv[P::FolAtt])) * (float) sr));
+            const float kr = 1.f - std::exp (-1.f / (std::max (0.005f, tRel (rv[P::FolRel])) * (float) sr));
+            const float gain = juce::Decibels::decibelsToGain (rv[P::FolGain]);
+            float e = folEnv;
+            for (int s = pos; s < stretchEnd; ++s)
+            {
+                const float x = 0.5f * (std::abs (L[s]) + std::abs (R[s]));
+                e += (x - e) * (x > e ? ka : kr);
+            }
+            if (! std::isfinite (e)) e = 0.f;
+            folEnv = e;
+            follow = std::min (1.f, e * gain);
+        }
+        else follow = folEnv = 0.f;
         for (int s = pos; s < std::min (stretchEnd, nGate); ++s) gateBuf[(size_t) s] = held ? 1 : 0;
         if (gateStart && pos < nGate) gateBuf[(size_t) pos] |= 2;
         pos = stretchEnd;
@@ -432,6 +521,12 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
             if (newest == nullptr || v.order() > newest->order()) { newest = &v; sv.newest = i; }
         }
         else sv.voices[(size_t) i].note = -1;
+    }
+    sv.seqPos = seqPos;
+    if (newest != nullptr)
+    {
+        newest->fillLaneValues (sv.lanes);
+        if (rv[P::SeqRetrig] > 0.5f) sv.seqPos = newest->seqPosition();
     }
     view.write (sv);
     for (int s = 0; s < kSrcSlots; ++s) uiSrc[(size_t) s].store (gsrc[(size_t) s], std::memory_order_relaxed);

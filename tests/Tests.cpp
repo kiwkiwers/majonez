@@ -16,6 +16,7 @@ bool editorWhilePlaying (double seconds);
 bool notesEnd (int rounds);
 void renderPresets (int first, const juce::File& dir);
 void renderTones (const juce::File& dir);
+bool newFeatures();
 
 namespace
 {
@@ -107,6 +108,42 @@ int main (int argc, char** argv)
         if (only.startsWith ("notes")) return notesEnd (juce::jmax (1, c)) ? 0 : 1;
         if (only.startsWith ("render")) { renderPresets (c, out); return 0; }
         if (only.startsWith ("tone")) { renderTones (out); return 0; }
+        if (only.startsWith ("features")) return newFeatures() ? 0 : 1;
+        if (only.startsWith ("shots")) goto window;
+        if (only.startsWith ("swarm"))
+        {
+            // how a preset's swarm moves: radius of the nodes against the ring, and hits, every quarter second
+            auto pOwner = std::make_unique<MajonezProcessor>();
+            auto& p = *pOwner;
+            p.setRateAndBufferSizeDetails (48000.0, 256);
+            p.prepareToPlay (48000.0, 256);
+            p.loadPreset (c);
+            std::printf ("%s: ring %.2f\n", p.presetName.toRawUTF8(), p.value (P::Ring) * p.value (P::Scale));
+            juce::AudioBuffer<float> buf (2, 256);
+            std::array<float, kMaxNodes> lastH {};
+            int rises = 0;
+            for (int k = 0; k < 48000 * 6 / 256; ++k)
+            {
+                juce::MidiBuffer m;
+                if (k == 0) for (int n : { 48, 55, 63 }) m.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 90), 0);
+                p.processBlock (buf, m);
+                SynthView v; p.engine.synth.view.read (v);
+                if (v.newest < 0) continue;
+                for (int i = 0; i < v.voices[(size_t) v.newest].nodes; ++i)
+                {
+                    const float h = v.voices[(size_t) v.newest].hit[(size_t) i];
+                    if (h > 0.5f && lastH[(size_t) i] <= 0.5f) ++rises;
+                    lastH[(size_t) i] = h;
+                }
+                if (k % 47 != 0) continue;
+                const auto& vv = v.voices[(size_t) v.newest];
+                float lo = 9.f, hi = 0.f, mean = 0.f; int hits = 0;
+                for (int i = 0; i < vv.nodes; ++i) { const float r = std::hypot (vv.x[(size_t) i], vv.y[(size_t) i]); lo = std::min (lo, r); hi = std::max (hi, r); mean += r / vv.nodes; hits += vv.hit[(size_t) i] > 0.3f; }
+                std::printf ("t %.2f  r %.2f..%.2f (mean %.2f)  hits %d  amp %.2f\n", k * 256 / 48000.0, lo, hi, mean, hits, vv.amp);
+            }
+            std::printf ("hits of the newest note in 6 s: %d\n", rises);
+            return 0;
+        }
     }
 
     // ---- every preset plays
@@ -210,6 +247,8 @@ int main (int argc, char** argv)
         });
         check (pl2.finite && pl2.peak > 1e-3f, "legato with glide plays");
     }
+    // ---- node lanes, the trigger grid, the new sources, forces, pitch and mix, the filters
+    if (! newFeatures()) ++fails;
     // ---- rough handling: two threads at once, random settings, every sample rate, one core and many
     {
         const bool longRun = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_LONG", {}).isNotEmpty();
@@ -224,6 +263,7 @@ int main (int argc, char** argv)
         if (! effectsHold (longRun ? 60 : 12)) ++fails;
     }
     // ---- the window
+window:
     if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty())
     {
         auto pOwner = std::make_unique<MajonezProcessor>();
@@ -281,6 +321,45 @@ int main (int argc, char** argv)
             e->setScale (1.5f);
             drive (0.2, {});
             shot (*e, out.getChildFile ("10 scaled 150.png"));
+            e->setScale (1.f);
+            // the new pages: forces, the nodes page with a drawn chord, the sequencer, the compact layout
+            e->showFieldRowForTests (1);
+            p.setValue (P::Gravity, 0.6f); p.setValue (P::Path, 1.f);
+            drive (0.6, {});
+            shot (*e, out.getChildFile ("11 forces.png"));
+            e->showFieldRowForTests (0);
+            p.setValue (P::FMode, 5.f);
+            drive (0.2, {});
+            shot (*e, out.getChildFile ("12 formant.png"));
+            p.setValue (P::FMode, 4.f); p.setValue (P::Res, 0.8f);
+            drive (0.2, {});
+            shot (*e, out.getChildFile ("13 comb.png"));
+            p.setValue (P::FMode, 0.f);
+            for (int i = 0; i < kMaxNodes; ++i) { static const int ch[] = { 0, 4, 7, 12 }; p.lanes[(size_t) NT::Tune].offset[(size_t) i] = (float) ch[i % 4] / 48.f; }
+            p.lanes[(size_t) NT::Cut].offset[3] = 0.3f;
+            p.linksChanged();
+            e->showNodesForTests();
+            e->setLaneForTests (NT::Tune);
+            bool again = false;
+            drive (0.8, [&again] (juce::MidiBuffer& m, int) { if (again) return; again = true; m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0); });
+            shot (*e, out.getChildFile ("14 nodes lane tune.png"));
+            e->setLaneForTests (NT::Cut);
+            drive (0.3, {});
+            shot (*e, out.getChildFile ("15 nodes lane cutoff.png"));
+            p.addLink (Src::Seq, P::Cutoff);
+            e->selectSource (Src::Seq);
+            drive (0.5, {});
+            shot (*e, out.getChildFile ("16 sequencer.png"));
+            e->selectSource (-1);
+            e->setLayoutForTests (true);
+            for (int k = 0; k < 7; ++k)
+            {
+                e->showCompactPageForTests (k);
+                drive (0.3, {});
+                shot (*e, out.getChildFile ("17 compact " + juce::String (k) + ".png"));
+            }
+            e->setLayoutForTests (false);
+            drive (0.2, {});
             check (true, "window drawn (see the PNG files)");
         }
         else check (false, "the editor opens");

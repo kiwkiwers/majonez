@@ -27,6 +27,35 @@ struct Builder
         p.links[(size_t) i].lo = lo; p.links[(size_t) i].hi = hi; p.links[(size_t) i].setCurve (c);
         p.linksChanged();
     }
+    // a node lane: f (node, of n) gives each node's offset (in the control's own units: semitones for tune);
+    // depth, how much of the control's modulation reaches it
+    template <typename F>
+    void lane (const char* target, F&& f, int nodes = kMaxNodes)
+    {
+        const int p0 = paramIndex (target);
+        const int k = nodeTargetOf (p0);
+        jassert (k >= 0);
+        if (k < 0) return;
+        const auto& d = synthParam (p0);
+        for (int i = 0; i < kMaxNodes; ++i) p.lanes[(size_t) k].offset[(size_t) i] = juce::jlimit (-1.f, 1.f, f (i, nodes) / (d.max - d.min));
+        p.linksChanged();
+    }
+    template <typename F>
+    void depth (const char* target, F&& f, int nodes = kMaxNodes)
+    {
+        const int k = nodeTargetOf (paramIndex (target));
+        jassert (k >= 0);
+        if (k < 0) return;
+        for (int i = 0; i < kMaxNodes; ++i) p.lanes[(size_t) k].depth[(size_t) i] = juce::jlimit (0.f, 1.f, f (i, nodes));
+        p.linksChanged();
+    }
+    void seq (std::initializer_list<float> steps)
+    {
+        int i = 0;
+        for (float s : steps) if (i < kSeqSteps) p.seqSteps[(size_t) i++] = s;
+        set ("seqSteps", (float) std::max (1, i));
+        p.linksChanged();
+    }
     void fxLink (int src, int slot, const char* fxParam, float lo, float hi)
     {
         const auto& d = chimera::fxTypeParams (p.slotType (slot));
@@ -57,7 +86,8 @@ const Factory kFactory[] = {
         b.fx (2, chimera::FXAmbient, { { "mix", 0.28f } });
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.45f } });
         b.fx (B0, chimera::FXJurand);
-        b.set ("sendA", 0.32f); b.set ("sendB", 0.2f); } },
+        b.set ("sendA", 0.32f); b.set ("sendB", 0.2f);
+        b.set ("master", -9.2f); } },
     { "first light", "keys", [] (Builder& b) {
         b.set ("shape", 1.f); b.set ("scale", 0.8f); b.set ("spin", 0.05f); b.set ("warp", 0.1f); b.set ("speed", 0.3f); b.set ("chaos", 0.12f);
         b.set ("nodes", 24); b.set ("position", 14.2f); b.set ("spread", 0.12f); b.set ("fm", 0.34f); b.set ("ratio", 3.5f);
@@ -66,15 +96,17 @@ const Factory kFactory[] = {
         b.link (Src::Env2, "cutoff", 0.f, 0.15f);
         b.fx (0, chimera::FXChorus, { { "mix", 0.35f } });
         b.fx (1, chimera::FXAmbient, { { "mix", 0.22f }, { "size", 0.45f } });
-        b.set ("sendA", 0.f); } },
+        b.set ("sendA", 0.f);
+        b.set ("master", -1.8f); } },
     { "ring runner", "sequence", [] (Builder& b) {
         b.set ("shape", 2.f); b.set ("scale", 0.92f); b.set ("spin", 0.32f); b.set ("warp", 0.1f); b.set ("speed", 0.62f); b.set ("chaos", 0.08f);
         b.set ("nodes", 16); b.set ("ring", 0.6f); b.set ("position", 5.2f); b.set ("spread", 0.5f); b.set ("att", 0.f); b.set ("dec", 0.2f);
-        b.set ("sus", 0.f); b.set ("rel", 0.3f); b.set ("fold", 0.25f); b.set ("trig", 1); b.set ("snap", 2); b.set ("speedSync", 9);
+        b.set ("sus", 0.f); b.set ("rel", 0.3f); b.set ("fold", 0.25f); b.set ("trig", 1); b.set ("trigSync", 14); b.set ("snap", 2); b.set ("speedSync", 9);
         b.link (Src::Hit, "cutoff", 0.f, 0.25f);
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.5f } });
         b.fx (B0, chimera::FXSpring, { { "mix", 1.f } });
-        b.set ("sendA", 0.4f); b.set ("sendB", 0.25f); } },
+        b.set ("sendA", 0.4f); b.set ("sendB", 0.25f);
+        b.set ("master", -9.1f); } },
     { "federal static", "texture", [] (Builder& b) {
         b.set ("shape", 3.f); b.set ("scale", 0.76f); b.set ("warp", 0.8f); b.set ("speed", 0.85f); b.set ("chaos", 0.9f); b.set ("nodes", 48);
         b.set ("reach", 0.3f); b.set ("position", 16.5f); b.set ("net", 0.7f); b.set ("netMode", 1); b.set ("fold", 0.4f); b.set ("cutoff", 0.48f);
@@ -82,19 +114,22 @@ const Factory kFactory[] = {
         b.link (Src::NodeX, "cutoff", -0.15f, 0.15f);
         b.link (Src::Lfo3, "obsY", -0.25f, 0.25f);
         b.fx (0, chimera::FXSwamp);
-        b.fx (1, chimera::FXIR, { { "mix", 0.3f } }); } },
+        b.fx (1, chimera::FXIR, { { "mix", 0.3f } });
+        b.set ("master", -5.5f); } },
     { "slow goldenrod", "atmosphere", [] (Builder& b) {
         b.set ("shape", 1.6f); b.set ("scale", 0.86f); b.set ("spin", -0.2f); b.set ("speed", 0.12f); b.set ("chaos", 0.35f); b.set ("nodes", 36);
         b.set ("position", 12.4f); b.set ("spread", 0.24f); b.set ("att", 0.8f); b.set ("rel", 0.85f); b.set ("cutoff", 0.5f); b.set ("fm", 0.12f);
         b.link (Src::Field, "position", 0.f, 0.2f);
         b.link (Src::Lfo2, "obsX", -0.3f, 0.3f, CurveKind::S);
         b.fx (0, chimera::FXTape, { { "model", 1.f } });
-        b.fx (1, chimera::FXAmbient, { { "engine", 2.f }, { "mix", 0.4f }, { "bloom", 0.6f } }); } },
+        b.fx (1, chimera::FXAmbient, { { "engine", 2.f }, { "mix", 0.4f }, { "bloom", 0.6f } });
+        b.set ("master", -0.2f); } },
     { "hail keys", "keys", [] (Builder& b) {
         b.set ("position", 4.f); b.set ("att", 0.02f); b.set ("dec", 0.3f); b.set ("sus", 0.2f); b.set ("rel", 0.35f); b.set ("cutoff", 0.7f);
         b.set ("nodes", 20); b.set ("speed", 0.5f);
         b.fx (0, chimera::FXRain, { { "weather", 1.f }, { "mix", 0.45f }, { "octaves", 2.f }, { "intensity", 0.6f } });
-        b.fx (1, chimera::FXSpring, { { "mix", 0.25f } }); } },
+        b.fx (1, chimera::FXSpring, { { "mix", 0.25f } });
+        b.set ("master", 4.2f); } },
     { "drift choir", "pad", [] (Builder& b) {
         b.set ("position", 9.5f); b.set ("spread", 0.45f); b.set ("snap", 1); b.set ("speed", 0.2f); b.set ("chaos", 0.4f); b.set ("att", 0.6f);
         b.set ("rel", 0.7f); b.set ("cutoff", 0.58f); b.set ("focus", 0.5f); b.set ("nodes", 40);
@@ -102,33 +137,38 @@ const Factory kFactory[] = {
         b.link (Src::Lfo1, "obsX", -0.35f, 0.35f);
         b.fx (A0, chimera::FXKorale);
         b.fx (1, chimera::FXAmbient, { { "mix", 0.3f } });
-        b.set ("sendA", 0.3f); } },
+        b.set ("sendA", 0.3f);
+        b.set ("master", -2.9f); } },
     { "glass orbit", "bell", [] (Builder& b) {
         b.set ("position", 15.f); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("att", 0.f); b.set ("dec", 0.5f); b.set ("sus", 0.05f);
         b.set ("rel", 0.6f); b.set ("anchor", 0.35f); b.set ("snap", 1); b.set ("spread", 0.6f); b.set ("speed", 0.4f); b.set ("nodes", 12);
         b.fx (0, chimera::FXChorus, { { "mix", 0.3f } });
         b.fx (A0, chimera::FXDelay, { { "mode", 2.f } });
-        b.set ("sendA", 0.3f); } },
+        b.set ("sendA", 0.3f);
+        b.set ("master", 2.2f); } },
     { "diode bass", "bass", [] (Builder& b) {
         b.set ("mode", 2); b.set ("glide", 0.25f); b.set ("fmodel", 3); b.set ("cutoff", 0.35f); b.set ("res", 0.45f); b.set ("anchor", 0.6f);
         b.set ("nodes", 16); b.set ("position", 3.f); b.set ("octave", -1); b.set ("att", 0.02f); b.set ("dec", 0.3f); b.set ("sus", 0.6f); b.set ("rel", 0.2f);
         b.set ("e2a", 0.f); b.set ("e2d", 0.35f); b.set ("e2s", 0.f);
         b.link (Src::Env2, "cutoff", 0.f, 0.35f, CurveKind::Exp);
         b.fx (0, chimera::FXDrive, { { "type", 1.f }, { "amt", 0.25f } });
-        b.fx (1, chimera::FXComp, { { "character", 1.f } }); } },
+        b.fx (1, chimera::FXComp, { { "character", 1.f } });
+        b.set ("master", -3.6f); } },
     { "mist garden", "atmosphere", [] (Builder& b) {
         b.set ("position", 1.f); b.set ("att", 0.5f); b.set ("rel", 0.7f); b.set ("speed", 0.15f); b.set ("cutoff", 0.55f);
         b.fx (0, chimera::FXRain, { { "weather", 2.f }, { "mix", 0.55f }, { "gutter", 8.f } });
         b.fx (1, chimera::FXAmbient, { { "mix", 0.35f }, { "engine", 1.f } });
         b.fx (B0, chimera::FXGon);
-        b.set ("sendB", 0.2f); } },
+        b.set ("sendB", 0.2f);
+        b.set ("master", -8.9f); } },
     { "pressure field", "expressive", [] (Builder& b) {
         b.set ("mpe", 1); b.set ("position", 6.f); b.set ("cutoff", 0.45f); b.set ("att", 0.1f);
         b.link (Src::Press, "cutoff", 0.f, 0.4f);
         b.link (Src::Slide, "position", -0.2f, 0.2f);
         b.link (Src::Press, "obsX", -0.2f, 0.2f);
         b.link (Src::Wheel, "chaos", 0.f, 0.5f);
-        b.fx (0, chimera::FXAmbient, { { "mix", 0.25f } }); } },
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.25f } });
+        b.set ("master", 4.0f); } },
 
     // ---------------------------------------------------------------- after the Nodes playthrough: one key, a small
     // ensemble or a swarm; the field does the moving (proximity is brightness, loudness, timbre, pitch); the ring
@@ -143,7 +183,7 @@ const Factory kFactory[] = {
         b.link (Src::Lfo2, "obsX", -0.25f, 0.25f, CurveKind::S);
         b.fx (0, chimera::FXTape, { { "hiss", 0.3f }, { "wow", 0.25f }, { "mix", 1.f } });
         b.fx (1, chimera::FXAmbient, { { "engine", 1.f }, { "mix", 0.32f }, { "decay", 7.f } });
-        b.set ("master", -1.0f); } },
+        b.set ("master", -3.0f); } },
     { "home again", "keys", [] (Builder& b) {           // two nodes an octave or a fifth apart over a steady root
         b.set ("nodes", 2); b.set ("anchor", 0.5f); b.set ("snap", 1); b.set ("spread", 0.55f); b.set ("position", 2.f); b.set ("fmodel", 1);
         b.set ("cutoff", 0.64f); b.set ("res", 0.15f); b.set ("att", 0.3f); b.set ("dec", 0.6f); b.set ("sus", 0.7f); b.set ("rel", 0.62f);
@@ -164,7 +204,7 @@ const Factory kFactory[] = {
         b.link (Src::Wheel, "spread", 0.f, 0.3f);
         b.fx (0, chimera::FXChorus, { { "mode", 1.f }, { "mix", 0.3f } });
         b.fx (1, chimera::FXAmbient, { { "engine", 2.f }, { "mix", 0.35f }, { "decay", 8.f } });
-        b.set ("master", 1.3f); } },
+        b.set ("master", 0.5f); } },
     { "rope bridge", "pad", [] (Builder& b) {           // three bowed saws; the wheel sets them swinging
         b.set ("nodes", 3); b.set ("position", 3.f); b.set ("fmodel", 1); b.set ("cutoff", 0.62f); b.set ("res", 0.1f); b.set ("snap", 1);
         b.set ("spread", 0.2f); b.set ("chaos", 0.5f); b.set ("speed", 0.3f); b.set ("att", 0.45f); b.set ("dec", 0.6f); b.set ("sus", 0.85f);
@@ -176,7 +216,7 @@ const Factory kFactory[] = {
         b.fx (0, chimera::FXChorus, { { "mode", 1.f }, { "mix", 0.4f } });
         b.fx (1, chimera::FXTape, { { "mix", 1.f } });
         b.fx (2, chimera::FXAmbient, { { "mix", 0.2f } });
-        b.set ("master", 1.4f); } },
+        b.set ("master", 2.2f); } },
     { "high aerial", "atmosphere", [] (Builder& b) {    // glass up high, the wheel adds the shimmer
         b.set ("nodes", 12); b.set ("position", 15.f); b.set ("snap", 1); b.set ("spread", 0.45f); b.set ("octave", 1); b.set ("fm", 0.12f);
         b.set ("ratio", 2.f); b.set ("cutoff", 0.78f); b.set ("res", 0.1f); b.set ("att", 0.7f); b.set ("dec", 0.7f); b.set ("sus", 0.8f);
@@ -198,10 +238,10 @@ const Factory kFactory[] = {
         b.link (Src::Wheel, "fold", 0.f, 0.25f);
         b.fx (0, chimera::FXStereo, { { "width", 2.f }, { "haas", 12.f }, { "monobelow", 120.f } });
         b.fx (1, chimera::FXAmbient, { { "engine", 2.f }, { "mix", 0.5f }, { "decay", 14.f } });
-        b.set ("master", -15.f); } },
+        b.set ("master", -18.5f); } },
 
     { "chain link", "sequence", [] (Builder& b) {       // the ring as a sequencer: a triangle turning through it, minor
-        b.set ("nodes", 16); b.set ("trig", 1); b.set ("ring", 0.55f); b.set ("shape", 1.f); b.set ("scale", 0.9f); b.set ("speed", 0.45f);
+        b.set ("nodes", 16); b.set ("trig", 1); b.set ("trigSync", 12); b.set ("ring", 0.55f); b.set ("shape", 1.f); b.set ("scale", 0.9f); b.set ("speed", 0.45f);
         b.set ("chaos", 0.1f); b.set ("snap", 2); b.set ("scaleType", 0); b.set ("spread", 0.6f); b.set ("position", 4.f); b.set ("cutoff", 0.5f);
         b.set ("res", 0.3f); b.set ("att", 0.12f); b.set ("dec", 0.5f); b.set ("sus", 0.f); b.set ("rel", 0.3f); b.set ("focus", 0.3f);
         b.link (Src::Hit, "cutoff", 0.f, 0.2f);
@@ -210,10 +250,9 @@ const Factory kFactory[] = {
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.4f } });
         b.fx (0, chimera::FXAmbient, { { "mix", 0.2f } });
         b.set ("sendA", 0.3f);
-        b.set ("master", 6.0f);
-        b.fx (5, chimera::FXStereo, { { "out", 1.4f } }); } },   // (trigger notes are short: brought up to the rest)
+        b.set ("master", -1.4f); } },
     { "fuse", "sequence", [] (Builder& b) {             // a bright square, quick, sync-wave ticks
-        b.set ("nodes", 8); b.set ("trig", 1); b.set ("ring", 0.6f); b.set ("shape", 2.f); b.set ("speed", 0.6f); b.set ("chaos", 0.05f);
+        b.set ("nodes", 8); b.set ("trig", 1); b.set ("trigSync", 14); b.set ("ring", 0.6f); b.set ("shape", 2.f); b.set ("speed", 0.6f); b.set ("chaos", 0.05f);
         b.set ("snap", 2); b.set ("scaleType", 8); b.set ("spread", 0.7f); b.set ("octave", 1); b.set ("position", 7.f); b.set ("fm", 0.2f);
         b.set ("cutoff", 0.75f); b.set ("res", 0.35f); b.set ("fmodel", 2); b.set ("att", 0.12f); b.set ("dec", 0.45f); b.set ("sus", 0.f); b.set ("rel", 0.25f);
         b.link (Src::Hit, "fm", 0.f, 0.2f);
@@ -221,19 +260,18 @@ const Factory kFactory[] = {
         b.fx (0, chimera::FXStereo, { { "width", 1.3f } });
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.35f } });
         b.set ("sendA", 0.35f);
-        b.set ("master", 6.0f);
-        b.fx (5, chimera::FXStereo, { { "out", 3.2f } }); } },   // (trigger notes are short: brought up to the rest)
+        b.set ("master", 5.1f); } },
     { "figure eight", "sequence", [] (Builder& b) {     // a turning star of fm sines; the wheel pulls the ratio out of tune
-        b.set ("nodes", 32); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("shape", 3.f); b.set ("spin", 0.25f); b.set ("speed", 0.55f);
+        b.set ("nodes", 32); b.set ("trig", 1); b.set ("trigSync", 16); b.set ("ring", 0.5f); b.set ("shape", 3.f); b.set ("spin", 0.25f); b.set ("speed", 0.55f);
         b.set ("chaos", 0.15f); b.set ("snap", 2); b.set ("scaleType", 0); b.set ("spread", 0.65f); b.set ("position", 0.f); b.set ("fm", 0.35f);
         b.set ("ratio", 3.f); b.set ("cutoff", 0.7f); b.set ("att", 0.12f); b.set ("dec", 0.5f); b.set ("sus", 0.f); b.set ("rel", 0.4f); b.set ("focus", 0.5f);
         b.link (Src::Field, "fm", 0.f, 0.25f);
         b.link (Src::Wheel, "ratio", 0.f, 0.2f);
         b.fx (0, chimera::FXChorus, { { "mix", 0.25f } });
         b.fx (1, chimera::FXAmbient, { { "mix", 0.25f } });
-        b.set ("master", 6.0f); } },   // (trigger notes are short: brought up to the rest)
+        b.set ("master", -4.6f); } },
     { "dorian skip", "sequence", [] (Builder& b) {      // reedy steps in dorian, bouncing off a half-square
-        b.set ("nodes", 8); b.set ("trig", 1); b.set ("ring", 0.62f); b.set ("shape", 1.5f); b.set ("speed", 0.5f); b.set ("chaos", 0.2f);
+        b.set ("nodes", 8); b.set ("trig", 1); b.set ("trigSync", 11); b.set ("ring", 0.62f); b.set ("shape", 1.5f); b.set ("speed", 0.5f); b.set ("chaos", 0.2f);
         b.set ("snap", 2); b.set ("scaleType", 2); b.set ("spread", 0.55f); b.set ("position", 12.f); b.set ("cutoff", 0.55f); b.set ("res", 0.25f);
         b.set ("att", 0.12f); b.set ("dec", 0.45f); b.set ("sus", 0.f); b.set ("rel", 0.25f); b.set ("impact", 0.5f);
         b.link (Src::Wheel, "speed", 0.f, 0.35f);
@@ -241,9 +279,9 @@ const Factory kFactory[] = {
         b.fx (0, chimera::FXSpring, { { "mix", 0.3f } });
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.3f } });
         b.set ("sendA", 0.25f);
-        b.set ("master", 4.8f); } },   // (trigger notes are short: brought up to the rest)
+        b.set ("master", -1.9f); } },
     { "cube walk", "sequence", [] (Builder& b) {        // a low square walking the minor pentatonic, squelched
-        b.set ("nodes", 8); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("shape", 2.f); b.set ("speed", 0.4f); b.set ("chaos", 0.05f);
+        b.set ("nodes", 8); b.set ("trig", 1); b.set ("trigSync", 14); b.set ("ring", 0.5f); b.set ("shape", 2.f); b.set ("speed", 0.4f); b.set ("chaos", 0.05f);
         b.set ("snap", 2); b.set ("scaleType", 8); b.set ("spread", 0.5f); b.set ("octave", -1); b.set ("position", 5.f); b.set ("fmodel", 3);
         b.set ("cutoff", 0.48f); b.set ("res", 0.5f); b.set ("att", 0.12f); b.set ("dec", 0.45f); b.set ("sus", 0.f); b.set ("rel", 0.2f);
         b.link (Src::Hit, "cutoff", 0.f, 0.25f);
@@ -251,30 +289,28 @@ const Factory kFactory[] = {
         b.fx (0, chimera::FXDrive, { { "type", 1.f }, { "amt", 0.3f } });
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.3f } });
         b.set ("sendA", 0.22f);
-        b.set ("master", 6.0f);
-        b.fx (5, chimera::FXStereo, { { "out", 3.4f } }); } },   // (trigger notes are short: brought up to the rest)
-    { "talk box", "sequence", [] (Builder& b) {         // formant waves through a band pass: the swarm says a and o
-        b.set ("nodes", 16); b.set ("trig", 1); b.set ("ring", 0.55f); b.set ("shape", 3.f); b.set ("speed", 0.5f); b.set ("snap", 2);
-        b.set ("scaleType", 8); b.set ("spread", 0.5f); b.set ("position", 9.5f); b.set ("fmode", 1); b.set ("cutoff", 0.55f); b.set ("res", 0.6f);
+        b.set ("master", 5.1f); } },
+    { "talk box", "sequence", [] (Builder& b) {         // saws through the formant filter: every node says its own vowel, the wheel opens the mouth
+        b.set ("nodes", 16); b.set ("trig", 1); b.set ("trigSync", 12); b.set ("ring", 0.55f); b.set ("shape", 3.f); b.set ("speed", 0.5f); b.set ("snap", 2);
+        b.set ("scaleType", 8); b.set ("spread", 0.5f); b.set ("position", 3.f); b.set ("fmode", 5); b.set ("cutoff", 0.3f); b.set ("res", 0.55f); b.set ("keytrack", 0.25f);
         b.set ("att", 0.12f); b.set ("dec", 0.5f); b.set ("sus", 0.f); b.set ("rel", 0.3f);
         b.link (Src::Field, "position", 0.f, 0.06f);
-        b.link (Src::NodeY, "cutoff", -0.12f, 0.12f);
+        b.link (Src::NodeY, "cutoff", -0.25f, 0.25f);
         b.link (Src::Wheel, "cutoff", 0.f, 0.2f);
         b.fx (0, chimera::FXChorus, { { "mix", 0.25f } });
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.35f } });
         b.set ("sendA", 0.25f);
-        b.set ("master", 6.0f);
-        b.fx (5, chimera::FXStereo, { { "out", 5.5f } }); } },   // (trigger notes are short: brought up to the rest)
+        b.set ("master", 0.2f); } },
     { "carousel", "sequence", [] (Builder& b) {         // a slowly turning triangle of soft notes, warped tape
-        b.set ("nodes", 12); b.set ("trig", 1); b.set ("ring", 0.58f); b.set ("shape", 1.f); b.set ("speed", 0.42f); b.set ("chaos", 0.f);
+        b.set ("nodes", 12); b.set ("trig", 1); b.set ("trigSync", 11); b.set ("ring", 0.58f); b.set ("shape", 1.f); b.set ("speed", 0.42f); b.set ("chaos", 0.f);
         b.set ("spin", 0.4f); b.set ("snap", 2); b.set ("scaleType", 0); b.set ("spread", 0.5f); b.set ("position", 1.f); b.set ("cutoff", 0.5f);
         b.set ("att", 0.12f); b.set ("dec", 0.55f); b.set ("sus", 0.f); b.set ("rel", 0.5f);
         b.link (Src::Wheel, "spin", 0.f, 0.3f);
         b.fx (0, chimera::FXTape, { { "wow", 0.45f }, { "flutter", 0.25f }, { "mix", 1.f } });
         b.fx (1, chimera::FXAmbient, { { "mix", 0.3f } });
-        b.set ("master", 1.5f); } },
+        b.set ("master", -6.2f); } },
     { "bop", "sequence", [] (Builder& b) {              // round folded sines, pentatonic, gently
-        b.set ("nodes", 24); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("shape", 0.5f); b.set ("speed", 0.35f); b.set ("chaos", 0.1f);
+        b.set ("nodes", 24); b.set ("trig", 1); b.set ("trigSync", 15); b.set ("ring", 0.5f); b.set ("shape", 0.5f); b.set ("speed", 0.35f); b.set ("chaos", 0.1f);
         b.set ("snap", 2); b.set ("scaleType", 7); b.set ("spread", 0.45f); b.set ("position", 0.f); b.set ("fold", 0.2f); b.set ("cutoff", 0.5f);
         b.set ("att", 0.12f); b.set ("dec", 0.5f); b.set ("sus", 0.f); b.set ("rel", 0.35f); b.set ("focus", 0.6f);
         b.link (Src::Field, "fold", 0.f, 0.2f);
@@ -282,8 +318,7 @@ const Factory kFactory[] = {
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.4f } });
         b.fx (0, chimera::FXAmbient, { { "mix", 0.22f } });
         b.set ("sendA", 0.3f);
-        b.set ("master", 6.0f);
-        b.fx (5, chimera::FXStereo, { { "out", 2.2f } }); } },   // (trigger notes are short: brought up to the rest)
+        b.set ("master", 0.6f); } },
 
     { "tumbler", "bell", [] (Builder& b) {              // glass, wandering, now and then across the ring
         b.set ("nodes", 16); b.set ("trig", 1); b.set ("ring", 0.7f); b.set ("shape", 0.55f); b.set ("speed", 0.3f); b.set ("chaos", 0.6f);
@@ -294,8 +329,7 @@ const Factory kFactory[] = {
         b.fx (0, chimera::FXAmbient, { { "mix", 0.35f } });
         b.fx (A0, chimera::FXKorale);
         b.set ("sendA", 0.2f);
-        b.set ("master", 6.0f);
-        b.fx (5, chimera::FXStereo, { { "out", 0.3f } }); } },   // (trigger notes are short: brought up to the rest)
+        b.set ("master", 0.4f); } },
     { "tin box", "bell", [] (Builder& b) {              // a music box: bells in major, the loud ones near the Observer
         b.set ("nodes", 24); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("shape", 1.f); b.set ("speed", 0.3f); b.set ("chaos", 0.3f);
         b.set ("snap", 2); b.set ("scaleType", 1); b.set ("spread", 0.6f); b.set ("octave", 1); b.set ("position", 14.f); b.set ("fm", 0.1f);
@@ -303,7 +337,7 @@ const Factory kFactory[] = {
         b.link (Src::Wheel, "speed", 0.f, 0.3f);
         b.fx (0, chimera::FXTape, { { "wow", 0.35f }, { "flutter", 0.2f }, { "mix", 1.f } });
         b.fx (1, chimera::FXAmbient, { { "mix", 0.25f } });
-        b.set ("master", -1.0f); } },
+        b.set ("master", -6.5f); } },
     { "dew", "bell", [] (Builder& b) {                  // many small drops, major, the field picks their wave
         b.set ("nodes", 40); b.set ("trig", 1); b.set ("ring", 0.45f); b.set ("shape", 0.6f); b.set ("speed", 0.25f); b.set ("chaos", 0.45f);
         b.set ("snap", 2); b.set ("scaleType", 1); b.set ("spread", 0.75f); b.set ("position", 0.f); b.set ("fold", 0.f); b.set ("cutoff", 0.7f);
@@ -313,7 +347,7 @@ const Factory kFactory[] = {
         b.fx (A0, chimera::FXDelay, { { "mode", 2.f }, { "fb", 0.45f } });
         b.fx (0, chimera::FXAmbient, { { "mix", 0.4f } });
         b.set ("sendA", 0.25f);
-        b.set ("master", 5.7f); } },   // (trigger notes are short: brought up to the rest)
+        b.set ("master", -4.2f); } },
 
     { "bowed iron", "texture", [] (Builder& b) {        // four metal voices rubbed: fm, network, wheel for pressure
         b.set ("nodes", 4); b.set ("position", 13.f); b.set ("fm", 0.14f); b.set ("ratio", 3.f); b.set ("net", 0.18f); b.set ("netMode", 0);
@@ -335,7 +369,7 @@ const Factory kFactory[] = {
         b.link (Src::Wheel, "dec", 0.f, 0.3f);
         b.fx (0, chimera::FXSpring, { { "mix", 0.3f } });
         b.fx (1, chimera::FXStereo, { { "width", 0.5f } });
-        b.set ("master", 2.8f); } },
+        b.set ("master", 1.4f); } },
     { "gong field", "texture", [] (Builder& b) {        // three inharmonic voices ringing into each other
         b.set ("nodes", 3); b.set ("position", 0.f); b.set ("fm", 0.3f); b.set ("ratio", 1.41f); b.set ("fold", 0.05f); b.set ("net", 0.12f);
         b.set ("netMode", 1); b.set ("cutoff", 0.65f); b.set ("att", 0.01f); b.set ("dec", 0.9f); b.set ("sus", 0.2f); b.set ("rel", 0.85f);
@@ -357,7 +391,7 @@ const Factory kFactory[] = {
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.4f } });
         b.fx (0, chimera::FXAmbient, { { "mix", 0.3f } });
         b.set ("sendA", 0.25f);
-        b.set ("master", -0.2f); } },
+        b.set ("master", 1.7f); } },
 
     { "one eye", "bass", [] (Builder& b) {              // one voice, ten folded sines; the wheel folds harder
         b.set ("mode", 1); b.set ("glide", 0.15f); b.set ("nodes", 10); b.set ("position", 0.f); b.set ("fold", 0.35f); b.set ("snap", 0);
@@ -367,7 +401,7 @@ const Factory kFactory[] = {
         b.link (Src::Field, "fold", 0.f, 0.15f);
         b.fx (0, chimera::FXDrive, { { "type", 0.f }, { "amt", 0.2f } });
         b.fx (1, chimera::FXComp, { { "character", 1.f } });
-        b.set ("master", -0.4f); } },
+        b.set ("master", 0.6f); } },
     { "rave tower", "lead", [] (Builder& b) {           // eight saws stacked in octaves and fifths, detuned: a stab
         b.set ("nodes", 8); b.set ("position", 3.f); b.set ("snap", 1); b.set ("spread", 0.7f); b.set ("cutoff", 0.8f); b.set ("res", 0.2f);
         b.set ("fmodel", 2); b.set ("att", 0.f); b.set ("dec", 0.5f); b.set ("sus", 0.7f); b.set ("rel", 0.3f); b.set ("focus", 0.1f);
@@ -389,7 +423,7 @@ const Factory kFactory[] = {
         b.link (Src::Wheel, "fm", 0.f, 0.25f);
         b.fx (0, chimera::FXChorus, { { "mode", 3.f }, { "mix", 0.4f } });
         b.fx (1, chimera::FXAmbient, { { "mix", 0.2f } });
-        b.set ("master", -2.5f); } },
+        b.set ("master", -3.2f); } },
 
     { "breeze", "texture", [] (Builder& b) {            // noise-bright fm through a whistling band pass
         b.set ("nodes", 3); b.set ("position", 17.f); b.set ("fm", 0.5f); b.set ("ratio", 7.3f); b.set ("fmode", 1); b.set ("cutoff", 0.42f);
@@ -399,7 +433,7 @@ const Factory kFactory[] = {
         b.link (Src::Lfo1, "cutoff", -0.1f, 0.1f);
         b.link (Src::Wheel, "res", 0.f, 0.3f);
         b.fx (0, chimera::FXAmbient, { { "mix", 0.4f } });
-        b.set ("master", -7.3f); } },
+        b.set ("master", -11.5f); } },
     { "far sirens", "texture", [] (Builder& b) {        // nodes bend away from the note as they pass the Observer
         b.set ("nodes", 4); b.set ("position", 2.f); b.set ("spread", 0.8f); b.set ("snap", 0); b.set ("speed", 0.6f); b.set ("chaos", 0.2f);
         b.set ("focus", 0.6f); b.set ("reach", 0.5f); b.set ("cutoff", 0.6f); b.set ("res", 0.3f); b.set ("att", 0.5f); b.set ("sus", 0.9f);
@@ -409,6 +443,98 @@ const Factory kFactory[] = {
         b.fx (0, chimera::FXAmbient, { { "mix", 0.45f } });
         b.set ("sendA", 0.3f);
         b.set ("master", -9.6f); } },
+
+    // ---------------------------------------------------------------- the node lane, the grid, the new sources and forces
+    { "chord engine", "sequence", [] (Builder& b) {     // one key: the tune lane spreads a major 7th over the nodes, sixteenths
+        b.set ("nodes", 16); b.set ("trig", 1); b.set ("trigSync", 14); b.set ("ring", 0.5f); b.set ("shape", 1.f); b.set ("scale", 0.9f);
+        b.set ("speed", 0.45f); b.set ("chaos", 0.12f); b.set ("snap", 2); b.set ("scaleType", 1); b.set ("spread", 0.f); b.set ("position", 1.f);
+        b.set ("fm", 0.12f); b.set ("ratio", 2.f); b.set ("cutoff", 0.62f); b.set ("res", 0.2f); b.set ("att", 0.05f); b.set ("dec", 0.42f);
+        b.set ("sus", 0.f); b.set ("rel", 0.35f); b.set ("focus", 0.35f); b.set ("detune", 0.05f);
+        b.lane ("tune", [] (int i, int) { static const float c[] = { 0.f, 4.f, 7.f, 11.f, 12.f, 16.f, 19.f, 23.f }; return c[i % 8]; });
+        b.lane ("pan", [] (int i, int) { return i % 2 == 0 ? -0.5f : 0.5f; });
+        b.link (Src::Hit, "cutoff", 0.f, 0.18f);
+        b.link (Src::Wheel, "speed", 0.f, 0.3f);
+        b.fx (0, chimera::FXChorus, { { "mix", 0.2f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.4f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.22f } });
+        b.set ("sendA", 0.3f);
+        b.set ("master", -0.9f); } },
+    { "string swarm", "pluck", [] (Builder& b) {        // every hit is a breath of noise into a comb tuned to the node: plucked strings
+        b.set ("nodes", 16); b.set ("trig", 1); b.set ("trigSync", 14); b.set ("ring", 0.52f); b.set ("shape", 0.4f); b.set ("speed", 0.6f);
+        b.set ("chaos", 0.32f); b.set ("snap", 2); b.set ("scaleType", 7); b.set ("spread", 0.55f); b.set ("position", 0.f);
+        b.set ("noise", 1.f); b.set ("fmode", 4); b.set ("fmodel", 2); b.set ("keytrack", 1.f); b.set ("fquant", 1);
+        b.set ("cutoff", std::log (261.63f / 20.f) / std::log (1000.f)); b.set ("res", 0.95f);
+        b.set ("att", 0.f); b.set ("dec", 0.12f); b.set ("sus", 0.f); b.set ("rel", 0.6f); b.set ("fold", 0.f); b.set ("net", 0.f); b.set ("fm", 0.f);
+        b.link (Src::NodeRnd, "res", -0.04f, 0.04f);
+        b.link (Src::Wheel, "res", 0.f, 0.05f);
+        b.link (Src::Field, "level", -0.3f, 0.f);
+        b.fx (0, chimera::FXStereo, { { "width", 1.4f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.25f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.35f } });
+        b.set ("sendA", 0.22f);
+        b.set ("master", 1.7f); } },
+    { "vowel choir", "pad", [] (Builder& b) {           // saws through the formant filter, every node drifting between vowels
+        b.set ("nodes", 24); b.set ("position", 3.f); b.set ("fmode", 5); b.set ("cutoff", 0.3f); b.set ("res", 0.6f); b.set ("keytrack", 0.3f);
+        b.set ("spread", 0.3f); b.set ("snap", 1); b.set ("speed", 0.18f); b.set ("chaos", 0.35f); b.set ("att", 0.55f); b.set ("dec", 0.5f);
+        b.set ("sus", 0.8f); b.set ("rel", 0.65f); b.set ("detune", 0.15f); b.set ("noise", 0.12f); b.set ("fold", 0.f); b.set ("net", 0.1f);
+        b.set ("driftRate", 0.3f); b.set ("driftSmooth", 1.f);
+        b.link (Src::Drift, "cutoff", -0.22f, 0.22f);
+        b.link (Src::Wheel, "cutoff", 0.f, 0.3f);
+        b.link (Src::Field, "level", -0.2f, 0.f);
+        b.fx (0, chimera::FXChorus, { { "mix", 0.3f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.35f }, { "size", 0.7f } });
+        b.set ("master", 3.1f); } },
+    { "doppler road", "atmosphere", [] (Builder& b) {   // nodes swinging past the Observer, bending as they come and go
+        b.set ("nodes", 10); b.set ("path", 3); b.set ("speed", 0.55f); b.set ("chaos", 0.1f); b.set ("doppler", 0.75f); b.set ("obsX", 0.5f);
+        b.set ("obsY", 0.5f); b.set ("reach", 0.5f); b.set ("focus", 0.6f); b.set ("position", 12.f); b.set ("cutoff", 0.55f); b.set ("res", 0.25f);
+        b.set ("spread", 0.f); b.set ("width", 1.f); b.set ("att", 0.4f); b.set ("sus", 0.8f); b.set ("rel", 0.6f); b.set ("detune", 0.1f);
+        b.link (Src::Field, "cutoff", 0.f, 0.2f);
+        b.link (Src::Wheel, "doppler", 0.f, 0.25f);
+        b.fx (0, chimera::FXTape, { { "mix", 1.f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.3f } });
+        b.set ("master", -12.1f); } },
+    { "gravity well", "texture", [] (Builder& b) {      // an lfo breathes the Observer's pull in and out; the nodes keep their distance
+        b.set ("nodes", 40); b.set ("speed", 0.35f); b.set ("chaos", 0.3f); b.set ("repel", 0.35f); b.set ("position", 15.f);
+        b.set ("spread", 0.35f); b.set ("snap", 1); b.set ("fold", 0.1f); b.set ("cutoff", 0.6f); b.set ("focus", 0.5f); b.set ("att", 0.5f);
+        b.set ("rel", 0.7f); b.set ("l1rate", 0.25f);
+        b.link (Src::Lfo1, "gravity", -0.3f, 0.45f);
+        b.link (Src::Field, "fold", 0.f, 0.3f);
+        b.link (Src::Field, "position", 0.f, 0.08f);
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.4f } });
+        b.fx (A0, chimera::FXKorale);
+        b.set ("sendA", 0.2f);
+        b.set ("master", -5.2f); } },
+    { "stop motion", "sequence", [] (Builder& b) {      // the swarm moves in stop-frames: the ring is crossed in bursts
+        b.set ("nodes", 24); b.set ("trig", 1); b.set ("ring", 0.5f); b.set ("strobe", 0.42f); b.set ("path", 4); b.set ("speed", 0.65f);
+        b.set ("chaos", 0.45f); b.set ("snap", 2); b.set ("scaleType", 8); b.set ("spread", 0.6f); b.set ("position", 7.f); b.set ("cutoff", 0.6f);
+        b.set ("res", 0.3f); b.set ("fmodel", 2); b.set ("att", 0.05f); b.set ("dec", 0.38f); b.set ("sus", 0.f); b.set ("rel", 0.3f);
+        b.link (Src::Hit, "cutoff", 0.f, 0.2f);
+        b.link (Src::Wheel, "strobe", 0.f, -0.3f);
+        b.fx (0, chimera::FXDrive, { { "amt", 0.2f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.3f } });
+        b.set ("sendA", 0.25f);
+        b.set ("master", 2.5f); } },
+    { "step garden", "pad", [] (Builder& b) {           // the sequencer walks every node through the wavetable, a step apart
+        b.set ("nodes", 16); b.set ("position", 9.f); b.set ("spread", 0.25f); b.set ("snap", 1); b.set ("speed", 0.2f); b.set ("chaos", 0.3f);
+        b.set ("att", 0.35f); b.set ("sus", 0.85f); b.set ("rel", 0.6f); b.set ("cutoff", 0.58f); b.set ("res", 0.3f);
+        b.set ("seqSync", 1); b.set ("seqDiv", 10); b.set ("seqGlide", 0.35f); b.set ("seqShift", 3);
+        b.seq ({ 0.8f, -0.4f, 0.2f, -0.9f, 0.5f, 0.f, -0.3f, 0.9f });
+        b.link (Src::NodeSeq, "position", -0.1f, 0.1f);
+        b.link (Src::Seq, "cutoff", -0.08f, 0.08f);
+        b.link (Src::Wheel, "position", 0.f, 0.15f);
+        b.fx (0, chimera::FXChorus, { { "mix", 0.25f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.3f } });
+        b.set ("master", -4.4f); } },
+    { "self listener", "texture", [] (Builder& b) {     // the follower hears the swarm: louder, it darkens and hurries
+        b.set ("nodes", 32); b.set ("position", 5.f); b.set ("speed", 0.3f); b.set ("chaos", 0.4f); b.set ("net", 0.35f); b.set ("netMode", 2);
+        b.set ("cutoff", 0.7f); b.set ("res", 0.35f); b.set ("att", 0.3f); b.set ("rel", 0.5f); b.set ("folAtt", 0.3f); b.set ("folRel", 0.55f);
+        b.set ("folGain", 12.f);
+        b.link (Src::Follow, "cutoff", 0.f, -0.3f);
+        b.link (Src::Follow, "speed", 0.f, 0.35f);
+        b.link (Src::Field, "net", 0.f, 0.3f);
+        b.fx (0, chimera::FXComp);
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.3f } });
+        b.set ("master", -0.1f); } },
 };
 } // namespace
 
@@ -441,6 +567,8 @@ void MajonezProcessor::initSound()
         params[(size_t) i]->setValueNotifyingHost (params[(size_t) i]->convertTo0to1 (v));
     }
     links.clear();
+    for (auto& ln : lanes) ln = NodeLane();
+    seqSteps = defaultSeq();
     linksChanged();
     engine.syncSlots();
 }

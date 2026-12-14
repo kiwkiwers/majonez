@@ -41,12 +41,16 @@ void LinkSet::prepare() noexcept
 {
     nNode = nVoice = nGlobal = 0;
     nodeSourced = false;
+    uses.fill (false);
+    anyLane = false;
+    for (int t = 0; t < kNodeTargets; ++t) { laneOn[(size_t) t] = ! lanes[(size_t) t].isFlat(); anyLane = anyLane || laneOn[(size_t) t]; }
     for (int i = 0; i < count; ++i)
     {
         const auto& l = links[(size_t) i];
         if (l.bypass) continue;
         const Scope sc = targetScope (l.target);
         if (! canLink (l.src, sc)) continue;
+        uses[(size_t) l.src] = true;
         switch (sc)
         {
             case Scope::Node:   nodeLinks[(size_t) nNode++] = (int8_t) i; if (srcKind (l.src) == SrcKind::Node) nodeSourced = true; break;
