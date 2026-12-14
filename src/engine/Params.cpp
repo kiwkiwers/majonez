@@ -1,4 +1,5 @@
 #include "Params.h"
+#include "Wavetable.h"
 #include <map>
 
 namespace mz
@@ -119,8 +120,10 @@ std::vector<ParamInfo> build()
     b.c ("trigSync", "trigger sync", "trigger", sync, 0,
          "trigger sync: a node that crosses the ring waits for the next step of the song\xe2\x80\x99s grid, so the swarm plays in time (free: the moment it crosses)");
 
-    b.f ("position", "position", "timbre", 0.f, 17.f, 3.4f, Scope::Node, [] (float v) { return waveNames()[juce::jlimit (0, 17, juce::roundToInt (v))]; },
-         "position: where in the 18-shape wavetable each node reads");
+    b.c ("table", "table", "timbre", Wavetables::names(), 0,
+         "table: which wavetable the nodes read. classic is the first majonez's 18 shapes; the others morph smoothly through 32 frames; your own is one you load or drop on the window");
+    b.f ("position", "position", "timbre", 0.f, 17.f, 3.4f, Scope::Node, [] (float v) { return juce::String (juce::roundToInt (v / 17.f * 100.f)) + "%"; },
+         "position: where in the table each node reads (all the way left, the first frame; right, the last)");
     b.c ("snap", "snap", "pitch", { "free", "harmonic", "scale" }, 1,
          "snap: free lets the nodes drift anywhere; harmonic keeps them on octaves and fifths; scale keeps them on the scale");
     b.f ("spread", "spread", "pitch", 0.f, 1.f, 0.32f, Scope::Node, pct,

@@ -25,6 +25,7 @@ float parseTyped (int p, const juce::String& t)
     {
         const auto& names = p == P::Position ? waveNames() : d.choices;
         for (int i = 0; i < names.size(); ++i) if (names[i].equalsIgnoreCase (t)) return (float) i;
+        if (p == P::Position && t.contains ("%")) return t.retainCharacters ("0123456789.").getFloatValue() / 100.f * 17.f;
     }
     float v = t.retainCharacters ("-0123456789.").getFloatValue();
     const bool ms = t.containsIgnoreCase ("ms"), khz = t.containsIgnoreCase ("k");
@@ -43,6 +44,33 @@ float parseTyped (int p, const juce::String& t)
     if (d.kind == PKind::Float && d.max <= 1.f && d.min >= -1.f && (t.contains ("%") || std::abs (v) > 1.f)) return v * 0.01f;
     return v;
 }
+}
+
+// ---------------------------------------------------------------- colours
+juce::Colour UiHost::nodeColour (int vi, int i) const
+{
+    const auto& v = view();
+    const auto& vv = v.voices[(size_t) juce::jlimit (0, kMaxVoices - 1, vi)];
+    const int n = juce::jlimit (0, kMaxNodes - 1, i);
+    switch (colourMode())
+    {
+        case 1: return voiceColour (vi);
+        case 2: return heatColour (0.15f + 0.85f * vv.w[(size_t) n]);
+        default: return noteColour ((int) std::lround ((float) std::max (0, vv.note) + vv.pitch[(size_t) n]));
+    }
+}
+
+juce::Colour UiHost::keyColour (int note) const
+{
+    const int mode = colourMode();
+    if (mode == 2) return C::amber;
+    if (mode == 1)
+    {
+        const auto& v = view();
+        for (int vi = 0; vi < kMaxVoices; ++vi) if (v.voices[(size_t) vi].note == note && ! v.voices[(size_t) vi].released) return voiceColour (vi);
+        return voiceColour (0);
+    }
+    return noteColour (note);
 }
 
 // ---------------------------------------------------------------- knob
@@ -77,6 +105,8 @@ juce::String Knob::valueText() const
     auto& pr = host.proc();
     if (param < P::NumSynth)
     {
+        if (param == P::Position) return pr.frameName (pr.norm (P::Position));
+        if (param == P::Table && (int) pr.value (P::Table) == Wavetables::userIndex()) return pr.userTable != nullptr ? pr.userTable->name : juce::String ("your own (none)");
         if (param == P::Speed && pr.value (P::SpeedSync) > 0.5f) return syncNames()[(int) pr.value (P::SpeedSync) - 1];
         if (param == P::Spin && pr.value (P::SpinSync) > 0.5f) return (pr.value (P::Spin) < 0.f ? "-" : "+") + syncNames()[(int) pr.value (P::SpinSync) - 1];
         return synthParam (param).format (pr.value (param));
@@ -90,7 +120,23 @@ void Knob::tick()
     const float n = normNow();
     float sig = flash + (hot ? 1.f : 0.f) + (float) host.selectedSource() * 0.01f;
     const bool live = hasLinks();
-    if (n != lastNorm || sig != lastSig || live)
+    bool animating = false;
+    if (bar)
+    {
+        // a jump (a preset, A / B, undo) slides over to the new value; your own hand moves it at once
+        if (shownN < 0.f || dragging || isChoice()) shownN = n;
+        else if (std::abs (n - shownN) > 0.0015f) { shownN += (n - shownN) * 0.14f; animating = true; }
+        else shownN = n;
+        int links = 0;
+        for (const auto& l : host.proc().links) if (l.target == param) ++links;
+        if (links > linksSeen) linkGrowAt = host.now();
+        linksSeen = links;
+        animating = animating || host.now() - linkGrowAt < 0.3;
+        const int hs = host.hoverSource();
+        if (hs != lastHover) { lastHover = hs; animating = true; }
+        if (! live && param < P::NumSynth && nodeTargetOf (param) >= 0 && ! host.proc().lanes[(size_t) nodeTargetOf (param)].isFlat()) animating = true;
+    }
+    if (n != lastNorm || sig != lastSig || live || animating)
     {
         lastNorm = n; lastSig = sig;
         repaint();
@@ -98,8 +144,170 @@ void Knob::tick()
     if (flash > 0.f) flash = std::max (0.f, flash - 0.06f);
 }
 
+bool Knob::isChoice() const
+{
+    return param < P::NumSynth && (synthParam (param).kind == PKind::Choice || synthParam (param).kind == PKind::Bool);
+}
+
+void Knob::choiceMenu()
+{
+    auto& pr = host.proc();
+    const auto& d = synthParam (param);
+    if (d.kind == PKind::Bool) { pr.setValue (param, pr.value (param) > 0.5f ? 0.f : 1.f); return; }
+    juce::PopupMenu m;
+    m.addSectionHeader (label);
+    const int now = (int) pr.value (param);
+    for (int i = 0; i < d.choices.size(); ++i)
+    {
+        juce::String name = d.choices[i];
+        if (param == P::Table && i == Wavetables::userIndex() && pr.userTable != nullptr) name += ": " + pr.userTable->name;
+        m.addItem (1 + i, name, true, i == now);
+    }
+    if (param == P::Table) { m.addSeparator(); m.addItem (1000, juce::String (juce::CharPointer_UTF8 ("load a sound or a wavetable\xe2\x80\xa6"))); }
+    const int p = param;
+    juce::Component::SafePointer<Knob> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe, p] (int r) {
+        if (safe == nullptr || r == 0) return;
+        if (r == 1000) { if (safe->onLoad) safe->onLoad(); return; }
+        safe->host.proc().setValue (p, (float) (r - 1));
+        safe->repaint();
+    });
+}
+
+void Knob::paintBar (juce::Graphics& g)
+{
+    auto& pr = host.proc();
+    const auto& v = host.view();
+    const float W = (float) getWidth();
+    const float n = shownN < 0.f ? normNow() : shownN;
+    const int hs = host.hoverSource(), sel = host.selectedSource();
+    const double now = host.now();
+    // what moves it
+    std::vector<const Link*> mine;
+    for (const auto& l : pr.links) if (l.target == param) mine.push_back (&l);
+    bool lit = false;
+    for (auto* l : mine) lit = lit || (hs >= 0 && l->src == hs);
+    const auto box = getLocalBounds().toFloat().reduced (0.5f);
+    if (lit || hot || flash > 0.01f)
+    {
+        const juce::Colour c = hot || flash > 0.01f ? C::cream : srcColour (hs);
+        g.setColour (withA (c, 0.06f)); g.fillRoundedRectangle (box, 8.f);
+        g.setColour (withA (c, hot ? 0.9f : (lit ? 0.85f : flash))); g.drawRoundedRectangle (box, 8.f, 1.f);
+    }
+    else if (sel >= 0 && canLink (sel, targetScope (param)) && pr.findLink (sel, param) < 0)
+    {
+        // the open source could move this one: a dashed outline in its colour
+        juce::Path p; p.addRoundedRectangle (box, 8.f);
+        juce::Path d; const float dashes[] = { 3.f, 4.f };
+        juce::PathStrokeType (1.f).createDashedStroke (d, p, dashes, 2);
+        g.setColour (withA (srcColour (sel), 0.3f + 0.15f * std::sin ((float) now * 5.f))); g.fillPath (d);
+    }
+    else if (hover)
+    {
+        g.setColour (withA (C::sub, 0.05f)); g.fillRoundedRectangle (box, 8.f);
+    }
+    // the label, the sources' names, the value
+    const float x0 = 6.f, x1 = W - 6.f, tw = x1 - x0;
+    const juce::String val = valueText();
+    g.setFont (mono (11.f, 400));
+    const float vw = juce::GlyphArrangement::getStringWidth (mono (11.f, 400), val);
+    g.setColour (C::cream);
+    g.drawText (val, juce::Rectangle<float> (x1 - vw - 2.f, 3.f, vw + 2.f, 14.f), juce::Justification::centredRight, false);
+    g.setFont (sans (11.f, 400));
+    g.setColour (C::sub);
+    const float lw = juce::GlyphArrangement::getStringWidth (sans (11.f, 400), label);
+    g.drawText (label, juce::Rectangle<float> (x0, 3.f, lw + 2.f, 14.f), juce::Justification::centredLeft, false);
+    {
+        float tx = x0 + lw + 6.f;
+        g.setFont (sans (10.f, 400));
+        for (auto* l : mine)
+        {
+            const juce::String t = juce::String (juce::CharPointer_UTF8 ("\xe2\x86\x90 ")) + srcLabel (l->src);
+            const float w = juce::GlyphArrangement::getStringWidth (sans (10.f, 400), t);
+            if (tx + w > x1 - vw - 8.f) break;
+            const auto c = srcColour (l->src);
+            g.setColour (hs >= 0 && hs != l->src ? withA (C::quiet, 0.8f) : (l->bypass ? withA (c, 0.4f) : c));
+            g.drawText (t, juce::Rectangle<float> (tx, 3.5f, w + 2.f, 14.f), juce::Justification::centredLeft, false);
+            tx += w + 6.f;
+        }
+    }
+    auto X = [&] (float u) { return x0 + clamp01 (u) * tw; };
+    const float ty = 20.f;
+    const juce::Colour hue = accent;
+    if (isChoice())
+    {
+        // one segment per choice; the one chosen in the section's colour
+        const auto& d = synthParam (param);
+        const int count = d.kind == PKind::Bool ? 2 : std::max (1, d.choices.size());
+        const int cur = (int) std::lround (pr.value (param));
+        const float gap = count > 12 ? 1.f : 2.f, sw = (tw - gap * (float) (count - 1)) / (float) count;
+        for (int i = 0; i < count; ++i)
+        {
+            const bool on = i == cur;
+            g.setColour (on ? hue : C::track);
+            g.fillRoundedRectangle (x0 + (float) i * (sw + gap), ty + (on ? 2.f : 3.5f), sw, on ? 6.f : 3.f, 1.5f);
+        }
+    }
+    else
+    {
+        g.setColour (C::track); g.fillRoundedRectangle (x0, ty + 4.f, tw, 2.f, 1.f);
+        // each source's band: from where it can take the value to where it can bring it (stacked)
+        const float grow = (float) juce::jlimit (0.0, 1.0, (now - linkGrowAt) / 0.22);
+        const float growE = 1.f - (1.f - grow) * (1.f - grow) * (1.f - grow);
+        int k = 0;
+        for (auto* l : mine)
+        {
+            const float a = X (n + l->lo), b = X (n + l->hi);
+            const float lo = std::min (a, b), w = std::abs (b - a) * (k == (int) mine.size() - 1 ? growE : 1.f);
+            const auto c = srcColour (l->src);
+            const bool dimmed = hs >= 0 && hs != l->src;
+            g.setColour (withA (c, l->bypass ? 0.15f : (dimmed ? 0.2f : (hs == l->src ? 0.8f : 0.45f))));
+            g.fillRoundedRectangle (lo, ty + 3.f + (float) k * 3.f - (k > 0 ? 6.f : 0.f) - (k > 0 ? 0.f : 0.f), std::max (2.f, w), 3.f, 1.5f);
+            if (++k >= 3) break;
+        }
+        // the value: filled from the start (or the middle, for both ways)
+        const bool bip = param < P::NumSynth && synthParam (param).bipolar;
+        const float xa = bip ? X (0.5f) : x0, xb = X (n);
+        g.setColour (hue); g.fillRoundedRectangle (std::min (xa, xb), ty + 4.f, std::max (1.f, std::abs (xb - xa)), 2.f, 1.f);
+        g.fillRoundedRectangle (xb - 1.f, ty, 2.f, 10.f, 1.f);
+        // where the sources have it now (not per node: the ticks show those)
+        float nowV = n; bool moving = false; juce::Colour nc = hue;
+        for (auto* l : mine)
+        {
+            if (l->bypass || srcKind (l->src) == SrcKind::Node) continue;
+            if (! moving) nc = srcColour (l->src);
+            nowV += l->apply (host.sourceValue (l->slot()));
+            moving = true;
+        }
+        if (moving)
+        {
+            const float xn = X (nowV);
+            g.setColour (withA (nc, 0.25f)); g.fillEllipse (xn - 6.f, ty - 1.f, 12.f, 12.f);
+            g.setColour (nc); g.fillEllipse (xn - 3.f, ty + 2.f, 6.f, 6.f);
+        }
+    }
+    // a tick per node, in its colour: what each node has right now
+    const int nt = param < P::NumSynth ? nodeTargetOf (param) : -1;
+    if (nt >= 0 && v.newest >= 0)
+    {
+        bool perNode = ! pr.lanes[(size_t) nt].isFlat();
+        for (auto* l : mine) perNode = perNode || (srcKind (l->src) == SrcKind::Node && ! l->bypass);
+        if (perNode)
+        {
+            const auto& vv = v.voices[(size_t) v.newest];
+            for (int i = 0; i < vv.nodes; ++i)
+            {
+                const float x = X (v.lanes[(size_t) nt][(size_t) i]);
+                g.setColour (withA (host.nodeColour (v.newest, i), 0.45f + 0.55f * vv.w[(size_t) i]));
+                g.fillRect (x - 1.f, ty + 12.f, 2.f, 5.f);
+            }
+        }
+    }
+}
+
 void Knob::paint (juce::Graphics& g)
 {
+    if (bar) { paintBar (g); return; }
     const auto& Pl = pal();
     auto& pr = host.proc();
     const auto ka = knobArea();
@@ -203,15 +411,18 @@ void Knob::mouseEnter (const juce::MouseEvent&)
     if (cc >= 0) h += "  (MIDI CC " + juce::String (cc) + ")";
     if (host.selectedSource() >= 0 && canLink (host.selectedSource(), targetScope (param)))
         h = juce::String ("drag to set how far ") + srcLabel (host.selectedSource()) + " moves " + label + ". shift: finer, alt: the other end";
-    host.showHelp (h);
+    if (bar) { host.showHelpIn (h, accent); repaint(); }
+    else host.showHelp (h);
 }
-void Knob::mouseExit (const juce::MouseEvent&) { hover = false; }
+void Knob::mouseExit (const juce::MouseEvent&) { hover = false; if (bar) repaint(); }
 
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
     if (onTouch) onTouch (param);
     if (e.mods.isPopupMenu()) { menu(); return; }
     dragStart = (float) e.getScreenY();
+    dragStartX = (float) e.getScreenX();
+    moved = false;
     const int sel = host.selectedSource();
     auto& pr = host.proc();
     modDrag = sel >= 0 && canLink (sel, targetScope (param));
@@ -228,8 +439,11 @@ void Knob::mouseDown (const juce::MouseEvent& e)
 
 void Knob::mouseDrag (const juce::MouseEvent& e)
 {
-    const float dy = dragStart - (float) e.getScreenY();
-    const float sens = e.mods.isShiftDown() ? 0.0012f : 0.0055f;
+    if (e.getDistanceFromDragStart() > 2) moved = true;
+    // a bar: sideways (or up and down), across its width for the whole range
+    const float dy = bar ? ((float) e.getScreenX() - dragStartX) + (dragStart - (float) e.getScreenY()) : dragStart - (float) e.getScreenY();
+    const float sens = bar ? (e.mods.isShiftDown() ? 0.2f : 1.f) / std::max (60.f, (float) getWidth() - 12.f)
+                           : (e.mods.isShiftDown() ? 0.0012f : 0.0055f);
     auto& pr = host.proc();
     if (modDrag)
     {
@@ -257,10 +471,13 @@ void Knob::mouseDrag (const juce::MouseEvent& e)
     repaint();
 }
 
-void Knob::mouseUp (const juce::MouseEvent&)
+void Knob::mouseUp (const juce::MouseEvent& e)
 {
     if (dragging) if (auto* prm = host.proc().param (param)) prm->endChangeGesture();
+    const bool click = dragging && ! moved && ! e.mods.isPopupMenu();
     dragging = false; modDrag = false; modLink = -1;
+    // a click on a choice (in a bar) opens its choices; on a switch, flips it
+    if (bar && click && isChoice()) choiceMenu();
 }
 
 void Knob::mouseDoubleClick (const juce::MouseEvent&)

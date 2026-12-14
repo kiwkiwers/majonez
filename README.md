@@ -4,14 +4,18 @@ A swarm synthesizer (VST3, Windows), for personal use. Every note you play is a 
 Boundary; an Observer you drag around decides which nodes the field reaches. Each node is a wavetable oscillator with
 its own fm, network coupling, fold and filter.
 
-- **Sound**: 18-shape band-limited wavetable, fm, network (fm / ring / drive between neighbours), an anti-aliased
-  folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
+- **Wavetables**: 14 tables, band-limited per octave. *classic* is the first majonez's 18 shapes (unchanged);
+  *basic, pulse width, hard sync, vowels, brightness, odd / even, organ, fm, fold, glass, digital, spectra* and
+  *harmonics* morph smoothly through 32 frames each (hard sync through 128). Or load your own (the timbre section's
+  load button, or drop a file anywhere on the window): a Serum wavetable, any file of 2048-sample frames, a single
+  cycle, or any sound at all (majonez finds its pitch and slices up to 32 cycles, lined up, out of it; a sound without
+  a pitch is cut into looped windows). Your table is kept with the sound: in the session and in presets you save.
+- **Sound**: fm, network (fm / ring / drive between neighbours), an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
   [sst-filters](https://github.com/surge-synthesizer/sst-filters)), comb and formant, with noise, key tracking and
   cutoff steps (notes or the scale). An anchor oscillator, impact, tempo sync, seed lock.
 - **Each node its own**: tune (in semitones, on the scale if you like), detune, doppler (pitch bends as a node moves to
   or from the Observer), level and pan, plus width for the swarm.
-- **The node lane** (the nodes page, or under the field in the compact layout): any per-node control across all 48
-  nodes. Draw what each node adds (a ramp, a scatter, one node pulled away; on tune, a chord from one key), or how
+- **The node lane** (under the field): any per-node control across all 48 nodes, each bar in its node's colour. Draw what each node adds (a ramp, a scatter, one node pulled away; on tune, a chord from one key), or how
   much of the knob's modulation reaches each node.
 - **Motion**: paths (orbit, figure 8, spiral, swing, wander), orbit direction, scatter, gravity towards the Observer,
   repel, strobe (stop-frame motion). The trigger ring can wait for the song's grid (1/8, 1/16, triplets, dotted);
@@ -22,9 +26,19 @@ its own fm, network coupling, fold and filter.
   knob.
 - **Effects**: a main chain of six and two sends of three, from świeżo: ambient reverb,
   springs, tape, chorus, stereo tool, IR loader, compressor (clean or butter), drive, delay, BAGNO, PRZYJĄŁEM ODBIÓR,
-  JURAND KOSMOS ECHO, GOŃ, KORALE, and rain (from deszcz).
-- Two layouts (settings): full, or compact like Nodes (seven main controls, each opening its own row).
-- MPE, poly / mono / legato with glide, 46 presets, undo / redo, A / B, MIDI learn, quality setting.
+  JURAND KOSMOS ECHO, GOŃ, KORALE, WYMIAR D (after the Dimension D), a four-band EQ, lo-fi (sample rate, bits,
+  glitter), a ring modulator (its carrier can follow the note) and a glitch pitch shifter, and rain (from deszcz).
+- **One calm screen**: the field is the big thing, the node lane under it; seven sections on the right (voices,
+  timbre, filter, envelope, field, motion, trigger), one line each with its main value, one open at a time with its
+  picture and its values as bars. The sources live in a row under them, moving; the keys under that; one line at the
+  bottom says what you are pointing at.
+- **Colour says what things are**: a node's hue is the note it plays (on the circle of fifths, so a chord's notes sit
+  close and a clash stands apart), or its voice, or its level ("colour by" on the field); its brightness is how much
+  you hear it; white is a hit. Every control wears its section's colour; a source's colour shows on everything it moves
+  (a band on the bar from where it can take it to where it can bring it, a dot where it is now, a tick per node), and
+  pointing at a source lights up all it moves. The keys you hold wear their notes' colours, and a node under the pointer
+  shows its card (its note and cents, how much the Observer hears it, its cutoff and its frame).
+- MPE, poly / mono / legato with glide, 56 presets, undo / redo, A / B, MIDI learn, quality setting.
 
 ## Building
 

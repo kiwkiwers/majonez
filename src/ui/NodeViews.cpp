@@ -247,6 +247,26 @@ int LaneEditor::nodes() const { return juce::jlimit (1, kMaxNodes, (int) host.pr
 
 void LaneEditor::resized()
 {
+    if (slim)
+    {
+        // one line: the target, values / depth, the chord and the tools on the right; the bars under it
+        const int hh = 18;
+        int x = 34;
+        targetMenu->setFontSize (10.5f);
+        targetMenu->setBounds (x, 0, std::max (70, targetMenu->idealWidth()), hh); x += std::max (70, targetMenu->idealWidth()) + 8;
+        offsetP->setFontSize (10.f); depthP->setFontSize (10.f);
+        offsetP->setBounds (x, 0, offsetP->idealWidth(), hh); x += offsetP->idealWidth() + 3;
+        depthP->setBounds (x, 0, depthP->idealWidth(), hh);
+        int tw = chordMenu->idealWidth() + 3;
+        for (auto* t : tools) { t->setFontSize (10.f); tw += t->idealWidth() + 3; }
+        int tx = getWidth() - tw;
+        chordMenu->setFontSize (10.f);
+        chordMenu->setBounds (tx, 0, chordMenu->idealWidth(), hh); tx += chordMenu->idealWidth() + 3;
+        for (auto* t : tools) { t->setBounds (tx, 0, t->idealWidth(), hh); tx += t->idealWidth() + 3; }
+        plot = juce::Rectangle<float> (0.f, 24.f, (float) getWidth(), (float) getHeight() - 24.f);
+        chordMenu->setVisible (isTune() && layer == 0);
+        return;
+    }
     const int top = 0;
     int x = wide ? 120 : 108;
     targetMenu->setBounds (x, top, std::max (92, targetMenu->idealWidth()), 22);
@@ -267,8 +287,18 @@ void LaneEditor::resized()
 
 float LaneEditor::nodeX (int i) const { return plot.getX() + ((float) i + 0.5f) * plot.getWidth() / (float) kMaxNodes; }
 int LaneEditor::nodeAt (float x) const { return juce::jlimit (0, kMaxNodes - 1, (int) ((x - plot.getX()) / plot.getWidth() * (float) kMaxNodes)); }
-float LaneEditor::yOf (float v) const { return plot.getBottom() - 4.f - clamp01 (v) * (plot.getHeight() - 8.f); }
-float LaneEditor::vOf (float y) const { return clamp01 ((plot.getBottom() - 4.f - y) / (plot.getHeight() - 8.f)); }
+// (the slim lane, on tune: an octave either side of the knob, so a chord is tall enough to see and draw)
+float LaneEditor::yOf (float v) const
+{
+    if (slim && isTune() && layer == 0) v = 0.5f + (v - host.proc().norm (param())) * 2.f;
+    return plot.getBottom() - 4.f - clamp01 (v) * (plot.getHeight() - 8.f);
+}
+float LaneEditor::vOf (float y) const
+{
+    const float u = clamp01 ((plot.getBottom() - 4.f - y) / (plot.getHeight() - 8.f));
+    if (slim && isTune() && layer == 0) return clamp01 (host.proc().norm (param()) + (u - 0.5f) * 0.5f);
+    return u;
+}
 
 void LaneEditor::setNode (int i, float v, bool snap)
 {
@@ -355,8 +385,52 @@ void LaneEditor::tick()
     repaint();
 }
 
+void LaneEditor::paintSlim (juce::Graphics& g)
+{
+    auto& pr = host.proc();
+    g.setFont (sans (11.f, 400)); g.setColour (C::quiet);
+    g.drawText ("lane", juce::Rectangle<float> (0.f, 0.f, 32.f, 18.f), juce::Justification::centredLeft, false);
+    const int n = nodes();
+    const auto& ln = pr.lanes[(size_t) tgt];
+    const float bw = plot.getWidth() / (float) kMaxNodes;
+    // octaves (tune) or quarters, very faint
+    if (isTune() && layer == 0)
+        for (int st : { -12, -7, -5, 5, 7, 12 }) { g.setColour (withA (C::sub, std::abs (st) == 12 ? 0.1f : 0.04f)); g.fillRect (plot.getX(), yOf (pr.norm (param()) + (float) st / 48.f), plot.getWidth(), 1.f); }
+    const float base = layer == 1 ? 1.f : pr.norm (param());
+    const float yb = yOf (base);
+    g.setColour (withA (layer == 1 ? C::sub : C::gold, 0.45f)); g.fillRect (plot.getX(), yb - 0.5f, plot.getWidth(), 1.f);
+    const auto& v = host.view();
+    const VoiceView* vv = v.newest >= 0 ? &v.voices[(size_t) v.newest] : nullptr;
+    const double t = host.now();
+    for (int i = 0; i < kMaxNodes; ++i)
+    {
+        const bool on = i < n;
+        const float x = plot.getX() + (float) i * bw;
+        const float val = layer == 1 ? ln.depth[(size_t) i] : clamp01 (base + ln.offset[(size_t) i]);
+        const float y = yOf (val), y0 = layer == 1 ? yOf (0.f) : yb;
+        // the node's colour (its note, its voice or its level), dim past the node count
+        juce::Colour c = C::dim;
+        if (vv != nullptr && i < vv->nodes) c = host.nodeColour (v.newest, i);
+        else if (on) c = mixC (C::dim, C::sub, 0.4f);
+        if (! on) c = mixC (c, C::win, 0.75f);
+        if (vv != nullptr && i < vv->nodes) c = mixC (c, juce::Colours::white, 0.8f * clamp01 (vv->hit[(size_t) i] - 0.2f));
+        if (i == hoverNode) c = mixC (c, juce::Colours::white, 0.35f);
+        g.setColour (c);
+        g.fillRoundedRectangle (x + bw * 0.18f, std::min (y, y0) - 1.f, bw * 0.64f, std::max (2.f, std::abs (y - y0) + 2.f), 2.f);
+        // what the node has now
+        if (on && vv != nullptr && layer == 0 && i < vv->nodes)
+        {
+            const float yl = yOf (v.lanes[(size_t) tgt][(size_t) i]);
+            g.setColour (withA (C::amber, 0.9f));
+            g.fillEllipse (x + bw * 0.5f - 2.f, yl - 2.f, 4.f, 4.f);
+        }
+    }
+    juce::ignoreUnused (t);
+}
+
 void LaneEditor::paint (juce::Graphics& g)
 {
+    if (slim) { paintSlim (g); return; }
     const auto& Pl = pal();
     auto& pr = host.proc();
     heading (g, "node lane", 0.f, 15.f);

@@ -197,6 +197,25 @@ void Chip::drawMini (juce::Graphics& g, juce::Rectangle<float> r)
 
 void Chip::paint (juce::Graphics& g)
 {
+    if (slim)
+    {
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        const bool sel = host.selectedSource() == src, lit = hover || sel || host.hoverSource() == src;
+        const juce::Colour col = srcColour (src);
+        g.setColour (lit ? mixC (C::win, col, 0.14f) : withA (C::sub, 0.05f)); g.fillRoundedRectangle (r, 9.f);
+        g.setColour (lit ? col : mixC (C::win, col, 0.35f)); g.drawRoundedRectangle (r, 9.f, 1.f);
+        drawMini (g, { 8.f, (r.getHeight() - 18.f) * 0.5f, 34.f, 18.f });
+        int n = 0;
+        for (const auto& l : host.proc().links) if (l.src == src) ++n;
+        g.setFont (sans (11.5f, 400)); g.setColour (lit ? col : C::cream);
+        g.drawText (srcLabel (src), juce::Rectangle<float> (48.f, n > 0 ? 3.f : 0.f, r.getWidth() - 50.f, n > 0 ? 15.f : r.getHeight()), juce::Justification::centredLeft, true);
+        if (n > 0)
+        {
+            g.setFont (mono (9.5f, 400)); g.setColour (C::quiet);
+            g.drawText (juce::String (n) + (n == 1 ? " link" : " links"), juce::Rectangle<float> (48.f, 17.f, r.getWidth() - 50.f, 12.f), juce::Justification::centredLeft, false);
+        }
+        return;
+    }
     const auto& Pl = pal();
     const auto r = getLocalBounds().toFloat().reduced (0.5f);
     const bool sel = host.selectedSource() == src;
@@ -222,7 +241,8 @@ void Chip::paint (juce::Graphics& g)
 void Chip::mouseEnter (const juce::MouseEvent&)
 {
     hover = true; repaint();
-    host.showHelp (srcHelp (src) + ". drag onto a knob to link it, click to edit its links");
+    host.setHoverSource (src);
+    host.showHelpIn (srcHelp (src) + ". everything it moves lights up in its colour. drag it onto a value to link it, click to edit its links", srcColour (src));
 }
 void Chip::mouseDown (const juce::MouseEvent&) { dragged = false; }
 void Chip::mouseDrag (const juce::MouseEvent& e)
@@ -259,13 +279,37 @@ void ModStrip::showTab (int t)
 {
     tab = t;
     chips.clear();
-    for (int s = kTabFirst[t]; s < kTabFirst[t + 1]; ++s) addAndMakeVisible (chips.add (new Chip (host, s)));
+    for (int s = kTabFirst[t]; s < kTabFirst[t + 1]; ++s) { auto* c = chips.add (new Chip (host, s)); c->slim = slim; addAndMakeVisible (c); }
     for (int i = 0; i < 4; ++i) tabs[i]->setOn (i == t);
+    if (group != nullptr) group->tick();
     resized();
+}
+
+void ModStrip::setSlim (bool b)
+{
+    slim = b;
+    for (auto* t : tabs) t->setVisible (! b);
+    if (b && group == nullptr)
+    {
+        group.reset (new MenuPill (host, [this] { return juce::String (kTabNames[tab]); },
+            [this] (juce::PopupMenu& m) { m.addSectionHeader ("sources"); for (int t = 0; t < 4; ++t) m.addItem (t + 1, kTabNames[t], true, t == tab); },
+            [this] (int r) { showTab (r - 1); }));
+        group->setHelp ("which sources: the swarm's own, shapes (envelopes, lfos, the sequencer), how you play, your controllers");
+        group->setFontSize (10.5f);
+        addAndMakeVisible (*group);
+    }
+    if (group != nullptr) group->setVisible (b);
+    showTab (tab);
 }
 
 void ModStrip::paint (juce::Graphics& g)
 {
+    if (slim)
+    {
+        g.setFont (sans (11.f, 400)); g.setColour (C::quiet);
+        g.drawText ("sources", juce::Rectangle<float> (0.f, 0.f, 60.f, (float) getHeight()), juce::Justification::centredLeft, false);
+        return;
+    }
     panel (g, getLocalBounds().toFloat());
     heading (g, "modulate", 14.f, 12.f);
     const int x0 = chips.isEmpty() ? 160 : chips.getLast()->getRight() + 12;
@@ -276,6 +320,17 @@ void ModStrip::paint (juce::Graphics& g)
 
 void ModStrip::resized()
 {
+    if (slim)
+    {
+        const int gw = 96;
+        if (group != nullptr) group->setBounds (60, (getHeight() - 20) / 2, gw, 20);
+        const int x0 = 60 + gw + 10, avail = getWidth() - x0;
+        const int n = std::max (1, chips.size());
+        const int step = std::min (150, avail / n), cw = step - 6;
+        int x = x0;
+        for (auto* c : chips) { c->setBounds (x, (getHeight() - 34) / 2, cw, 34); x += step; }
+        return;
+    }
     // tabs: two rows of two under the heading
     const int tw[] = { 50, 54, 56, 78 };
     tabs[0]->setBounds (14, 30, tw[0], 18); tabs[1]->setBounds (14 + tw[0] + 3, 30, tw[1], 18);
@@ -399,8 +454,8 @@ void CurveEditor::paint (juce::Graphics& g)
         const float y = r.getBottom() - r.getHeight() * l.curve[(size_t) i];
         if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
     }
-    g.setColour (withA (Pl.gold, 0.15f)); g.strokePath (p, juce::PathStrokeType (5.f));
-    g.setColour (Pl.gold); g.strokePath (p, juce::PathStrokeType (1.8f));
+    g.setColour (withA (srcColour (l.src), 0.15f)); g.strokePath (p, juce::PathStrokeType (5.f));
+    g.setColour (srcColour (l.src)); g.strokePath (p, juce::PathStrokeType (1.8f));
     if (srcKind (l.src) != SrcKind::Node)
     {
         float u = host.sourceValue (l.slot());
@@ -632,10 +687,10 @@ void ModEditor::paint (juce::Graphics& g)
     const auto r = getLocalBounds().toFloat();
     g.setColour (juce::Colours::black.withAlpha (0.3f));
     g.fillRoundedRectangle (r.translated (0.f, 8.f).expanded (4.f), 18.f);
-    g.setColour (Pl.pop); g.fillRoundedRectangle (r, 14.f);
-    g.setColour (withA (Pl.gold, 0.35f)); g.drawRoundedRectangle (r.reduced (0.5f), 14.f, 1.f);
+    const juce::Colour col = src >= 0 ? srcColour (src) : C::sub;
+    g.setColour (C::card); g.fillRoundedRectangle (r, 14.f);
+    g.setColour (withA (col, 0.45f)); g.drawRoundedRectangle (r.reduced (0.5f), 14.f, 1.f);
     if (src < 0) return;
-    const juce::Colour col = srcColour (src);
     g.setColour (col); g.fillEllipse (16.f, 17.f, 10.f, 10.f);
     g.setFont (sans (15.f, 700)); g.setColour (Pl.text);
     g.drawSingleLineText (srcLabel (src), 34, 27);

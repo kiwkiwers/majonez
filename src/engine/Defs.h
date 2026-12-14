@@ -40,7 +40,7 @@ namespace P { enum : int {
     ObsX, ObsY, Reach, Focus,
     Trig, Ring, TrigSync,
     // the sound of each node
-    Position, Snap, Spread, Octave, Fine, Root, ScaleType,
+    Table, Position, Snap, Spread, Octave, Fine, Root, ScaleType,
     Tune, Detune, Doppler, Level, Pan, Width,
     Fm, Ratio, Net, NetMode, Fold, Anchor,
     FMode, FModel, Cutoff, Res, KeyTrack, Noise, FQuant,

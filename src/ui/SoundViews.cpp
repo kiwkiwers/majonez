@@ -41,11 +41,13 @@ float real (int p, float n) { return synthParam (p).fromNorm (n); }
 
 // ---------------------------------------------------------------- the field
 FieldView::FieldView (UiHost& h)
-    : Canvas (h, "the field: each dot is a node. drag the bright Observer; nodes inside its glow get more of every control linked to the field. scroll to change its reach")
+    : Canvas (h, "the field: each dot is a node, in the colour of the note it plays; brighter, the more the Observer hears it. drag the Observer; scroll to change its reach")
 {
     idle.init (7);
     trailNote.fill (-1);
     trailCount.fill (0);
+    for (auto& a : hitAt) a.fill (-9.0);
+    accent = C::gold;
 }
 
 bool FieldView::isInterestedInDragSource (const SourceDetails& d)
@@ -63,7 +65,7 @@ void FieldView::itemDropped (const SourceDetails& d)
     // an lfo walks the Observer round in a circle: y runs a quarter cycle after x
     if (b >= 0 && src >= Src::Lfo1 && src <= Src::Lfo3) { pr.links[(size_t) b].quad = true; pr.linksChanged(); }
     if (a >= 0 || b >= 0) host.selectSource (src);
-    host.showHelp (juce::String (srcLabel (src)) + " now moves the Observer" + (src >= Src::Lfo1 && src <= Src::Lfo3 ? " round in a circle" : ""));
+    host.showHelpIn (juce::String (srcLabel (src)) + " now moves the Observer" + (src >= Src::Lfo1 && src <= Src::Lfo3 ? " round in a circle" : ""), srcColour (src));
 }
 
 void FieldView::setObserver (juce::Point<float> p)
@@ -75,12 +77,22 @@ void FieldView::setObserver (juce::Point<float> p)
 
 void FieldView::mouseDown (const juce::MouseEvent& e)
 {
+    for (int k = 0; k < 3; ++k)
+        if (modeBox[(size_t) k].contains (e.position))
+        {
+            if (onColourMode) onColourMode (k);
+            static const char* say[] = { "colour by note: each node in the colour of the note it plays. neighbours on the circle of fifths look alike, so a chord's notes sit close and a clash stands apart",
+                                         "colour by voice: which key each node belongs to, in the same colour as the key",
+                                         "colour by level: how much you hear each node right now, quiet to loud" };
+            host.showHelpIn (say[k], C::cream);
+            return;
+        }
     auto& pr = host.proc();
     pr.param (P::ObsX)->beginChangeGesture(); pr.param (P::ObsY)->beginChangeGesture();
     grabbing = true;
     setObserver (e.position);
 }
-void FieldView::mouseDrag (const juce::MouseEvent& e) { if (grabbing) setObserver (e.position); }
+void FieldView::mouseDrag (const juce::MouseEvent& e) { if (grabbing) setObserver (e.position); mouse = e.position; }
 void FieldView::mouseUp (const juce::MouseEvent&)
 {
     if (! grabbing) return;
@@ -88,11 +100,53 @@ void FieldView::mouseUp (const juce::MouseEvent&)
     pr.param (P::ObsX)->endChangeGesture(); pr.param (P::ObsY)->endChangeGesture();
     grabbing = false;
 }
+void FieldView::mouseMove (const juce::MouseEvent& e)
+{
+    mouse = e.position;
+    for (int k = 0; k < 3; ++k)
+        if (modeBox[(size_t) k].contains (e.position)) { host.showHelpIn ("colour the nodes by the note they play, the voice (key) they belong to, or how loud they are", C::cream); return; }
+}
+void FieldView::mouseExit (const juce::MouseEvent&) { mouse = { -1.f, -1.f }; }
 void FieldView::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
 {
     auto& pr = host.proc();
     const float d = (w.deltaY != 0.f ? w.deltaY : w.deltaX) > 0.f ? 0.02f : -0.02f;
     pr.setNorm (P::Reach, clamp01 (pr.norm (P::Reach) + d));
+}
+
+void FieldView::findCard()
+{
+    // the node nearest the pointer (newest voice first), within reach of a fingertip
+    const auto& v = host.view();
+    int bv = -1, bn = -1;
+    float best = 14.f * 14.f;
+    if (mouse.x >= 0.f && ! grabbing)
+        for (int vi = 0; vi < kMaxVoices; ++vi)
+        {
+            const auto& vv = v.voices[(size_t) vi];
+            if (vv.note < 0) continue;
+            for (int i = 0; i < vv.nodes; ++i)
+            {
+                const auto p = toPx (vv.x[(size_t) i], vv.y[(size_t) i]);
+                const float d = p.getDistanceSquaredFrom (mouse) - (vi == v.newest ? 20.f : 0.f);
+                if (d < best) { best = d; bv = vi; bn = i; }
+            }
+        }
+    if (bv != cardV || bn != cardN)
+    {
+        if (bv >= 0 && (cardV < 0 || bv != cardV || bn != cardN))
+        {
+            cardAt = host.now();
+            const auto& vv = v.voices[(size_t) bv];
+            const float pitch = (float) vv.note + vv.pitch[(size_t) bn];
+            static const char* nn[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            const int r = (int) std::lround (pitch);
+            host.showHelpIn ("node " + juce::String (bn + 1) + ": its colour is the note it plays (" + nn[(r % 12 + 12) % 12] + juce::String (r / 12 - 1)
+                             + "); the brighter, the more the Observer hears it", host.nodeColour (bv, bn));
+        }
+        cardV = bv; cardN = bn;
+    }
+    if (cardV >= 0) cardNote = v.voices[(size_t) cardV].note;
 }
 
 void FieldView::tick()
@@ -121,27 +175,34 @@ void FieldView::tick()
         st.dt = dt / (float) sub;
         for (int k = 0; k < sub; ++k) { idle.step (st, (int) pr.value (P::Nodes)); st.time += st.dt; }
     }
-    // ripples where nodes cross the ring; trails behind every node
+    // ripples where nodes cross the ring (a hit flashes white, then rings out in the node's colour), when hits
+    // do something: the trigger is on, or the hit source moves something; trails
+    bool hitsShow = pr.value (P::Trig) > 0.5f;
+    for (const auto& l : pr.links) hitsShow = hitsShow || (l.src == Src::Hit && ! l.bypass);
     for (int vi = 0; vi < kMaxVoices; ++vi)
     {
         const auto& vv = v.voices[(size_t) vi];
         if (vv.note < 0) { trailNote[(size_t) vi] = -1; continue; }
-        if (trailNote[(size_t) vi] != vv.note) { trailNote[(size_t) vi] = vv.note; trailCount[(size_t) vi] = 0; lastHit[(size_t) vi].fill (0.f); }
+        if (trailNote[(size_t) vi] != vv.note) { trailNote[(size_t) vi] = vv.note; trailCount[(size_t) vi] = 0; lastHit[(size_t) vi].fill (0.f); hitAt[(size_t) vi].fill (-9.0); }
         const int head = trailCount[(size_t) vi] % 8;
         for (int i = 0; i < vv.nodes; ++i)
         {
             trail[(size_t) vi][(size_t) (head * kMaxNodes + i)] = toPx (vv.x[(size_t) i], vv.y[(size_t) i]);
             const float h = vv.hit[(size_t) i];
-            if (h > 0.8f && lastHit[(size_t) vi][(size_t) i] < 0.5f && ripples.size() < 90)
+            if (h > 0.8f && lastHit[(size_t) vi][(size_t) i] < 0.5f && hitsShow)
             {
-                const auto p = toPx (vv.x[(size_t) i], vv.y[(size_t) i]);
-                ripples.push_back ({ p.x, p.y, t });
+                const auto c = host.nodeColour (vi, i);
+                hitAt[(size_t) vi][(size_t) i] = t;
+                if (ripples.size() < 90) { const auto p = toPx (vv.x[(size_t) i], vv.y[(size_t) i]); ripples.push_back ({ p.x, p.y, t, c }); }
+                if (hits.size() < 400) hits.push_back ({ t, c });
             }
             lastHit[(size_t) vi][(size_t) i] = h;
         }
         ++trailCount[(size_t) vi];
     }
-    ripples.erase (std::remove_if (ripples.begin(), ripples.end(), [t] (const Ripple& r) { return t - r.t > 0.7; }), ripples.end());
+    ripples.erase (std::remove_if (ripples.begin(), ripples.end(), [t] (const Ripple& r) { return t - r.t > 0.45; }), ripples.end());
+    hits.erase (std::remove_if (hits.begin(), hits.end(), [t] (const HitMark& r) { return t - r.t > 4.0; }), hits.end());
+    findCard();
     repaint();
 }
 
@@ -151,8 +212,10 @@ void FieldView::paint (juce::Graphics& g)
     auto& pr = host.proc();
     const auto& v = host.view();
     const float w = (float) getWidth(), h = (float) getHeight(), cx = w * 0.5f, cy = h * 0.5f;
+    const float R = kR();
     const double t = host.now();
-    juce::Path clip; clip.addRoundedRectangle (getLocalBounds().toFloat(), 10.f);
+    const int mode = host.colourMode();
+    juce::Path clip; clip.addRoundedRectangle (getLocalBounds().toFloat(), 16.f);
     g.reduceClipRegion (clip);
     const float sc = g.getInternalContext().getPhysicalPixelScaleFactor();
     if (! bg.isValid() || std::abs (sc - bgScale) > 0.01f || bg.getWidth() != std::max (1, (int) (w * sc)) || bg.getHeight() != std::max (1, (int) (h * sc)))
@@ -161,16 +224,22 @@ void FieldView::paint (juce::Graphics& g)
         bg = juce::Image (juce::Image::ARGB, std::max (1, (int) (w * sc)), std::max (1, (int) (h * sc)), true);
         juce::Graphics q (bg);
         q.addTransform (juce::AffineTransform::scale (sc));
-        juce::ColourGradient gr (Pl.f0, cx, cy, Pl.f2, cx + w * 0.62f, cy, true);
-        gr.addColour (0.55, Pl.f1);
-        q.setGradientFill (gr); q.fillRect (0.f, 0.f, w, h);
-        q.setColour (mute (0.06f));
-        for (float r = 30.f; r < w; r += 30.f) q.drawEllipse (cx - r, cy - r, r * 2.f, r * 2.f, 1.f);
-        for (int i = 0; i < 12; ++i) { const float a = (float) i * kPi / 6.f; q.drawLine (cx, cy, cx + std::cos (a) * w, cy + std::sin (a) * w, 1.f); }
-        grain (q, { 0.f, 0.f, w, h }, 0.6f);
+        q.setColour (C::field); q.fillRect (0.f, 0.f, w, h);
+        q.setColour (withA (C::sub, 0.028f));
+        for (float r = 40.f; r < w; r += 40.f) q.drawEllipse (cx - r, cy - r, r * 2.f, r * 2.f, 1.f);
+        grain (q, { 0.f, 0.f, w, h }, 0.35f);
     }
     g.drawImage (bg, getLocalBounds().toFloat());
 
+    // the Observer's glow: what it hears
+    const float ox = liveNorm (P::ObsX) * w, oy = liveNorm (P::ObsY) * h;
+    const float reach = 18.f + real (P::Reach, liveNorm (P::Reach)) * R * 1.4f;
+    {
+        juce::ColourGradient rg (withA (C::amber, 0.20f), ox, oy, withA (C::amber, 0.f), ox + reach, oy, true);
+        rg.addColour (0.55, withA (C::amber, 0.07f));
+        g.setGradientFill (rg);
+        g.fillEllipse (ox - reach, oy - reach, reach * 2.f, reach * 2.f);
+    }
     // the Boundary (as the newest voice sees it, or as the knobs say)
     SwarmShape b;
     if (v.newest >= 0)
@@ -182,60 +251,48 @@ void FieldView::paint (juce::Graphics& g)
     juce::Path bp;
     for (int i = 0; i <= 160; ++i)
     {
-        const float a = (float) i / 160.f * kTwoPi, r = b.radius (a) * kR;
+        const float a = (float) i / 160.f * kTwoPi, r = b.radius (a) * R;
         const float x = cx + std::cos (a) * r, y = cy + std::sin (a) * r;
         if (i == 0) bp.startNewSubPath (x, y); else bp.lineTo (x, y);
     }
     bp.closeSubPath();
-    g.setColour (withA (Pl.gold, 0.035f)); g.fillPath (bp);
-    glowStroke (g, bp, withA (Pl.gold, 0.8f), 1.4f);
+    g.setColour (withA (C::gold, 0.025f)); g.fillPath (bp);
+    g.setColour (withA (C::gold, 0.75f)); g.strokePath (bp, juce::PathStrokeType (1.4f));
 
     const bool trig = pr.value (P::Trig) > 0.5f;
     if (trig)
     {
         const float pulse = (float) std::pow (1.0 - std::fmod (t * 2.0, 1.0), 3.0);
-        g.setColour (withA (Pl.cream, 0.35f + 0.35f * pulse));
-        dashedCircle (g, { cx, cy }, real (P::Ring, liveNorm (P::Ring)) * kR * b.scale, 3.f, 5.f, 1.2f + pulse);
-    }
-    // the Observer's glow
-    const float ox = liveNorm (P::ObsX) * w, oy = liveNorm (P::ObsY) * h;
-    const float reach = 18.f + real (P::Reach, liveNorm (P::Reach)) * kR * 1.4f;
-    {
-        juce::ColourGradient rg (withA (Pl.amber, 0.30f), ox, oy, withA (Pl.amber, 0.f), ox + reach, oy, true);
-        rg.addColour (0.6, withA (Pl.amber, 0.08f));
-        g.setGradientFill (rg);
-        g.fillEllipse (ox - reach, oy - reach, reach * 2.f, reach * 2.f);
-        g.setColour (withA (Pl.amber, 0.45f));
-        dashedCircle (g, { ox, oy }, reach, 2.f, 4.f, 1.f);
+        g.setColour (withA (C::sub, 0.22f + 0.25f * pulse));
+        dashedCircle (g, { cx, cy }, real (P::Ring, liveNorm (P::Ring)) * R * b.scale, 2.f, 5.f, 1.f + pulse * 0.6f);
     }
     // gravity: rings drawn in towards the Observer (or pushed out from it)
     {
         const float gv = real (P::Gravity, liveNorm (P::Gravity));
         if (std::abs (gv) > 0.02f)
-        {
             for (int k = 0; k < 3; ++k)
             {
                 float ph = (float) std::fmod (t * 0.45 + k / 3.0, 1.0);
                 if (gv > 0.f) ph = 1.f - ph;
                 const float rr = 14.f + ph * 70.f;
-                g.setColour (withA (gv > 0.f ? Pl.amber : Pl.sky, std::abs (gv) * 0.28f * std::sin (ph * kPi)));
+                g.setColour (withA (gv > 0.f ? C::amber : Pl.sky, std::abs (gv) * 0.22f * std::sin (ph * kPi)));
                 g.drawEllipse (ox - rr, oy - rr, rr * 2.f, rr * 2.f, 1.f);
             }
-        }
     }
     for (const auto& r : ripples)
     {
-        const float k = (float) ((t - r.t) / 0.7);
-        const float rad = 3.f + k * 22.f;
-        g.setColour (withA (Pl.cream, 0.6f * (1.f - k)));
-        g.drawEllipse (r.x - rad, r.y - rad, rad * 2.f, rad * 2.f, 1.2f);
+        const float k = (float) ((t - r.t) / 0.45);
+        const float e = 1.f - (1.f - k) * (1.f - k) * (1.f - k);
+        const float rad = 4.f + e * 13.f;
+        g.setColour (withA (r.c, 0.15f * (1.f - k))); g.drawEllipse (r.x - rad, r.y - rad, rad * 2.f, rad * 2.f, 3.f);
+        g.setColour (withA (r.c, 0.8f * (1.f - k))); g.drawEllipse (r.x - rad, r.y - rad, rad * 2.f, rad * 2.f, 1.2f);
     }
 
-    // the swarms
+    // the swarms: hue is the note (or voice, or level); brightness how much you hear it; white a hit
     const float net = liveNorm (P::Net);
     const int netMode = (int) pr.value (P::NetMode);
-    const juce::Colour netCol = netMode == 1 ? Pl.cyan : (netMode == 2 ? Pl.coral : Pl.cream);
-    auto drawSwarm = [&] (int vi, const float* xs, const float* ys, const float* ws, const float* hits, int N, float amp, bool isIdle)
+    const juce::Colour netCol = netMode == 1 ? Pl.cyan : (netMode == 2 ? Pl.coral : C::cream);
+    auto drawSwarm = [&] (int vi, const float* xs, const float* ys, const float* ws, const float* hitsV, int N, float amp, bool isIdle)
     {
         if (net > 0.01f && ! isIdle)
         {
@@ -250,16 +307,20 @@ void FieldView::paint (juce::Graphics& g)
                 }
                 if (best < 0) continue;
                 const float fl = 0.6f + 0.4f * std::sin ((float) t * 23.f + (float) i * 1.7f);
-                g.setColour (withA (netCol, net * (netMode == 2 ? 0.55f : (netMode == 1 ? 0.5f : 0.45f)) * amp * fl));
+                g.setColour (withA (netCol, net * 0.35f * amp * fl));
                 const auto a = toPx (xs[i], ys[i]), c2 = toPx (xs[best], ys[best]);
                 g.drawLine (a.x, a.y, c2.x, c2.y, 1.f);
             }
         }
         for (int i = 0; i < N; ++i)
         {
-            const float wv = ws[i], hit = hits != nullptr ? hits[i] : 0.f;
-            const float lvl = isIdle ? 0.18f : (trig ? amp * (0.15f + 0.85f * hit) : amp);
-            const juce::Colour col = mixC (Pl.node, Pl.amber, wv);
+            const float wv = ws[i];
+            const float lvl = isIdle ? 0.f : (trig ? amp * (0.25f + 0.75f * (hitsV != nullptr ? hitsV[i] : 0.f)) : amp);
+            const float flash = isIdle ? 0.f : (float) juce::jlimit (0.0, 1.0, 1.0 - (t - hitAt[(size_t) vi][(size_t) i]) / 0.3);
+            const juce::Colour hue = isIdle ? C::dim : host.nodeColour (vi, i);
+            const float heard = isIdle ? 0.f : wv * lvl;
+            juce::Colour body = mode == 2 || isIdle ? hue : mixC (C::dim, hue, 0.35f + 0.65f * std::min (1.f, heard + 0.25f * lvl));
+            body = mixC (body, juce::Colours::white, flash * 0.8f);
             const auto p = toPx (xs[i], ys[i]);
             if (! isIdle && trailCount[(size_t) vi] > 2)
             {
@@ -268,16 +329,17 @@ void FieldView::paint (juce::Graphics& g)
                 juce::Path tp;
                 tp.startNewSubPath (p);
                 for (int k = 1; k < cnt; ++k) tp.lineTo (trail[(size_t) vi][(size_t) (((head - k + 8) % 8) * kMaxNodes + i)]);
-                g.setColour (withA (col, 0.18f * lvl));
+                g.setColour (withA (hue, 0.14f * lvl));
                 g.strokePath (tp, juce::PathStrokeType (1.2f));
             }
-            const float rad = isIdle ? 1.4f : 1.6f + 2.6f * lvl * (0.55f + 0.45f * wv) + (trig ? hit * 2.5f : 0.f);
-            if (! isIdle && (wv > 0.3f || hit > 0.3f))
+            const float rad = isIdle ? 1.6f : 2.4f + 1.8f * heard + 1.5f * flash;
+            if (! isIdle && (heard > 0.25f || flash > 0.f))
             {
-                g.setColour (withA (Pl.amber, 0.12f * lvl * std::max (wv, hit)));
-                g.fillEllipse (p.x - rad * 2.6f, p.y - rad * 2.6f, rad * 5.2f, rad * 5.2f);
+                const float gr = rad * (2.2f + 1.6f * heard);
+                g.setColour (withA (hue, 0.16f * std::max (heard, flash)));
+                g.fillEllipse (p.x - gr, p.y - gr, gr * 2.f, gr * 2.f);
             }
-            g.setColour (withA (col, isIdle ? 0.32f : 0.35f + 0.65f * lvl));
+            g.setColour (withA (body, isIdle ? 0.6f : 0.55f + 0.45f * std::max (lvl, flash)));
             g.fillEllipse (p.x - rad, p.y - rad, rad * 2.f, rad * 2.f);
         }
     };
@@ -299,87 +361,157 @@ void FieldView::paint (juce::Graphics& g)
     {
         const auto& vv = v.voices[(size_t) v.newest];
         const auto p = toPx (vv.x[(size_t) highlight], vv.y[(size_t) highlight]);
-        g.setColour (withA (Pl.cream, 0.85f)); g.drawEllipse (p.x - 7.f, p.y - 7.f, 14.f, 14.f, 1.4f);
+        g.setColour (withA (C::cream, 0.85f)); g.drawEllipse (p.x - 7.f, p.y - 7.f, 14.f, 14.f, 1.4f);
         g.setFont (mono (9.f, 500)); g.drawSingleLineText (juce::String (highlight + 1), juce::roundToInt (p.x + 9.f), juce::roundToInt (p.y - 6.f));
     }
     else if (highlight >= 0 && v.nVoices == 0 && highlight < (int) pr.value (P::Nodes))
     {
         const auto p = toPx (idle.n[(size_t) highlight].sx, idle.n[(size_t) highlight].sy);
-        g.setColour (withA (Pl.cream, 0.6f)); g.drawEllipse (p.x - 7.f, p.y - 7.f, 14.f, 14.f, 1.2f);
+        g.setColour (withA (C::cream, 0.6f)); g.drawEllipse (p.x - 7.f, p.y - 7.f, 14.f, 14.f, 1.2f);
     }
     // the Observer
-    const float og = grabbing || dropHot ? 1.f : 0.f;
-    if (dropHot)
     {
-        g.setColour (withA (Pl.cream, 0.5f + 0.3f * std::sin ((float) t * 8.f)));
-        g.drawEllipse (ox - 16.f, oy - 16.f, 32.f, 32.f, 1.5f);
+        const float og = grabbing || dropHot ? 1.f : 0.f;
+        if (dropHot)
+        {
+            g.setColour (withA (C::cream, 0.5f + 0.3f * std::sin ((float) t * 8.f)));
+            g.drawEllipse (ox - 16.f, oy - 16.f, 32.f, 32.f, 1.5f);
+        }
+        g.setColour (withA (C::gold, 0.12f)); g.fillEllipse (ox - 16.f, oy - 16.f, 32.f, 32.f);
+        g.setColour (withA (C::gold, 0.25f)); g.fillEllipse (ox - 11.f - og * 2.f, oy - 11.f - og * 2.f, 22.f + og * 4.f, 22.f + og * 4.f);
+        g.setColour (C::cream); g.fillEllipse (ox - 7.f, oy - 7.f, 14.f, 14.f);
     }
-    g.setColour (withA (Pl.amber, 0.9f));
-    g.drawEllipse (ox - 9.f - og * 2.f, oy - 9.f - og * 2.f, (9.f + og * 2.f) * 2.f, (9.f + og * 2.f) * 2.f, 1.5f);
-    g.setColour (Pl.cream);
-    g.fillEllipse (ox - 4.2f, oy - 4.2f, 8.4f, 8.4f);
-    g.setFont (sans (9.5f, 500));
-    g.setColour (withA (Pl.amber, 0.85f));
-    g.drawSingleLineText ("observer", juce::roundToInt (ox + 14.f), juce::roundToInt (oy - 7.f));
+    // the card: the node under the pointer, what it is doing right now
+    if (cardV >= 0 && cardN >= 0 && v.voices[(size_t) cardV].note >= 0 && cardN < v.voices[(size_t) cardV].nodes)
+    {
+        const auto& vv = v.voices[(size_t) cardV];
+        const float a = (float) juce::jlimit (0.0, 1.0, (t - cardAt) / 0.18), e = 1.f - (1.f - a) * (1.f - a) * (1.f - a);
+        const auto p = toPx (vv.x[(size_t) cardN], vv.y[(size_t) cardN]);
+        const float cw = 176.f, ch = 78.f;
+        const float bx = juce::jlimit (8.f, w - cw - 8.f, p.x + 18.f), by = juce::jlimit (36.f, h - ch - 8.f, p.y - ch - 18.f) + 8.f * (1.f - e);
+        const auto nc = host.nodeColour (cardV, cardN);
+        g.setColour (withA (C::cream, 0.5f * e)); g.drawLine (p.x, p.y, bx + 10.f, by + ch - 4.f, 1.f);
+        g.setColour (withA (nc, e)); g.drawEllipse (p.x - 6.f, p.y - 6.f, 12.f, 12.f, 1.4f);
+        g.setColour (withA (C::card, 0.94f * e)); g.fillRoundedRectangle (bx, by, cw, ch, 10.f);
+        g.setColour (withA (C::sub, 0.18f * e)); g.drawRoundedRectangle (bx + 0.5f, by + 0.5f, cw - 1.f, ch - 1.f, 10.f, 1.f);
+        static const char* nn[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        const float pitch = (float) vv.note + vv.pitch[(size_t) cardN];
+        const int r = (int) std::lround (pitch);
+        const int cents = (int) std::lround ((pitch - (float) r) * 100.f);
+        const juce::String chip = juce::String (nn[(r % 12 + 12) % 12]) + juce::String (r / 12 - 1) + " " + (cents >= 0 ? "+" : "") + juce::String (cents) + " ct";
+        g.setFont (sans (11.f, 400)); g.setColour (withA (C::sub, e));
+        g.drawText ("node " + juce::String (cardN + 1), juce::Rectangle<float> (bx + 12.f, by + 9.f, 80.f, 14.f), juce::Justification::centredLeft, false);
+        const float chw = juce::GlyphArrangement::getStringWidth (mono (10.5f, 500), chip) + 12.f;
+        g.setColour (withA (nc, e)); g.fillRoundedRectangle (bx + cw - 12.f - chw, by + 8.f, chw, 16.f, 5.f);
+        g.setFont (mono (10.5f, 500)); g.setColour (withA (C::field, e));
+        g.drawText (chip, juce::Rectangle<float> (bx + cw - 12.f - chw, by + 8.f, chw, 16.f), juce::Justification::centred, false);
+        auto row = [&] (int k, int section, const juce::String& name, const juce::String& val, float barV) {
+            const float y = by + 32.f + (float) k * 14.f;
+            g.setColour (withA (sectionHue (section), e)); g.fillEllipse (bx + 12.f, y + 4.f, 6.f, 6.f);
+            g.setFont (sans (10.5f, 400)); g.setColour (withA (C::quiet, e));
+            g.drawText (name, juce::Rectangle<float> (bx + 24.f, y, 60.f, 14.f), juce::Justification::centredLeft, false);
+            if (barV >= 0.f)
+            {
+                g.setColour (withA (C::track, e)); g.fillRoundedRectangle (bx + 84.f, y + 5.5f, 40.f, 3.f, 1.5f);
+                g.setColour (withA (sectionHue (section), e)); g.fillRoundedRectangle (bx + 84.f, y + 5.5f, 40.f * clamp01 (barV), 3.f, 1.5f);
+            }
+            g.setFont (mono (10.5f, 400)); g.setColour (withA (C::cream, e));
+            g.drawText (val, juce::Rectangle<float> (bx + 84.f, y, cw - 96.f, 14.f), juce::Justification::centredRight, false);
+        };
+        const float heard = vv.w[(size_t) cardN];
+        row (0, SField, "heard", juce::String (juce::roundToInt (heard * 100.f)) + "%", heard);
+        const float hz = cutoffHz (vv.cut[(size_t) cardN]);
+        row (1, SFilter, "cutoff", hz >= 1000.f ? juce::String (hz / 1000.f, 1) + " kHz" : juce::String (juce::roundToInt (hz)) + " Hz", -1.f);
+        auto wave = pr.frameName (vv.pos[(size_t) cardN]);
+        if (wave.length() > 16) wave = wave.substring (0, 15) + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
+        row (2, STimbre, "wave", wave, -1.f);
+    }
+    // the legend (which colours are in play), the "colour by" switch, the key
+    {
+        static const char* nn[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        float x = 18.f;
+        g.setFont (sans (11.f, 400)); g.setColour (C::quiet);
+        const juce::String title = mode == 0 ? "notes" : (mode == 1 ? "voices" : juce::String (juce::CharPointer_UTF8 ("quiet \xe2\x86\x92 loud")));
+        const float tw = juce::GlyphArrangement::getStringWidth (sans (11.f, 400), title);
+        g.drawText (title, juce::Rectangle<float> (x, 12.f, tw + 2.f, 16.f), juce::Justification::centredLeft, false);
+        x += tw + 8.f;
+        auto chip = [&] (const juce::String& s, juce::Colour c) {
+            const float cw = juce::GlyphArrangement::getStringWidth (mono (10.5f, 500), s) + 12.f;
+            g.setColour (c); g.fillRoundedRectangle (x, 12.f, cw, 16.f, 5.f);
+            g.setFont (mono (10.5f, 500)); g.setColour (C::field);
+            g.drawText (s, juce::Rectangle<float> (x, 12.f, cw, 16.f), juce::Justification::centred, false);
+            x += cw + 5.f;
+        };
+        if (mode == 0)
+        {
+            std::array<bool, 12> seen {};
+            int count = 0;
+            for (int vi = 0; vi < kMaxVoices && count < 10; ++vi)
+            {
+                const auto& vv = v.voices[(size_t) vi];
+                if (vv.note < 0) continue;
+                for (int i = 0; i < vv.nodes && count < 10; ++i)
+                {
+                    const int pc = (((int) std::lround ((float) vv.note + vv.pitch[(size_t) i])) % 12 + 12) % 12;
+                    if (! seen[(size_t) pc]) { seen[(size_t) pc] = true; ++count; }
+                }
+            }
+            // in circle-of-fifths order, the way the colours run
+            for (int k = 0; k < 12; ++k) { const int pc = (k * 7) % 12; if (seen[(size_t) pc]) chip (nn[pc], noteColour (pc)); }
+        }
+        else if (mode == 1)
+        {
+            for (int vi = 0; vi < kMaxVoices; ++vi)
+            {
+                const auto& vv = v.voices[(size_t) vi];
+                if (vv.note < 0 || vv.released) continue;
+                chip (juce::String (nn[vv.note % 12]) + juce::String (vv.note / 12 - 1), voiceColour (vi));
+                if (x > w * 0.5f) break;
+            }
+        }
+        else
+        {
+            juce::ColourGradient hg (heatColour (0.f), x, 0.f, heatColour (1.f), x + 70.f, 0.f, false);
+            hg.addColour (0.33, heatColour (0.33f)); hg.addColour (0.5, heatColour (0.5f));
+            g.setGradientFill (hg); g.fillRoundedRectangle (x, 17.f, 70.f, 6.f, 3.f);
+        }
+        // colour by
+        static const char* modes[] = { "note", "voice", "level" };
+        float rx = w - 18.f;
+        for (int k = 2; k >= 0; --k)
+        {
+            const float mw = juce::GlyphArrangement::getStringWidth (sans (11.f, 400), modes[k]) + 16.f;
+            rx -= mw;
+            modeBox[(size_t) k] = { rx, 11.f, mw, 18.f };
+            g.setColour (k == mode ? C::cream : withA (C::sub, 0.08f)); g.fillRoundedRectangle (modeBox[(size_t) k], 6.f);
+            g.setFont (sans (11.f, 400)); g.setColour (k == mode ? C::field : C::sub);
+            g.drawText (modes[k], modeBox[(size_t) k], juce::Justification::centred, false);
+            rx -= 4.f;
+        }
+        g.setFont (sans (11.f, 400)); g.setColour (C::quiet);
+        g.drawText ("colour by", juce::Rectangle<float> (rx - 64.f, 11.f, 60.f, 18.f), juce::Justification::centredRight, false);
+        // the key
+        g.setFont (sans (10.5f, 400));
+        float kx = w - 18.f;
+        auto keyItem = [&] (const juce::String& s, std::function<void (float)> mark) {
+            const float sw = juce::GlyphArrangement::getStringWidth (sans (10.5f, 400), s);
+            kx -= sw;
+            g.setColour (C::quiet); g.drawText (s, juce::Rectangle<float> (kx, h - 24.f, sw + 2.f, 14.f), juce::Justification::centredLeft, false);
+            kx -= 15.f;
+            mark (kx);
+            kx -= 14.f;
+        };
+        keyItem ("white: a hit", [&] (float x0) { g.setColour (C::cream); g.drawEllipse (x0 + 1.f, h - 21.f, 8.f, 8.f, 1.5f); });
+        keyItem ("dim: out of reach", [&] (float x0) { g.setColour (juce::Colour (0xff6B6F8C)); g.fillEllipse (x0 + 2.f, h - 20.f, 6.f, 6.f); });
+        keyItem ("the Observer hears", [&] (float x0) { g.setColour (withA (C::amber, 0.25f)); g.fillEllipse (x0, h - 22.f, 10.f, 10.f); });
+    }
     if (v.nVoices == 0)
     {
-        g.setColour (withA (Pl.txt, 0.7f));
+        g.setFont (sans (11.f, 400));
+        g.setColour (withA (C::sub, 0.75f));
         g.drawText (juce::String (juce::CharPointer_UTF8 ("play a key below \xe2\x80\x94 every note becomes a swarm")),
-                    juce::Rectangle<float> (0.f, h - 24.f, w, 16.f), juce::Justification::centred, false);
+                    juce::Rectangle<float> (18.f, h - 25.f, 300.f, 16.f), juce::Justification::centredLeft, false);
     }
-}
-
-// ---------------------------------------------------------------- timbre
-void TimbreView::paint (juce::Graphics& g)
-{
-    const auto& Pl = pal();
-    const auto& v = host.view();
-    const float w = (float) getWidth(), h = (float) getHeight();
-    surface (g, getLocalBounds().toFloat());
-    const float top = 6.f, hh = h - 34.f, mid = top + hh * 0.5f, amp = hh * 0.42f;
-    g.setColour (mute (0.12f)); g.drawLine (0.f, mid, w, mid, 1.f);
-    const auto& wt = Wavetable::get();
-    auto plot = [&] (float pos, juce::Colour col, float lw, bool glow)
-    {
-        float pts[129];
-        wt.preview (pos, pts, 128);
-        pts[128] = pts[0];
-        juce::Path p;
-        for (int i = 0; i <= 128; ++i)
-        {
-            const float x = (float) i / 128.f * w, y = mid - pts[i] * amp;
-            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
-        }
-        if (glow) glowStroke (g, p, col, lw);
-        else { g.setColour (col); g.strokePath (p, juce::PathStrokeType (lw)); }
-    };
-    const bool field = linkedTo (Src::Field, P::Position);
-    std::vector<float> dots;
-    if (v.newest >= 0)
-    {
-        const auto& vv = v.voices[(size_t) v.newest];
-        const int step = std::max (1, vv.nodes / 9);
-        bool differs = false;
-        for (int i = 0; i < vv.nodes; i += step)
-        {
-            dots.push_back (vv.pos[(size_t) i]);
-            differs = differs || std::abs (vv.pos[(size_t) i] - real (P::Position, liveNorm (P::Position))) > 0.05f;
-        }
-        if (field || differs)
-            for (int i = 0; i < vv.nodes; i += step)
-                plot (vv.pos[(size_t) i], withA (Pl.amber, 0.18f + 0.4f * vv.w[(size_t) i]), 1.f, false);
-    }
-    const float base = real (P::Position, liveNorm (P::Position));
-    plot (base, Pl.gold, 2.f, true);
-    const float sy = h - 18.f;
-    for (int i = 0; i < 18; ++i) { const float x = 8.f + (float) i * (w - 16.f) / 17.f; g.setColour (mute (0.35f)); g.fillRect (x - 0.5f, sy - 3.f, 1.f, 6.f); }
-    for (float d : dots) { const float x = 8.f + d / 17.f * (w - 16.f); g.setColour (withA (Pl.amber, 0.7f)); g.fillEllipse (x - 2.f, sy - 2.f, 4.f, 4.f); }
-    const float bx = 8.f + base / 17.f * (w - 16.f);
-    juce::Path tri; tri.addTriangle (bx, sy - 6.f, bx - 4.f, sy - 11.f, bx + 4.f, sy - 11.f);
-    g.setColour (Pl.gold); g.fillPath (tri);
-    g.setFont (sans (9.f, 500)); g.setColour (withA (Pl.txt, 0.65f));
-    g.drawText ("sine", juce::Rectangle<float> (6.f, h - 11.f, 60.f, 10.f), juce::Justification::centredLeft, false);
-    g.drawText ("fracture", juce::Rectangle<float> (w - 66.f, h - 11.f, 60.f, 10.f), juce::Justification::centredRight, false);
 }
 
 // ---------------------------------------------------------------- pitch
@@ -389,7 +521,7 @@ void PitchView::paint (juce::Graphics& g)
     auto& pr = host.proc();
     const auto& v = host.view();
     const float w = (float) getWidth(), h = (float) getHeight();
-    surface (g, getLocalBounds().toFloat());
+    if (! bare) surface (g, getLocalBounds().toFloat());
     auto X = [w] (float o) { return w * 0.5f + o / 26.f * (w * 0.5f - 6.f); };
     const int snap = (int) pr.value (P::Snap);
     g.setColour (mute (0.16f));
@@ -401,15 +533,15 @@ void PitchView::paint (juce::Graphics& g)
         const int note = v.newest >= 0 ? v.voices[(size_t) v.newest].note : 60;
         for (int o = -24; o <= 24; ++o) { const int pc = ((note + o - root) % 12 + 12) % 12; if (o != 0 && ((mask >> pc) & 1)) g.fillRect (X ((float) o) - 0.5f, 4.f, 1.f, h - 8.f); }
     }
-    g.setColour (Pl.gold); g.fillRect (X (0.f) - 1.f, 3.f, 2.f, h - 6.f);
+    g.setColour (accent); g.fillRect (X (0.f) - 1.f, 3.f, 2.f, h - 6.f);
     if (v.newest >= 0)
     {
         const auto& vv = v.voices[(size_t) v.newest];
         for (int i = 0; i < vv.nodes; ++i)
         {
             const float y = 6.f + ((float) i / (float) std::max (1, vv.nodes - 1)) * (h - 12.f);
-            g.setColour (withA (mixC (Pl.node, Pl.amber, vv.w[(size_t) i]), 0.9f));
-            g.fillEllipse (X (vv.pitch[(size_t) i]) - 1.8f, y - 1.8f, 3.6f, 3.6f);
+            g.setColour (withA (host.nodeColour (v.newest, i), 0.45f + 0.55f * vv.w[(size_t) i]));
+            g.fillEllipse (X (vv.pitch[(size_t) i]) - 2.2f, y - 2.2f, 4.4f, 4.4f);
         }
     }
     if (snap == 2)
@@ -439,89 +571,6 @@ void PitchView::mouseUp (const juce::MouseEvent& e)
     });
 }
 
-// ---------------------------------------------------------------- fm
-void FmView::paint (juce::Graphics& g)
-{
-    const auto& Pl = pal();
-    const float w = (float) getWidth(), h = (float) getHeight();
-    surface (g, getLocalBounds().toFloat());
-    auto bessel = [] (int k, float x) {
-        double s = 0.0, f1 = 1.0;
-        for (int m = 0; m < 14; ++m)
-        {
-            if (m > 0) f1 *= m;
-            double f2 = 1.0;
-            for (int j = 2; j <= m + k; ++j) f2 *= j;
-            s += ((m % 2) ? -1.0 : 1.0) / (f1 * f2) * std::pow (x / 2.0, 2 * m + k);
-        }
-        return (float) s;
-    };
-    const float beta = liveNorm (P::Fm) * liveNorm (P::Fm) * 7.5f * (0.9f + 0.1f * std::sin ((float) host.now() * 3.f));
-    const float ratio = real (P::Ratio, liveNorm (P::Ratio));
-    constexpr float maxH = 16.f;
-    std::map<int, float> bars;
-    for (int k = -8; k <= 8; ++k)
-    {
-        const float f = std::abs (1.f + (float) k * ratio);
-        if (f > maxH || f < 0.25f) continue;
-        bars[juce::roundToInt (f * 100.f)] += std::abs (bessel (std::abs (k), beta));
-    }
-    for (auto& [kf, a0] : bars)
-    {
-        const float f = (float) kf / 100.f, a = std::min (1.f, a0), x = 6.f + f / maxH * (w - 12.f);
-        g.setColour (kf == 100 ? Pl.gold : withA (Pl.cream, 0.75f));
-        g.fillRect (x - 1.5f, h - 6.f - a * (h - 12.f), 3.f, a * (h - 12.f));
-    }
-    g.setColour (mute (0.25f)); g.fillRect (4.f, h - 5.f, w - 8.f, 1.f);
-}
-
-// ---------------------------------------------------------------- network
-void NetView::paint (juce::Graphics& g)
-{
-    const auto& Pl = pal();
-    auto& pr = host.proc();
-    const float w = (float) getWidth(), h = (float) getHeight(), t = (float) host.now(), amt = liveNorm (P::Net);
-    surface (g, getLocalBounds().toFloat());
-    const int mode = (int) pr.value (P::NetMode);
-    const juce::Colour col = mode == 1 ? Pl.cyan : (mode == 2 ? Pl.coral : Pl.cream);
-    juce::Point<float> pts[7];
-    for (int i = 0; i < 7; ++i) { const float a = (float) i / 7.f * kTwoPi + t * 0.2f; pts[i] = { w * 0.5f + std::cos (a) * w * 0.33f, h * 0.5f + std::sin (a) * h * 0.34f }; }
-    for (int i = 0; i < 7; ++i)
-    {
-        const auto a = pts[i], b = pts[(i + 1) % 7];
-        g.setColour (withA (col, 0.15f + 0.5f * amt));
-        g.drawLine (a.x, a.y, b.x, b.y, mode == 2 ? 1.f + amt * 2.f : 1.f);
-        const float u = std::fmod (t * (0.4f + amt * 2.4f) + (float) i * 0.37f, 1.f);
-        const float r = 1.6f + amt * 1.4f;
-        g.setColour (withA (col, 0.25f + 0.75f * amt));
-        g.fillEllipse (a.x + (b.x - a.x) * u - r, a.y + (b.y - a.y) * u - r, r * 2.f, r * 2.f);
-    }
-    g.setColour (Pl.gold);
-    for (auto& q : pts) g.fillEllipse (q.x - 3.f, q.y - 3.f, 6.f, 6.f);
-}
-
-// ---------------------------------------------------------------- fold
-void FoldView::paint (juce::Graphics& g)
-{
-    const auto& Pl = pal();
-    const float w = (float) getWidth(), h = (float) getHeight(), t = (float) host.now(), f = liveNorm (P::Fold);
-    surface (g, getLocalBounds().toFloat());
-    const float gain = 1.f + 7.f * f, mixF = std::min (1.f, f * 4.f);
-    auto F = [&] (float x) { return x + (std::sin (x * gain * kPi * 0.5f) - x) * mixF; };
-    g.setColour (mute (0.18f)); g.drawLine (6.f, h - 6.f, w - 6.f, 6.f, 1.f);
-    juce::Path p;
-    for (int i = 0; i <= 100; ++i)
-    {
-        const float x = (float) i / 50.f - 1.f, y = F (x);
-        const float px = w * 0.5f + x * (w * 0.5f - 8.f), py = h * 0.5f - y * (h * 0.5f - 6.f);
-        if (i == 0) p.startNewSubPath (px, py); else p.lineTo (px, py);
-    }
-    g.setColour (Pl.gold); g.strokePath (p, juce::PathStrokeType (1.8f));
-    const float xi = std::sin (t * 2.3f), yi = F (xi);
-    g.setColour (Pl.cream);
-    g.fillEllipse (w * 0.5f + xi * (w * 0.5f - 8.f) - 3.2f, h * 0.5f - yi * (h * 0.5f - 6.f) - 3.2f, 6.4f, 6.4f);
-}
-
 // ---------------------------------------------------------------- filter
 void FilterView::paint (juce::Graphics& g)
 {
@@ -529,7 +578,7 @@ void FilterView::paint (juce::Graphics& g)
     auto& pr = host.proc();
     const auto& v = host.view();
     const float w = (float) getWidth(), h = (float) getHeight();
-    surface (g, getLocalBounds().toFloat());
+    if (! bare) surface (g, getLocalBounds().toFloat());
     const float res = liveNorm (P::Res);
     const float q = 0.55f + res * 9.f;
     const int mode = (int) pr.value (P::FMode), model = (int) pr.value (P::FModel);
@@ -585,9 +634,10 @@ void FilterView::paint (juce::Graphics& g)
         const auto& vv = v.voices[(size_t) v.newest];
         bool differs = false;
         for (int i = 0; i < vv.nodes && ! differs; ++i) differs = std::abs (vv.cut[(size_t) i] - liveNorm (P::Cutoff)) > 0.01f;
-        if (differs) for (int i = 0; i < vv.nodes; i += 3) curve (vv.cut[(size_t) i], withA (Pl.amber, 0.12f + 0.35f * vv.w[(size_t) i]), 1.f, false);
+        if (differs) for (int i = 0; i < vv.nodes; i += 3) curve (vv.cut[(size_t) i], withA (host.nodeColour (v.newest, i), 0.12f + 0.4f * vv.w[(size_t) i]), 1.f, false);
     }
-    curve (liveNorm (P::Cutoff), Pl.gold, 1.8f, true);
+    curve (liveNorm (P::Cutoff), accent, 1.6f, ! bare);
+    juce::ignoreUnused (Pl);
 }
 
 // ---------------------------------------------------------------- amp
@@ -597,7 +647,7 @@ void AmpView::paint (juce::Graphics& g)
     auto& pr = host.proc();
     const auto& v = host.view();
     const float w = (float) getWidth(), h = (float) getHeight();
-    surface (g, getLocalBounds().toFloat());
+    if (! bare) surface (g, getLocalBounds().toFloat());
     const bool trig = pr.value (P::Trig) > 0.5f;
     const float A = tAtt (liveNorm (P::Att)), D = tDec (liveNorm (P::Dec)), R = tRel (liveNorm (P::Rel)), S = trig ? 1.f : liveNorm (P::Sus);
     auto sc = [] (float x) { return std::log (1.f + x * 8.f) / std::log (1.f + 40.f * 8.f); };
@@ -610,12 +660,14 @@ void AmpView::paint (juce::Graphics& g)
     p.lineTo (x0 + (wa + wd) * k, yS);
     p.lineTo (x0 + (wa + wd + ws) * k, yS);
     p.lineTo (x0 + tot * k, y0);
-    g.setColour (Pl.gold); g.strokePath (p, juce::PathStrokeType (1.8f));
+    g.setColour (accent); g.strokePath (p, juce::PathStrokeType (1.6f));
     juce::Path f (p); f.lineTo (x0, y0); f.closeSubPath();
-    g.setColour (withA (Pl.gold, 0.07f)); g.fillPath (f);
+    g.setColour (withA (accent, 0.07f)); g.fillPath (f);
+    juce::ignoreUnused (Pl);
     for (const auto& vv : v.voices)
     {
         if (vv.note < 0) continue;
+        const juce::Colour dc = host.keyColour (vv.note);
         float x, y;
         if (! vv.released)
         {
@@ -625,8 +677,8 @@ void AmpView::paint (juce::Graphics& g)
             else { const float fr = std::min (1.f, (el - A - D) / 3.f); x = x0 + (wa + wd + fr * ws) * k; y = yS; }
         }
         else { const float fr = std::min (1.f, vv.relAge / R); x = x0 + (wa + wd + ws + fr * wr) * k; y = y0 - vv.amp * (y0 - top); }
-        g.setColour (Pl.cream); g.fillEllipse (x - 3.f, y - 3.f, 6.f, 6.f);
-        g.setColour (withA (Pl.cream, 0.15f)); g.fillEllipse (x - 6.f, y - 6.f, 12.f, 12.f);
+        g.setColour (withA (dc, 0.18f)); g.fillEllipse (x - 6.f, y - 6.f, 12.f, 12.f);
+        g.setColour (dc); g.fillEllipse (x - 3.5f, y - 3.5f, 7.f, 7.f);
     }
 }
 } // namespace mz::ui

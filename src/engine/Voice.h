@@ -9,6 +9,10 @@
 
 namespace mz
 {
+class WaveTable;
+}
+namespace mz
+{
 class RainHub;
 
 // what every voice needs for one control block (filled once per block by the synth)
@@ -16,6 +20,7 @@ struct BlockCtx
 {
     const float* norm = nullptr;          // knob values 0..1 [kNumParams]
     const LinkSet* links = nullptr;
+    const WaveTable* table = nullptr;     // the wavetable the nodes read
     const float* gsrc = nullptr;          // global sources [kSrcSlots] (lfos: the free-running waves)
     float srBase = 48000.f, srInt = 48000.f;
     int os = 1;                           // node audio runs at srBase * os

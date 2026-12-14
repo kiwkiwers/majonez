@@ -21,6 +21,13 @@ public:
     virtual double now() const = 0;                      // seconds (animation clock)
     virtual void linkDropped (int src, int param) = 0;   // a source chip dropped on a knob
     virtual juce::Rectangle<int> anchorFor (juce::Component& c) = 0;   // c's bounds in the editor
+    // ---- the colours
+    virtual int colourMode() const { return 0; }        // the field's "colour by": 0 note, 1 voice, 2 level
+    juce::Colour nodeColour (int voice, int node) const;  // the colour a node wears (its note, its voice or its level)
+    juce::Colour keyColour (int note) const;              // the colour a held note wears
+    virtual int hoverSource() const { return -1; }      // the source under the pointer: what it moves lights up
+    virtual void setHoverSource (int) {}
+    virtual void showHelpIn (const juce::String& s, juce::Colour) { showHelp (s); }   // with its colour marker
 };
 
 // hover help for anything
@@ -42,7 +49,13 @@ public:
     void setShowText (bool b) { showText = b; }
     void setLabel (const juce::String& s) { label = s; repaint(); }
     void setAccent (juce::Colour c) { accent = c; hasAccent = true; repaint(); }
+    // the calm look: a value bar in its section's colour (label and value above, the sources' bands on it, a
+    // tick per node under it). Every way of using a knob still works; drag sideways (or up and down)
+    void setBar (juce::Colour sectionColour) { bar = true; accent = sectionColour; hasAccent = true; repaint(); }
+    bool isBar() const noexcept { return bar; }
+    static constexpr int kBarH = 36;
     std::function<void (int)> onTouch;                  // called with the parameter when the knob is grabbed
+    std::function<void()> onLoad;                        // (the table's menu: load a file)
     void tick();                                         // the editor's frame: repaint if anything changed
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override;
@@ -65,7 +78,15 @@ private:
     int cellW = 0;
     bool showText = true, dragging = false, hot = false, hover = false, modDrag = false, hasAccent = false;
     juce::Colour accent;
-    float dragStart = 0.f, startNorm = 0.f, startLo = 0.f, startHi = 0.f;
+    bool bar = false, moved = false;
+    float dragStart = 0.f, dragStartX = 0.f, startNorm = 0.f, startLo = 0.f, startHi = 0.f;
+    float shownN = -1.f;                                 // the bar eases to a new value (a preset, A / B, undo)
+    int linksSeen = 0;
+    double linkGrowAt = -9.0;                            // a new link's band grows in
+    int lastHover = -1;
+    void paintBar (juce::Graphics&);
+    void choiceMenu();
+    bool isChoice() const;
     int modLink = -1;
     float lastNorm = -1.f, lastSig = 0.f;
     juce::String valueText() const;

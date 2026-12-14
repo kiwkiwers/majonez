@@ -2,6 +2,7 @@
 #include "../fx/FXTypes.h"
 #include "../fx/IRLibrary.h"
 #include "../fx/Effects.h"
+#include "../fx/Fx210.h"
 
 namespace mz::ui
 {
@@ -711,6 +712,117 @@ void FxVis::paint (juce::Graphics& g)
             g.setColour (withA (cs[k], 0.55f)); g.strokePath (p, juce::PathStrokeType (1.4f));
         }
     }
+    else if (T == chimera::FXEq)
+    {
+        // the curve: cuts, shelves and the bell, on a log axis from 20 Hz to 20 kHz
+        const float lc = get ("lowcut"), lf = get ("lowfreq"), lg = get ("lowgain"), mf = get ("midfreq"), mg = get ("midgain"), mq = std::max (0.2f, get ("midq"));
+        const float hf = get ("highfreq"), hg = get ("highgain"), hc = get ("highcut");
+        auto db = [&] (float f) {
+            float d = 0.f;
+            if (lc > 21.f) d += 10.f * std::log10 (1.f / (1.f + std::pow (lc / f, 4.f)));
+            if (hc < 19900.f) d += 10.f * std::log10 (1.f / (1.f + std::pow (f / hc, 4.f)));
+            d += lg / (1.f + std::pow (f / lf, 2.f));
+            d += hg / (1.f + std::pow (hf / f, 2.f));
+            const float o = std::log2 (f / mf) * mq * 1.4f;
+            d += mg * std::exp (-o * o);
+            return d;
+        };
+        g.setColour (mute (0.12f));
+        for (float f : { 100.f, 1000.f, 10000.f }) { const float x = 20.f + std::log10 (f / 20.f) / 3.f * (w - 40.f); g.fillRect (x, 14.f, 1.f, h - 28.f); }
+        g.fillRect (20.f, h * 0.5f, w - 40.f, 1.f);
+        juce::Path p;
+        for (int i = 0; i <= 180; ++i)
+        {
+            const float f = 20.f * std::pow (1000.f, (float) i / 180.f);
+            const float y = juce::jlimit (8.f, h - 8.f, h * 0.5f - db (f) / 18.f * (h * 0.4f));
+            const float x = 20.f + (float) i / 180.f * (w - 40.f);
+            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+        }
+        g.setColour (Pl.gold); g.strokePath (p, juce::PathStrokeType (2.f));
+        g.setFont (mono (9.5f, 500)); g.setColour (Pl.lab);
+        g.drawSingleLineText ("100", juce::roundToInt (22.f + std::log10 (5.f) / 3.f * (w - 40.f)), juce::roundToInt (h - 10.f));
+        g.drawSingleLineText ("1k", juce::roundToInt (22.f + std::log10 (50.f) / 3.f * (w - 40.f)), juce::roundToInt (h - 10.f));
+        g.drawSingleLineText ("10k", juce::roundToInt (22.f + std::log10 (500.f) / 3.f * (w - 40.f)), juce::roundToInt (h - 10.f));
+    }
+    else if (T == chimera::FXRing)
+    {
+        // the sound, the carrier, and what they make together
+        const float ratio = get ("ratio"), shape = get ("shape");
+        juce::Path a, b;
+        for (int i = 0; i <= 220; ++i)
+        {
+            const float x = (float) i / 220.f, px = 20.f + x * (w - 40.f);
+            const float s = std::sin (x * 14.f + t * 2.f);
+            float c = std::sin (x * 14.f * ratio * 2.f + t * 3.f);
+            c = c * (1.f - shape) + (c >= 0.f ? 1.f : -1.f) * shape;
+            if (i == 0) { a.startNewSubPath (px, h * 0.5f - s * h * 0.3f); b.startNewSubPath (px, h * 0.5f - s * c * h * 0.3f * (0.4f + lv * 2.f)); }
+            else { a.lineTo (px, h * 0.5f - s * h * 0.3f); b.lineTo (px, h * 0.5f - s * c * h * 0.3f * (0.4f + lv * 2.f)); }
+        }
+        g.setColour (withA (Pl.lab, 0.35f)); g.strokePath (a, juce::PathStrokeType (1.f));
+        g.setColour (Pl.gold); g.strokePath (b, juce::PathStrokeType (1.6f));
+        if (auto* r = dynamic_cast<chimera::RingFX*> (pr.engine.rack.unitForUI (slot)))
+        {
+            g.setFont (mono (10.f, 500)); g.setColour (Pl.cream);
+            g.drawSingleLineText ("carrier " + juce::String (juce::roundToInt (r->uiCarrierHz.load())) + " Hz", 20, 24);
+        }
+    }
+    else if (T == chimera::FXLoFi)
+    {
+        // a wave through the converter: held in steps of the rate, rounded to the bits
+        const float rate = get ("rate"), bits = get ("bits");
+        const float steps = std::pow (2.f, bits - 1.f), hold = juce::jlimit (1.f, 80.f, 48000.f / rate * 1.2f);
+        juce::Path a, b;
+        for (int i = 0; i <= 240; ++i)
+        {
+            const float x = (float) i / 240.f, px = 20.f + x * (w - 40.f);
+            const float s = std::sin (x * 9.f + t * 1.5f) * (0.5f + 0.4f * std::sin (x * 2.f - t)), held = (float) (std::floor ((float) i / hold) * hold) / 240.f;
+            float q = std::sin (held * 9.f + t * 1.5f) * (0.5f + 0.4f * std::sin (held * 2.f - t));
+            q = std::round (q * std::min (steps, 64.f)) / std::min (steps, 64.f);
+            if (i == 0) { a.startNewSubPath (px, h * 0.5f - s * h * 0.38f); b.startNewSubPath (px, h * 0.5f - q * h * 0.38f); }
+            else { a.lineTo (px, h * 0.5f - s * h * 0.38f); b.lineTo (px, h * 0.5f - q * h * 0.38f); }
+        }
+        g.setColour (withA (Pl.lab, 0.3f)); g.strokePath (a, juce::PathStrokeType (1.f));
+        g.setColour (Pl.gold); g.strokePath (b, juce::PathStrokeType (1.5f));
+    }
+    else if (T == chimera::FXGlitch)
+    {
+        // the sound cut into short pieces, each played back at the new pitch
+        const float note = get ("note"), tight = get ("tight");
+        const float r = std::pow (2.f, note / 12.f);
+        const int pieces = 4 + juce::roundToInt (tight * 10.f);
+        for (int k = 0; k < pieces; ++k)
+        {
+            juce::Path p;
+            const float x0 = 20.f + (float) k / (float) pieces * (w - 40.f), x1 = 20.f + (float) (k + 1) / (float) pieces * (w - 40.f) - 3.f;
+            for (int i = 0; i <= 30; ++i)
+            {
+                const float u = (float) i / 30.f, px = x0 + u * (x1 - x0);
+                const float y = h * 0.5f - std::sin (u * 6.f * r + (float) k * 1.3f + t * 3.f) * h * 0.3f * std::sin (u * 3.14159f) * (0.4f + lv * 2.f);
+                if (i == 0) p.startNewSubPath (px, y); else p.lineTo (px, y);
+            }
+            g.setColour (withA (k % 2 ? Pl.gold : Pl.cream, 0.8f)); g.strokePath (p, juce::PathStrokeType (1.4f));
+        }
+        g.setFont (mono (10.f, 500)); g.setColour (Pl.cream);
+        g.drawSingleLineText ((note >= 0.f ? "+" : "") + juce::String (juce::roundToInt (note)) + " st", 20, 24);
+    }
+    else if (T == chimera::FXWymiar)
+    {
+        // two lines swept against each other, crossing over to the other side
+        const int m = choice ("buttons");
+        const float speed = (m & 12) != 0 ? 0.5f : 0.25f, depth = 0.3f + 0.15f * (float) ((m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) * 2 + ((m >> 3) & 1) * 3);
+        for (int side = 0; side < 2; ++side)
+        {
+            juce::Path p;
+            for (int i = 0; i <= 160; ++i)
+            {
+                const float x = (float) i / 160.f, px = 20.f + x * (w - 40.f);
+                const float sweep = std::sin (t * speed * 6.28f + (side ? 3.14159f : 0.f)) * depth;
+                const float y = h * 0.5f - std::sin (x * 12.f + sweep * 4.f + (side ? 0.6f : 0.f)) * h * 0.28f * (m == 0 ? 0.2f : 1.f);
+                if (i == 0) p.startNewSubPath (px, y); else p.lineTo (px, y);
+            }
+            g.setColour (withA (side ? Pl.cream : Pl.amber, 0.75f)); g.strokePath (p, juce::PathStrokeType (1.5f));
+        }
+    }
     else if (T == chimera::FXKorale)
     {
         const float density = get ("density"), size = get ("size");
@@ -766,6 +878,11 @@ std::vector<juce::String> essentials (int type)
         case chimera::FXGon:     return { "mix", "lpf", "regen", "glide" };
         case chimera::FXKorale:  return { "time", "size", "shape", "pitch", "density", "drywet" };
         case chimera::FXAmbient: return { "engine", "size", "decay", "bloom", "moddepth", "mix" };
+        case chimera::FXEq:      return { "lowcut", "lowgain", "midfreq", "midgain", "highgain", "highcut" };
+        case chimera::FXWymiar:  return { "buttons", "inmode" };
+        case chimera::FXRing:    return { "track", "ratio", "freq", "shape", "soar", "mix" };
+        case chimera::FXLoFi:    return { "rate", "bits", "square", "glitter", "drive", "mix" };
+        case chimera::FXGlitch:  return { "note", "fine", "tight", "fb", "mix" };
         default: return {};
     }
 }

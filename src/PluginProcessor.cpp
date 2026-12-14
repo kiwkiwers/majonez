@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "fx/FXTypes.h"
 #if ! MAJONEZ_HEADLESS
  #include "PluginEditor.h"
@@ -93,7 +94,115 @@ MajonezProcessor::MajonezProcessor()
     startTimerHz (20);
 }
 
-MajonezProcessor::~MajonezProcessor() { stopTimer(); }
+MajonezProcessor::~MajonezProcessor()
+{
+    stopTimer();
+    engine.userTable.store (nullptr);
+}
+
+// ---------------------------------------------------------------- a wavetable of your own
+bool MajonezProcessor::isAudioFile (const juce::File& f)
+{
+    return f.hasFileExtension ("wav;wave;aif;aiff;flac;ogg;mp3");
+}
+
+const WaveTable& MajonezProcessor::tableNow() const
+{
+    const auto& tables = Wavetables::get();
+    const int ti = (int) value (P::Table);
+    if (ti >= tables.count()) return userTable != nullptr ? *userTable : tables[0];
+    return tables[juce::jlimit (0, tables.count() - 1, ti)];
+}
+
+juce::String MajonezProcessor::frameName (float pos01) const
+{
+    const auto& t = tableNow();
+    const int n = t.frames();
+    const float fp = juce::jlimit (0.f, 1.f, pos01) * (float) (n - 1);
+    const int a = juce::jlimit (0, n - 1, (int) std::lround (fp));
+    if (! t.frameNames.isEmpty())
+    {
+        const int lo = juce::jlimit (0, n - 1, (int) fp);
+        juce::String nm = t.frameNames[lo];
+        if (fp - (float) lo > 0.04f && lo < n - 1) nm += juce::String (juce::CharPointer_UTF8 (" \xe2\x86\x92 ")) + t.frameNames[lo + 1];
+        return nm;
+    }
+    return juce::String (a + 1) + " / " + juce::String (n);
+}
+
+void MajonezProcessor::retire (std::shared_ptr<const WaveTable> t)
+{
+    if (t == nullptr) return;
+    retiredTables.push_back ({ std::move (t), engine.blocksDone.load() });
+}
+
+void MajonezProcessor::freeRetired (bool all)
+{
+    const uint64_t now = engine.blocksDone.load();
+    const auto* live = engine.userTable.load();
+    retiredTables.erase (std::remove_if (retiredTables.begin(), retiredTables.end(), [&] (const Retired& r) {
+        // a table swapped out while block k+1 was running is read by no block after it: every atomic here is
+        // seq_cst, so a block that begins after k+1 ended sees the new table. Two blocks ended since: let it go
+        // (unless it is the live one again)
+        return r.t.get() != live && (all || now >= r.at + 2);
+    }), retiredTables.end());
+}
+
+void MajonezProcessor::setUserTable (std::shared_ptr<const WaveTable> t, const juce::String& path)
+{
+    if (t == userTable) return;
+    auto old = userTable;
+    userTable = t;
+    userTablePath = t != nullptr ? path : juce::String();
+    engine.userTable.store (t.get());     // (seq_cst: see freeRetired)
+    if (t != nullptr)
+    {
+        // into the cache (the newest last); what falls out waits for the audio thread
+        tableCache.erase (std::remove (tableCache.begin(), tableCache.end(), t), tableCache.end());
+        tableCache.push_back (t);
+        while (tableCache.size() > 8) { retire (tableCache.front()); tableCache.erase (tableCache.begin()); }
+    }
+    retire (old);
+}
+
+bool MajonezProcessor::loadTable (const juce::File& file, juce::String& error)
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (file));
+    if (r == nullptr) { error = "majonez can't read " + file.getFileName(); return false; }
+    const int n = (int) std::min<juce::int64> (r->lengthInSamples, 1 << 21);
+    if (n < 8) { error = file.getFileName() + " is empty"; return false; }
+    juce::AudioBuffer<float> buf ((int) r->numChannels, n);
+    r->read (&buf, 0, n, 0, true, true);
+    std::vector<float> mono ((size_t) n, 0.f);
+    for (int c = 0; c < buf.getNumChannels(); ++c)
+        for (int i = 0; i < n; ++i) mono[(size_t) i] += buf.getSample (c, i) / (float) buf.getNumChannels();
+    // a Serum table says how long its frames are, in a "clm " chunk: "<!>2048 ..."
+    int frameLen = 0;
+    if (file.hasFileExtension ("wav;wave"))
+    {
+        juce::MemoryBlock head;
+        if (file.loadFileAsData (head))
+        {
+            const auto* d = (const char*) head.getData();
+            const size_t sz = std::min<size_t> (head.getSize(), 1 << 16);
+            for (size_t i = 0; i + 16 < sz; ++i)
+                if (d[i] == 'c' && d[i + 1] == 'l' && d[i + 2] == 'm' && d[i + 3] == ' ')
+                {
+                    const juce::String text (juce::CharPointer_ASCII (d + i + 8), 12);
+                    if (text.startsWith ("<!>")) frameLen = text.substring (3).getIntValue();
+                    break;
+                }
+        }
+        if (frameLen < 16 || frameLen > 8192) frameLen = 0;
+    }
+    auto t = WaveTable::fromAudio (file.getFileNameWithoutExtension(), mono.data(), n, frameLen);
+    if (t == nullptr) { error = "no wavetable in " + file.getFileName(); return false; }
+    setUserTable (std::shared_ptr<const WaveTable> (std::move (t)), file.getFullPathName());
+    setValue (P::Table, (float) Wavetables::userIndex());
+    return true;
+}
 
 bool MajonezProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
@@ -409,7 +518,7 @@ void MajonezProcessor::lanesFromTree (const juce::ValueTree& lt, const juce::Val
 
 // ---------------------------------------------------------------- the sound as a tree
 // version 2: node lanes, the sequencer, detune of its own (it followed chaos), trigger hits as loud as notes
-juce::ValueTree MajonezProcessor::captureSound() const
+juce::ValueTree MajonezProcessor::captureSound (bool withData) const
 {
     juce::ValueTree t ("sound");
     t.setProperty ("version", 2, nullptr);
@@ -421,6 +530,24 @@ juce::ValueTree MajonezProcessor::captureSound() const
     juce::ValueTree s ("seq");
     s.setProperty ("steps", floatsText (seqSteps.data(), kSeqSteps), nullptr);
     t.appendChild (s, nullptr);
+    if (userTable != nullptr)
+    {
+        juce::ValueTree w ("wavetable");
+        w.setProperty ("name", userTable->name, nullptr);
+        w.setProperty ("hash", juce::String::toHexString ((juce::int64) userTable->hash), nullptr);
+        w.setProperty ("frames", userTable->frames(), nullptr);
+        if (userTablePath.isNotEmpty()) w.setProperty ("path", userTablePath, nullptr);
+        if (withData)
+        {
+            // the frames, 16-bit
+            const auto f = userTable->fullFrames();
+            juce::MemoryBlock mb (f.size() * 2);
+            auto* q = (int16_t*) mb.getData();
+            for (size_t i = 0; i < f.size(); ++i) q[i] = (int16_t) juce::jlimit (-32767, 32767, (int) std::lround (f[i] * 32767.f));
+            w.setProperty ("data", mb, nullptr);
+        }
+        t.appendChild (w, nullptr);
+    }
     return t;
 }
 
@@ -451,6 +578,46 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
         prm->setValueNotifyingHost (prm->convertTo0to1 (v));
     }
     lanesFromTree (t.getChildWithName ("lanes"), t.getChildWithName ("seq"));
+    {
+        // the table of your own: the one in use, one seen lately, the frames it brings, or the file it came from
+        const auto w = t.getChildWithName ("wavetable");
+        if (! w.isValid()) setUserTable (nullptr);
+        else
+        {
+            const auto hash = (uint64_t) w["hash"].toString().getHexValue64();
+            std::shared_ptr<const WaveTable> found;
+            for (const auto& c : tableCache) if (c->hash == hash) found = c;
+            if (found == nullptr && w.hasProperty ("data"))
+            {
+                if (const auto* mb = w["data"].getBinaryData())
+                {
+                    const int count = (int) (mb->getSize() / 2 / WaveTable::kSize);
+                    const auto* q = (const int16_t*) mb->getData();
+                    std::vector<std::vector<float>> cycles;
+                    for (int k = 0; k < count && k < WaveTable::kMaxFrames; ++k)
+                    {
+                        std::vector<float> c ((size_t) WaveTable::kSize);
+                        for (int i = 0; i < WaveTable::kSize; ++i) c[(size_t) i] = (float) q[(size_t) k * WaveTable::kSize + (size_t) i] / 32767.f;
+                        cycles.push_back (std::move (c));
+                    }
+                    if (auto tb = WaveTable::fromCycles (w["name"].toString(), cycles, false))
+                    {
+                        tb->hash = hash;
+                        found = std::shared_ptr<const WaveTable> (std::move (tb));
+                    }
+                }
+            }
+            if (found != nullptr) setUserTable (found, w["path"].toString());
+            else
+            {
+                const juce::File file (w["path"].toString());
+                juce::String err;
+                const float tableNow = value (P::Table);
+                if (! (file.existsAsFile() && loadTable (file, err))) setUserTable (nullptr);
+                setValue (P::Table, tableNow);
+            }
+        }
+    }
     linksFromTree (t.getChildWithName ("links"));
     engine.syncSlots();
 }
@@ -464,6 +631,7 @@ juce::String MajonezProcessor::signature (const juce::ValueTree& t) const
 void MajonezProcessor::timerCallback()
 {
     engine.syncSlots();
+    freeRetired();
     if (applying || (++undoTick % 6) != 0) return;
     if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return;      // a gesture is still going
     auto snap = captureSound();
@@ -520,7 +688,7 @@ void MajonezProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     juce::ValueTree st ("majonez");
     st.setProperty ("version", 1, nullptr);
-    st.appendChild (captureSound(), nullptr);
+    st.appendChild (captureSound (true), nullptr);
     juce::ValueTree midi ("midi");
     for (int c = 0; c < 128; ++c)
     {

@@ -38,4 +38,24 @@ void background (juce::Graphics& g, juce::Rectangle<float> r);
 
 // a source's colour
 juce::Colour srcColour (int src);
+
+// ---- the colour system: hue says what a thing is (its note, its section, the source moving it), brightness how
+// much you hear it, white a hit, red only too loud
+namespace C
+{
+const juce::Colour win { 0xff181A29 }, field { 0xff12141F }, card { 0xff1E2134 }, track { 0xff2A2D44 }, dim { 0xff4A4E6B },
+                   quiet { 0xff8A8EAA }, sub { 0xffAEB1C9 }, body { 0xffD0D2E1 }, cream { 0xffFFF4D6 }, gold { 0xffFFD60A },
+                   amber { 0xffFFBF1C }, hot { 0xffFF5A4E }, ok { 0xff5EF0B5 }, line { 0x1aAEB1C9 };
+}
+// a note's colour: its place on the circle of fifths, so the notes of a chord sit close and a clash stands apart
+juce::Colour noteColour (int pitchClass);
+// the colours of the voices (the keys you hold), in turn
+juce::Colour voiceColour (int k);
+// quiet to loud
+juce::Colour heatColour (float w);
+// the seven sections: voices, timbre, filter, envelope, field, motion, trigger
+enum Section { SVoices, STimbre, SFilter, SEnvelope, SField, SMotion, STrigger, SNone };
+juce::Colour sectionHue (int section);
+int sectionOf (int param);              // which section a synth parameter lives in (SNone: none)
+juce::String sectionName (int section);
 } // namespace mz::ui

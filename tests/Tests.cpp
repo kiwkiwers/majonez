@@ -17,6 +17,7 @@ bool notesEnd (int rounds);
 void renderPresets (int first, const juce::File& dir);
 void renderTones (const juce::File& dir);
 bool newFeatures();
+bool wavetableTests();
 
 namespace
 {
@@ -109,6 +110,7 @@ int main (int argc, char** argv)
         if (only.startsWith ("render")) { renderPresets (c, out); return 0; }
         if (only.startsWith ("tone")) { renderTones (out); return 0; }
         if (only.startsWith ("features")) return newFeatures() ? 0 : 1;
+        if (only == "tables") return wavetableTests() ? 0 : 1;
         if (only.startsWith ("shots")) goto window;
         if (only.startsWith ("swarm"))
         {
@@ -249,6 +251,7 @@ int main (int argc, char** argv)
     }
     // ---- node lanes, the trigger grid, the new sources, forces, pitch and mix, the filters
     if (! newFeatures()) ++fails;
+    if (! wavetableTests()) ++fails;
     // ---- rough handling: two threads at once, random settings, every sample rate, one core and many
     {
         const bool longRun = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_LONG", {}).isNotEmpty();
@@ -322,44 +325,77 @@ window:
             drive (0.2, {});
             shot (*e, out.getChildFile ("10 scaled 150.png"));
             e->setScale (1.f);
-            // the new pages: forces, the nodes page with a drawn chord, the sequencer, the compact layout
-            e->showFieldRowForTests (1);
-            p.setValue (P::Gravity, 0.6f); p.setValue (P::Path, 1.f);
-            drive (0.6, {});
-            shot (*e, out.getChildFile ("11 forces.png"));
-            e->showFieldRowForTests (0);
+            // the sections one by one, each with something to show
+            for (int k = 0; k < 7; ++k)
+            {
+                e->openSectionForTests (k);
+                if (k == 5) { p.setValue (P::Gravity, 0.6f); p.setValue (P::Path, 1.f); }
+                if (k == 6) p.setValue (P::Trig, 1.f);
+                drive (0.6, {});
+                shot (*e, out.getChildFile ("11 section " + juce::String (k) + ".png"));
+            }
+            p.setValue (P::Trig, 0.f);
+            e->openSectionForTests (2);
             p.setValue (P::FMode, 5.f);
-            drive (0.2, {});
+            drive (0.3, {});
             shot (*e, out.getChildFile ("12 formant.png"));
             p.setValue (P::FMode, 4.f); p.setValue (P::Res, 0.8f);
-            drive (0.2, {});
+            drive (0.3, {});
             shot (*e, out.getChildFile ("13 comb.png"));
             p.setValue (P::FMode, 0.f);
+            // a chord drawn on the lane, in the notes' colours; then by voice and by level
             for (int i = 0; i < kMaxNodes; ++i) { static const int ch[] = { 0, 4, 7, 12 }; p.lanes[(size_t) NT::Tune].offset[(size_t) i] = (float) ch[i % 4] / 48.f; }
             p.lanes[(size_t) NT::Cut].offset[3] = 0.3f;
             p.linksChanged();
-            e->showNodesForTests();
             e->setLaneForTests (NT::Tune);
+            e->openSectionForTests (0);
             bool again = false;
-            drive (0.8, [&again] (juce::MidiBuffer& m, int) { if (again) return; again = true; m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0); });
-            shot (*e, out.getChildFile ("14 nodes lane tune.png"));
+            drive (0.8, [&again] (juce::MidiBuffer& m, int) { if (again) return; again = true; m.addEvent (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100), 0); });
+            shot (*e, out.getChildFile ("14 lane chord by note.png"));
+            e->setColourModeForTests (1);
+            drive (0.3, {});
+            shot (*e, out.getChildFile ("15 by voice.png"));
+            e->setColourModeForTests (2);
             e->setLaneForTests (NT::Cut);
             drive (0.3, {});
-            shot (*e, out.getChildFile ("15 nodes lane cutoff.png"));
+            shot (*e, out.getChildFile ("16 by level, lane cutoff.png"));
+            e->setColourModeForTests (0);
+            // a source under the pointer lights what it moves
+            p.addLink (Src::Lfo1, P::Cutoff);
+            e->openSectionForTests (2);
+            e->hoverSourceForTests (Src::Lfo1);
+            drive (0.5, {});
+            shot (*e, out.getChildFile ("17 lfo lights what it moves.png"));
+            e->hoverSourceForTests (-1);
             p.addLink (Src::Seq, P::Cutoff);
             e->selectSource (Src::Seq);
             drive (0.5, {});
-            shot (*e, out.getChildFile ("16 sequencer.png"));
+            shot (*e, out.getChildFile ("18 sequencer.png"));
             e->selectSource (-1);
-            e->setLayoutForTests (true);
-            for (int k = 0; k < 7; ++k)
+            // a wavetable of its own
             {
-                e->showCompactPageForTests (k);
-                drive (0.3, {});
-                shot (*e, out.getChildFile ("17 compact " + juce::String (k) + ".png"));
+                std::vector<float> x (48000);
+                for (size_t i = 0; i < x.size(); ++i) { const double tt = (double) i / 48000.0; double vv = 0.0; for (int hh = 1; hh <= 12; ++hh) vv += std::sin (2.0 * juce::MathConstants<double>::pi * 165.0 * hh * tt) / hh * (hh % 3 == 0 ? 2.0 * tt : 1.0); x[i] = (float) (0.4 * vv); }
+                auto tb = WaveTable::fromAudio ("my sound", x.data(), (int) x.size());
+                p.setUserTable (std::shared_ptr<const WaveTable> (std::move (tb)));
+                p.setValue (P::Table, (float) Wavetables::userIndex());
+                p.addLink (Src::Field, P::Position);
+                e->openSectionForTests (1);
+                drive (0.6, {});
+                shot (*e, out.getChildFile ("19 your own wavetable.png"));
             }
-            e->setLayoutForTests (false);
-            drive (0.2, {});
+            // the card of the node under the pointer
+            e->setColourModeForTests (0);
+            e->pointAtFieldForTests (361.f, 210.f);
+            drive (0.4, {});
+            shot (*e, out.getChildFile ("21 node card.png"));
+            e->pointAtFieldForTests (-1.f, -1.f);
+            for (int tbl : { 1, 4, 12 })
+            {
+                p.setValue (P::Table, (float) tbl);
+                drive (0.3, {});
+                shot (*e, out.getChildFile ("20 table " + juce::String (tbl) + ".png"));
+            }
             check (true, "window drawn (see the PNG files)");
         }
         else check (false, "the editor opens");

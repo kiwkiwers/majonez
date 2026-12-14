@@ -81,7 +81,11 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     int hoverNode = -1;                      // the field rings this node
+    // the slim lane under the field: one line of controls, the bars in their nodes' colours
+    void setSlim (bool b) { slim = b; resized(); repaint(); }
 private:
+    bool slim = false;
+    void paintSlim (juce::Graphics&);
     UiHost& host;
     bool wide;
     int tgt = NT::Tune, layer = 0;          // layer 0 offset, 1 depth

@@ -68,8 +68,9 @@ juce::Rectangle<float> Keys::keyRect (int n) const
 {
     const float ww = (float) getWidth() / 21.f, h = (float) getHeight();
     if (! isBlack (n)) return { (float) whiteIndex (n) * ww, 0.f, ww, h };
-    const float x = (float) (whiteIndex (n - 1) + 1) * ww - 13.f;
-    return { x, 0.f, 26.f, h * 0.62f };
+    const float bw = std::min (26.f, ww * 0.56f);
+    const float x = (float) (whiteIndex (n - 1) + 1) * ww - bw * 0.5f;
+    return { x, 0.f, bw, h * 0.6f };
 }
 
 int Keys::keyAt (juce::Point<float> p, float& vel) const
@@ -145,15 +146,15 @@ void Keys::paint (juce::Graphics& g)
     std::array<bool, 128> on {};
     for (const auto& vv : v.voices) if (vv.note >= 0 && ! vv.released) on[(size_t) vv.note] = true;
     for (int n = kLow; n <= kHigh; ++n) if (kb.isNoteOn (1, n)) on[(size_t) n] = true;
+    // a note you hold wears its colour (the same as its nodes); a new one flashes white
     for (int n = kLow; n <= kHigh; ++n)
     {
         if (isBlack (n)) continue;
-        const auto r = keyRect (n).reduced (0.5f, 0.f);
+        const auto r = keyRect (n).reduced (1.f, 0.f);
         juce::Path p; p.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), 6.f, 6.f, false, false, true, true);
-        g.setColour (on[(size_t) n] ? mixC (Pl.keyW, Pl.gold, 0.8f) : Pl.keyW);
+        g.setColour (on[(size_t) n] ? host.keyColour (n) : juce::Colour (0xffE9EAF0));
         g.fillPath (p);
-        if (flash[(size_t) n] > 0.02f) { g.setColour (withA (Pl.gold, flash[(size_t) n] * 0.5f)); g.fillPath (p); }
-        g.setColour (withA (Pl.ink, 0.9f)); g.strokePath (p, juce::PathStrokeType (1.f));
+        if (flash[(size_t) n] > 0.02f) { g.setColour (withA (juce::Colours::white, flash[(size_t) n] * 0.8f)); g.fillPath (p); }
         if (n % 12 == 0)
         {
             g.setFont (mono (8.5f, 500)); g.setColour (withA (Pl.ink, 0.55f));
@@ -165,10 +166,10 @@ void Keys::paint (juce::Graphics& g)
         if (! isBlack (n)) continue;
         const auto r = keyRect (n);
         juce::Path p; p.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), 5.f, 5.f, false, false, true, true);
-        g.setColour (on[(size_t) n] ? Pl.gold : Pl.keyB);
+        g.setColour (on[(size_t) n] ? host.keyColour (n) : juce::Colour (0xff232537));
         g.fillPath (p);
-        if (flash[(size_t) n] > 0.02f) { g.setColour (withA (Pl.gold, flash[(size_t) n] * 0.6f)); g.fillPath (p); }
-        g.setColour (Pl.ink); g.strokePath (p, juce::PathStrokeType (1.f));
+        if (flash[(size_t) n] > 0.02f) { g.setColour (withA (juce::Colours::white, flash[(size_t) n] * 0.8f)); g.fillPath (p); }
+        g.setColour (C::win); g.strokePath (p, juce::PathStrokeType (1.5f));
     }
 }
 
@@ -190,24 +191,29 @@ void Meter::tick()
 
 void Meter::paint (juce::Graphics& g)
 {
-    const auto& Pl = pal();
-    constexpr float L = 62.f;
-    for (int c = 0; c < 2; ++c)
-    {
-        const float y = 9.f + (float) c * 7.f;
-        g.setColour (mute (0.14f)); g.fillRect (0.f, y, L, 4.f);
-        juce::ColourGradient gr (Pl.rod, 0.f, 0.f, Pl.red, L, 0.f, false);
-        gr.addColour (0.8, Pl.gold);
-        g.setGradientFill (gr); g.fillRect (0.f, y, L * lv[c], 4.f);
-        g.setColour (Pl.cream); g.fillRect (std::min (L - 1.f, L * pk[c]), y - 1.f, 1.5f, 6.f);
-    }
-    g.setFont (mono (9.5f, 500));
-    g.setColour (Pl.lab); g.drawSingleLineText ("cpu", 70, 12);
-    g.setColour (cpu > 60.f ? Pl.coral : Pl.cream); g.drawSingleLineText (juce::String (juce::roundToInt (cpu)) + "%", 70, 24);
+    // calm (mint), warm (amber), too hot (red)
+    auto ramp = [] (float v) { return v < 0.7f ? C::ok : (v < 0.9f ? C::amber : C::hot); };
+    const float H = (float) getHeight(), cy = H * 0.5f;
+    const float out = std::max (lv[0], lv[1]);
+    const float gr = host.proc().engine.limiterGr.load (std::memory_order_relaxed);
+    g.setFont (mono (11.f, 400)); g.setColour (C::quiet);
+    g.drawText ("out", juce::Rectangle<float> (0.f, 0.f, 26.f, H), juce::Justification::centredLeft, false);
+    g.setColour (C::track); g.fillRoundedRectangle (28.f, cy - 1.5f, 40.f, 3.f, 1.5f);
+    g.setColour (ramp (out)); g.fillRoundedRectangle (28.f, cy - 1.5f, 40.f * std::min (1.f, out), 3.f, 1.5f);
+    g.setColour (C::cream); g.fillRect (28.f + 39.f * std::min (1.f, std::max (pk[0], pk[1])), cy - 3.f, 1.f, 6.f);
+    if (std::abs (gr) > 0.5f) { limitAt = host.now(); }
+    const float la = (float) juce::jlimit (0.0, 1.0, 1.0 - (host.now() - limitAt - 0.4) / 0.4);
+    g.setColour (withA (C::hot, la));
+    g.drawText ("limit", juce::Rectangle<float> (72.f, 0.f, 40.f, H), juce::Justification::centredLeft, false);
+    g.setColour (C::quiet);
+    g.drawText ("cpu", juce::Rectangle<float> (114.f, 0.f, 28.f, H), juce::Justification::centredLeft, false);
+    const float c = std::min (1.f, cpu / 100.f);
+    g.setColour (C::track); g.fillRoundedRectangle (142.f, cy - 1.5f, 28.f, 3.f, 1.5f);
+    g.setColour (ramp (c)); g.fillRoundedRectangle (142.f, cy - 1.5f, std::max (2.f, 28.f * c), 3.f, 1.5f);
 }
 
 void Meter::mouseEnter (const juce::MouseEvent&)
 {
-    host.showHelp ("output level (left and right) and how much of your computer's time majonez takes. turn quality down in settings if it is high");
+    host.showHelp ("out: how loud majonez is (mint calm, amber warm, red too hot; \"limit\" lights when the limiter catches a peak). cpu: how much of your computer's time it takes. turn quality down in settings if it runs high");
 }
 } // namespace mz::ui

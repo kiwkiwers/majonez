@@ -1,4 +1,6 @@
-// majonez: the window.
+// majonez: the window. One calm screen: the field (the one big thing) with the node lane under it, seven sections
+// on the right (one open at a time), the sources, the keys and a line that says what you are pointing at. Colour
+// carries the meaning: a node's hue is its note, a control's hue its section, a band's hue the source moving it.
 #pragma once
 #include "PluginProcessor.h"
 #include "ui/Widgets.h"
@@ -7,12 +9,14 @@
 #include "ui/PlayViews.h"
 #include "ui/FxViews.h"
 #include "ui/NodeViews.h"
+#include "ui/Sections.h"
 
 namespace mz
 {
-namespace ui { class Popover; class NodesBox; class PresetButton; class Overlay; }
+namespace ui { class Popover; class PresetButton; class Overlay; class TextTab; class ABToggle; }
 
-class MajonezEditor : public juce::AudioProcessorEditor, public ui::UiHost, public juce::DragAndDropContainer, private juce::Timer
+class MajonezEditor : public juce::AudioProcessorEditor, public ui::UiHost, public juce::DragAndDropContainer,
+                      public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
     explicit MajonezEditor (MajonezProcessor&);
@@ -23,7 +27,8 @@ public:
 
     // ---- ui::UiHost
     MajonezProcessor& proc() override { return processor; }
-    void showHelp (const juce::String& s) override;
+    void showHelp (const juce::String& s) override { showHelpIn (s, ui::C::sub); }
+    void showHelpIn (const juce::String& s, juce::Colour c) override;
     int selectedSource() const override { return selSource; }
     void selectSource (int src) override;
     float sourceValue (int src) const override;
@@ -31,29 +36,38 @@ public:
     double now() const override { return clock; }
     void linkDropped (int src, int param) override;
     juce::Rectangle<int> anchorFor (juce::Component& c) override;
+    int colourMode() const override { return colourBy; }
+    int hoverSource() const override { return hoverSrc; }
+    void setHoverSource (int s) override { hoverSrc = s; }
+
+    // ---- files dropped on the window: a wavetable of your own
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override { dropping = false; content.repaint(); }
+    void filesDropped (const juce::StringArray& files, int, int) override;
 
     void setScale (float s);
     void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails& d) override { dragSource = d.sourceComponent.get(); }
     void dragOperationEnded (const juce::DragAndDropTarget::SourceDetails&) override;
     juce::Component::SafePointer<juce::Component> dragSource;
     // tests: drive the window without a message loop
-    void tickForTests() { timerCallback(); }
+    void tickForTests() { testClock = true; timerCallback(); }
     void showPageForTests (bool fx, int slot);
-    void showNodesForTests() { setPage (1); }
-    void setLayoutForTests (bool compact) { setLayout (compact); }
-    void showCompactPageForTests (int k) { selectCompact (k); }
-    void showFieldRowForTests (int k) { setFieldRow (k); }
+    void openSectionForTests (int k) { sections->open (k); }
+    void setColourModeForTests (int m) { colourBy = m; }
     void setLaneForTests (int nodeTarget) { lane->setTarget (nodeTarget); }
+    void hoverSourceForTests (int s) { hoverSrc = s; }
+    void pointAtFieldForTests (float x, float y) { field->pointAtForTests ({ x, y }); }
     void openPopoverForTests (int which);
 private:
     MajonezProcessor& processor;
     SynthView synthView;
     double clock = 0.0, lastTick = 0.0;
-    int selSource = -1;
-    int page = 0;                       // 0 sound, 1 nodes, 2 effects
-    bool fxPage = false, compact = false;
-    int fieldRow = 0, compactSel = 0;
+    bool testClock = false;             // (tests: one frame is a 60th of a second, however fast they run)
+    int selSource = -1, hoverSrc = -1, colourBy = 0;
+    bool fxPage = false, dropping = false;
     juce::String help, defaultHelp;
+    juce::Colour helpColour { ui::C::sub };
     double helpAt = 0.0;
 
     struct Content : public juce::Component
@@ -66,35 +80,16 @@ private:
     Content content { *this };
 
     // header
-    std::unique_ptr<ui::Pill> tabSound, tabNodes, tabFx, pickA, pickB;
+    std::unique_ptr<ui::TextTab> tabSound, tabFx;
+    std::unique_ptr<ui::ABToggle> ab;
     std::unique_ptr<ui::IconButton> undoB, redoB, settingsB, prevB, nextB;
     std::unique_ptr<ui::PresetButton> presetB;
     std::unique_ptr<ui::Meter> meter;
-    // sound page: the field on the left; on the right the sound's panels, or the nodes' (lane and per-node controls)
-    juce::Component soundPage, fxPageComp, soundRight, nodesRight, rowMotion, rowForces, compactPage;
+    // the sound
+    juce::Component soundPage, fxPageComp;
     std::unique_ptr<ui::FieldView> field;
-    std::unique_ptr<ui::TimbreView> timbre;
-    std::unique_ptr<ui::PitchView> pitch;
-    std::unique_ptr<ui::FmView> fm;
-    std::unique_ptr<ui::NetView> net;
-    std::unique_ptr<ui::FoldView> fold;
-    std::unique_ptr<ui::FilterView> filter;
-    std::unique_ptr<ui::AmpView> amp;
-    juce::OwnedArray<ui::Knob> knobs;
-    juce::OwnedArray<ui::ChoicePills> choices;
-    juce::OwnedArray<ui::MenuCell> menus;
-    std::unique_ptr<ui::Pill> trigPill, trigPill2, seedPill, rowMotionP, rowForcesP;
     std::unique_ptr<ui::LaneEditor> lane;
-    // the compact layout: seven main controls, each with its own row of controls under it
-    struct CompactPage { juce::Component* holder; ui::Canvas* view; };
-    juce::OwnedArray<juce::Component> compactHolders;
-    juce::OwnedArray<ui::Pill> compactTabs;
-    std::vector<ui::Canvas*> compactViews;
-    std::unique_ptr<ui::PitchView> cPitch;
-    std::unique_ptr<ui::TimbreView> cTimbre;
-    std::unique_ptr<ui::FilterView> cFilter;
-    std::unique_ptr<ui::AmpView> cAmp, cAmpTrig;
-    std::unique_ptr<ui::NodesBox> nodesBox;
+    std::unique_ptr<ui::Sections> sections;
     std::unique_ptr<ui::ModStrip> modStrip;
     std::unique_ptr<ui::ModEditor> modEditor;
     // keys
@@ -105,30 +100,28 @@ private:
     std::unique_ptr<ui::RoutingView> routing;
     std::unique_ptr<ui::FxPanel> fxPanel;
     std::unique_ptr<ui::Pill> rainClear;
-    // popovers
+    // popovers, the cable while you drag a source, the file chooser
     std::unique_ptr<ui::Popover> popover;
     std::unique_ptr<ui::Overlay> overlay;
+    std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tips { this, 600 };
     int lastLearn = -1;
+    // a new link: a line from the source to what it moves, drawn out once
+    struct LinkFx { juce::Point<float> a, b; juce::Colour c; double t; };
+    std::vector<LinkFx> linkFx;
 
     friend struct Content;
     friend class ui::Overlay;
     void paintContent (juce::Graphics& g);
     void timerCallback() override;
-    void setPage (int p);
-    void setLayout (bool compactLayout);
-    void setFieldRow (int k);
-    void selectCompact (int k);
+    void setPage (bool effects);
     void placeModEditor();
-    void buildNodes();
-    void buildCompact();
-    ui::MenuCell* menuCell (int param, float size, int x, int y, int w, juce::Component& parent, const juce::String& label = {});
     void closePopovers();
     void openPresets();
     void openSettings();
     void openAdd (int chain, juce::Rectangle<int> anchor);
-    ui::Knob* knob (int param, float size, int x, int y, juce::Component& parent, const juce::String& label = {}, int cell = 0);
-    void buildSound();
+    void loadTableFile();
+    void tableLoaded (const juce::File& f);
     void buildKeys();
     void buildFx();
 };

@@ -1,5 +1,6 @@
 #include "Synth.h"
 #include "Params.h"
+#include "Wavetable.h"
 #include "sst/filters/FilterConfiguration.h"
 
 namespace mz
@@ -329,6 +330,11 @@ void Synth::fillCtx (int m) noexcept
     ctx.netMode = (int) rv[P::NetMode]; ctx.octave = (int) rv[P::Octave];
     filterOf ((int) rv[P::FMode], (int) rv[P::FModel], ctx.fType, ctx.fSub);
     ctx.fMode = (int) rv[P::FMode]; ctx.fQuant = (int) rv[P::FQuant];
+    {
+        const int ti = (int) rv[P::Table];
+        const auto& tables = Wavetables::get();
+        ctx.table = ti >= tables.count() ? (in->userTable != nullptr ? in->userTable : &tables[0]) : &tables[ti];
+    }
     ctx.path = (int) rv[P::Path];
     ctx.trig = rv[P::Trig] > 0.5f;
     ctx.trigDiv = ctx.trig ? (int) rv[P::TrigSync] : 0;

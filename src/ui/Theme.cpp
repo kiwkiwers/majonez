@@ -60,9 +60,9 @@ juce::Font headingFont() { return juce::Font (juce::FontOptions (faces().sansB).
 
 void heading (juce::Graphics& g, const juce::String& s, float x, float y)
 {
-    g.setFont (headingFont());
-    g.setColour (pal().hd);
-    g.drawSingleLineText (s.toUpperCase(), juce::roundToInt (x), juce::roundToInt (y + 9.f));
+    g.setFont (sans (11.5f, 500));
+    g.setColour (C::sub);
+    g.drawSingleLineText (s, juce::roundToInt (x), juce::roundToInt (y + 9.f));
 }
 
 float grainAmount() { return 0.15f; }
@@ -101,11 +101,10 @@ void grain (juce::Graphics& g, juce::Rectangle<float> r, float amount)
 
 void panel (juce::Graphics& g, juce::Rectangle<float> r, float radius)
 {
-    const auto& P = pal();
-    g.setGradientFill (juce::ColourGradient (withA (P.panTop, P.aPanTop), r.getX(), r.getY(), withA (P.panBot, P.aPanBot), r.getX(), r.getBottom(), false));
-    g.fillRoundedRectangle (r, radius);
-    g.setColour (mute (P.aLine));
-    g.drawRoundedRectangle (r.reduced (0.5f), radius, 1.f);
+    g.setColour (withA (C::field, 0.7f));
+    g.fillRoundedRectangle (r, std::max (radius, 14.f));
+    g.setColour (C::line);
+    g.drawRoundedRectangle (r.reduced (0.5f), std::max (radius, 14.f), 1.f);
 }
 
 void surface (juce::Graphics& g, juce::Rectangle<float> r, float grainA, float radius)
@@ -148,6 +147,54 @@ void background (juce::Graphics& g, juce::Rectangle<float> r)
     grain (g, r, 0.55f);
 }
 
+juce::Colour noteColour (int pc)
+{
+    const int f = ((pc % 12 + 12) % 12) * 7 % 12;
+    return juce::Colour::fromHSL ((float) ((45 + f * 30) % 360) / 360.f, 0.85f, 0.70f, 1.f);
+}
+
+juce::Colour voiceColour (int k)
+{
+    static const juce::Colour c[] = { juce::Colour (0xff8FD8FF), juce::Colour (0xff5EF0B5), juce::Colour (0xffFFB48A), juce::Colour (0xffE59BFF) };
+    return c[((k % 4) + 4) % 4];
+}
+
+juce::Colour heatColour (float w)
+{
+    w = juce::jlimit (0.f, 1.f, w);
+    if (w < 0.5f) return mixC (juce::Colour (0xff3A3F5E), juce::Colour (0xff979BB7), w * 2.f);
+    return mixC (juce::Colour (0xffFFBF1C), juce::Colour (0xffFFF4D6), (w - 0.5f) * 2.f);
+}
+
+juce::Colour sectionHue (int s)
+{
+    static const juce::Colour c[] = { juce::Colour (0xff9DB4FF), juce::Colour (0xffFFB892), juce::Colour (0xff86E0D0), juce::Colour (0xffC7B3FF),
+                                      juce::Colour (0xffFFD60A), juce::Colour (0xffFF9FCF), juce::Colour (0xffC6E98A), juce::Colour (0xffAEB1C9) };
+    return c[juce::jlimit (0, 7, s)];
+}
+
+juce::String sectionName (int s)
+{
+    static const char* n[] = { "voices", "timbre", "filter", "envelope", "field", "motion", "trigger", "" };
+    return n[juce::jlimit (0, 7, s)];
+}
+
+int sectionOf (int p)
+{
+    switch (p)
+    {
+        case P::Nodes: case P::Spread: case P::Snap: case P::Tune: case P::Detune: case P::Octave: case P::Fine: case P::Doppler:
+        case P::Pan: case P::Width: case P::Root: case P::ScaleType: return SVoices;
+        case P::Table: case P::Position: case P::Fm: case P::Ratio: case P::Net: case P::NetMode: case P::Fold: case P::Anchor: return STimbre;
+        case P::FMode: case P::FModel: case P::Cutoff: case P::Res: case P::KeyTrack: case P::Noise: case P::FQuant: return SFilter;
+        case P::Att: case P::Dec: case P::Sus: case P::Rel: case P::VelSens: case P::Level: return SEnvelope;
+        case P::ObsX: case P::ObsY: case P::Reach: case P::Focus: case P::Shape: case P::Scale: case P::Spin: case P::Warp: case P::SeedLock: return SField;
+        case P::Speed: case P::Chaos: case P::Impact: case P::Path: case P::Orbit: case P::Scatter: case P::Gravity: case P::Repel: case P::Strobe: return SMotion;
+        case P::Trig: case P::Ring: case P::TrigSync: return STrigger;
+        default: return SNone;
+    }
+}
+
 juce::Colour srcColour (int s)
 {
     const auto& P = pal();
@@ -158,16 +205,16 @@ juce::Colour srcColour (int s)
         case Src::NodeY: return P.coral;
         case Src::NodeRnd: return P.lav;
         case Src::Hit: return P.cream;
-        case Src::Drift: return P.mint.interpolatedWith (P.lav, 0.5f);
+        case Src::Drift: return P.mint;
         case Src::NodeSeq: return P.gold.interpolatedWith (P.orchid, 0.55f);
-        case Src::Seq: return P.gold.interpolatedWith (P.orchid, 0.3f);
+        case Src::Seq: return juce::Colour (0xffFFE066);
         case Src::Follow: return P.cyan.interpolatedWith (P.mint, 0.4f);
         case Src::CcA: return P.sky.interpolatedWith (P.mint, 0.5f);
         case Src::CcB: return P.coral.interpolatedWith (P.peach, 0.5f);
-        case Src::Env2: return P.mint;
+        case Src::Env2: return P.orchid;
         case Src::Env3: return P.mint.interpolatedWith (P.cyan, 0.45f);
         case Src::Lfo1: return P.coral;
-        case Src::Lfo2: return P.orchid;
+        case Src::Lfo2: return P.lav;
         case Src::Lfo3: return P.peach;
         case Src::Vel: return P.lav;
         case Src::Lift: return P.lav.interpolatedWith (P.sky, 0.5f);
@@ -176,7 +223,7 @@ juce::Colour srcColour (int s)
         case Src::Slide: return P.mint;
         case Src::Bend: return P.sky;
         case Src::NoteRnd: return P.orchid.interpolatedWith (P.cream, 0.35f);
-        case Src::Wheel: return P.sky;
+        case Src::Wheel: return P.cyan;
         case Src::Aftertouch: return P.peach;
         case Src::Expr: return P.cyan;
         case Src::Mac1: return P.gold;

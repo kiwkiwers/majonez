@@ -14,11 +14,12 @@ public:
     int src;
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override;
-    void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { hover = false; repaint(); if (host.hoverSource() == src) host.setHoverSource (-1); }
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void tick();
+    bool slim = false;
 private:
     UiHost& host;
     bool hover = false, dragged = false;
@@ -38,8 +39,12 @@ public:
     void tick();
     void showTab (int t);
     int tab = 0;
+    // one quiet row: "sources", which group, and the group's sources, alive
+    void setSlim (bool b);
 private:
     UiHost& host;
+    bool slim = false;
+    std::unique_ptr<MenuPill> group;
     juce::OwnedArray<Pill> tabs;
     juce::OwnedArray<Chip> chips;
     int lastSel = -2;

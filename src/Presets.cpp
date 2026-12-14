@@ -535,6 +535,118 @@ const Factory kFactory[] = {
         b.fx (0, chimera::FXComp);
         b.fx (1, chimera::FXAmbient, { { "mix", 0.3f } });
         b.set ("master", -0.1f); } },
+
+    // ---------------------------------------------------------------- the wavetables, and the effects that came with them
+    // (table: 0 classic, 1 basic, 2 pulse width, 3 hard sync, 4 vowels, 5 brightness, 6 odd even, 7 organ, 8 fm, 9 fold,
+    // 10 glass, 11 digital, 12 spectra, 13 harmonics; position in the table's own 0..17, left to right)
+    { "vowel garden", "pad", [] (Builder& b) {         // every node a vowel of its own: nearer the Observer, further along a e i o u
+        b.set ("table", 4); b.set ("position", 4.f); b.set ("nodes", 28); b.set ("spread", 0.28f); b.set ("snap", 1); b.set ("speed", 0.16f);
+        b.set ("chaos", 0.3f); b.set ("att", 0.5f); b.set ("dec", 0.5f); b.set ("sus", 0.85f); b.set ("rel", 0.68f); b.set ("cutoff", 0.78f);
+        b.set ("res", 0.1f); b.set ("detune", 0.12f); b.set ("focus", 0.35f); b.set ("fold", 0.f); b.set ("net", 0.05f); b.set ("fm", 0.f);
+        b.link (Src::Field, "position", 0.f, 0.55f);
+        b.link (Src::Lfo2, "obsX", -0.3f, 0.3f, CurveKind::S);
+        b.link (Src::Wheel, "position", 0.f, 0.3f);
+        b.fx (0, chimera::FXWymiar, { { "buttons", 2.f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.32f }, { "size", 0.6f } });
+        b.set ("master", -3.7f); } },
+    { "sync sweep", "lead", [] (Builder& b) {          // hard sync opened by each note's own envelope, one voice gliding
+        b.set ("table", 3); b.set ("position", 1.f); b.set ("mode", 2); b.set ("glide", 0.22f); b.set ("nodes", 6); b.set ("spread", 0.f);
+        b.set ("detune", 0.14f); b.set ("snap", 0); b.set ("speed", 0.4f); b.set ("chaos", 0.15f); b.set ("cutoff", 0.82f); b.set ("res", 0.15f);
+        b.set ("att", 0.02f); b.set ("dec", 0.4f); b.set ("sus", 0.75f); b.set ("rel", 0.25f); b.set ("fold", 0.f); b.set ("net", 0.f); b.set ("fm", 0.f);
+        b.set ("e2a", 0.08f); b.set ("e2d", 0.62f); b.set ("e2s", 0.25f); b.set ("e2r", 0.4f);
+        b.link (Src::Env2, "position", 0.f, 0.62f);
+        b.link (Src::Wheel, "position", 0.f, 0.3f);
+        b.fx (0, chimera::FXDrive, { { "amt", 0.22f } });
+        b.fx (1, chimera::FXEq, { { "lowcut", 90.f }, { "midfreq", 2500.f }, { "midgain", 2.f }, { "highgain", -3.f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.35f } });
+        b.set ("sendA", 0.22f);
+        b.set ("master", -3.8f); } },
+    { "drawbar loft", "keys", [] (Builder& b) {        // an organ: the mod wheel pulls the drawbars out
+        b.set ("table", 7); b.set ("position", 4.f); b.set ("nodes", 12); b.set ("spread", 0.f); b.set ("snap", 0); b.set ("speed", 0.25f);
+        b.set ("chaos", 0.08f); b.set ("detune", 0.06f); b.set ("att", 0.01f); b.set ("dec", 0.4f); b.set ("sus", 0.92f); b.set ("rel", 0.18f);
+        b.set ("cutoff", 0.85f); b.set ("res", 0.f); b.set ("fold", 0.f); b.set ("net", 0.f); b.set ("fm", 0.f); b.set ("focus", 0.15f);
+        b.link (Src::Wheel, "position", 0.f, 0.6f);
+        b.link (Src::Field, "pan", -0.4f, 0.4f);
+        b.fx (0, chimera::FXWymiar, { { "buttons", 4.f } });
+        b.fx (1, chimera::FXEq, { { "lowgain", 2.f }, { "highfreq", 5000.f }, { "highgain", -3.f } });
+        b.fx (2, chimera::FXSpring, { { "mix", 0.18f } });
+        b.set ("master", -4.3f); } },
+    { "glass bell ring", "keys", [] (Builder& b) {     // glass partials, rung by a carrier a fifth up that follows each note
+        b.set ("table", 10); b.set ("position", 6.f); b.set ("nodes", 16); b.set ("spread", 0.2f); b.set ("snap", 1); b.set ("speed", 0.3f);
+        b.set ("chaos", 0.2f); b.set ("att", 0.f); b.set ("dec", 0.62f); b.set ("sus", 0.08f); b.set ("rel", 0.62f); b.set ("cutoff", 0.8f);
+        b.set ("fold", 0.f); b.set ("net", 0.f); b.set ("fm", 0.f);
+        b.link (Src::Vel, "position", 0.f, 0.4f);
+        b.link (Src::Field, "position", 0.f, 0.15f);
+        b.fx (0, chimera::FXRing, { { "track", 1.f }, { "ratio", 1.5f }, { "shape", 0.f }, { "mix", 0.32f }, { "soar", 0.3f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.35f }, { "size", 0.7f } });
+        b.fx (2, chimera::FXComp, { { "thresh", -26.f }, { "ratio", 8.f }, { "attack", 0.5f }, { "release", 120.f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.4f } });
+        b.set ("sendA", 0.18f);
+        b.set ("master", 6.0f);
+        b.fx (5, chimera::FXStereo, { { "out", 6.5f } }); } },
+    { "eight bit letters", "pluck", [] (Builder& b) {  // stepped digital shapes through an old sampler, on tape
+        b.set ("table", 11); b.set ("position", 9.f); b.set ("nodes", 8); b.set ("spread", 0.f); b.set ("snap", 0); b.set ("speed", 0.35f);
+        b.set ("chaos", 0.1f); b.set ("att", 0.f); b.set ("dec", 0.36f); b.set ("sus", 0.35f); b.set ("rel", 0.3f); b.set ("cutoff", 0.9f);
+        b.set ("fold", 0.f); b.set ("net", 0.f); b.set ("fm", 0.f); b.set ("l1rate", 0.3f);
+        b.link (Src::Lfo1, "position", -0.15f, 0.15f);
+        b.link (Src::NodeRnd, "position", -0.1f, 0.1f);
+        b.fx (0, chimera::FXLoFi, { { "rate", 11025.f }, { "bits", 8.f }, { "glitter", 0.3f }, { "filter", 0.4f } });
+        b.fx (1, chimera::FXTape, { { "mix", 1.f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.3f } });
+        b.set ("sendA", 0.2f);
+        b.set ("master", -3.3f); } },
+    { "fold canyon", "bass", [] (Builder& b) {         // a sine folded harder as each note opens, one voice
+        b.set ("table", 9); b.set ("position", 2.f); b.set ("mode", 1); b.set ("glide", 0.1f); b.set ("nodes", 6); b.set ("spread", 0.f); b.set ("octave", -1);
+        b.set ("detune", 0.08f); b.set ("snap", 0); b.set ("speed", 0.3f); b.set ("chaos", 0.1f); b.set ("cutoff", 0.62f); b.set ("res", 0.25f);
+        b.set ("att", 0.f); b.set ("dec", 0.45f); b.set ("sus", 0.6f); b.set ("rel", 0.2f); b.set ("fold", 0.f); b.set ("net", 0.f); b.set ("fm", 0.f);
+        b.set ("e2a", 0.f); b.set ("e2d", 0.5f); b.set ("e2s", 0.15f);
+        b.link (Src::Env2, "position", 0.f, 0.55f);
+        b.link (Src::Vel, "position", 0.f, 0.2f);
+        b.fx (0, chimera::FXComp);
+        b.fx (1, chimera::FXEq, { { "lowcut", 30.f }, { "lowfreq", 90.f }, { "lowgain", 3.f }, { "highcut", 9000.f } });
+        b.set ("master", 1.6f); } },
+    { "spectral drift", "atmosphere", [] (Builder& b) { // every node its own frame of the spectra, wandering; an octave above on a send
+        b.set ("table", 12); b.set ("position", 8.5f); b.set ("nodes", 40); b.set ("spread", 0.3f); b.set ("snap", 1); b.set ("speed", 0.14f);
+        b.set ("chaos", 0.4f); b.set ("att", 0.85f); b.set ("dec", 0.5f); b.set ("sus", 0.8f); b.set ("rel", 0.85f); b.set ("cutoff", 0.66f);
+        b.set ("res", 0.15f); b.set ("fold", 0.f); b.set ("net", 0.1f); b.set ("fm", 0.f); b.set ("driftRate", 0.25f); b.set ("driftSmooth", 1.f);
+        b.link (Src::NodeRnd, "position", -0.45f, 0.45f);
+        b.link (Src::Drift, "position", -0.12f, 0.12f);
+        b.link (Src::Field, "cutoff", 0.f, 0.15f);
+        b.fx (0, chimera::FXAmbient, { { "mix", 0.42f }, { "size", 0.8f } });
+        b.fx (A0, chimera::FXGlitch, { { "note", 12.f }, { "tight", 0.3f }, { "fb", 0.35f }, { "mix", 1.f } });
+        b.set ("sendA", 0.25f);
+        b.set ("master", -4.0f); } },
+    { "pulse choir", "pad", [] (Builder& b) {          // pulse width swept by an lfo, every node a little apart
+        b.set ("table", 2); b.set ("position", 5.f); b.set ("nodes", 24); b.set ("spread", 0.25f); b.set ("snap", 1); b.set ("detune", 0.2f);
+        b.set ("speed", 0.2f); b.set ("chaos", 0.3f); b.set ("att", 0.45f); b.set ("dec", 0.5f); b.set ("sus", 0.8f); b.set ("rel", 0.6f);
+        b.set ("cutoff", 0.6f); b.set ("res", 0.2f); b.set ("fold", 0.f); b.set ("net", 0.f); b.set ("fm", 0.f); b.set ("l1rate", 0.3f);
+        b.link (Src::Lfo1, "position", -0.25f, 0.25f);
+        b.link (Src::NodeRnd, "position", -0.12f, 0.12f);
+        b.link (Src::Field, "cutoff", 0.f, 0.18f);
+        b.fx (0, chimera::FXChorus, { { "mix", 0.3f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.3f } });
+        b.set ("master", -8.5f); } },
+    { "harmonic ladder", "sequence", [] (Builder& b) { // one harmonic at a time: the nearer the Observer, the higher up the ladder
+        b.set ("table", 13); b.set ("position", 0.f); b.set ("nodes", 16); b.set ("trig", 1); b.set ("trigSync", 14); b.set ("ring", 0.55f);
+        b.set ("snap", 2); b.set ("spread", 0.f); b.set ("speed", 0.5f); b.set ("chaos", 0.15f); b.set ("att", 0.f); b.set ("dec", 0.28f);
+        b.set ("sus", 0.f); b.set ("rel", 0.3f); b.set ("cutoff", 0.85f); b.set ("fold", 0.f); b.set ("net", 0.f); b.set ("fm", 0.f); b.set ("focus", 0.3f);
+        b.link (Src::Field, "position", 0.f, 0.45f, CurveKind::Steps);
+        b.link (Src::Wheel, "position", 0.f, 0.3f);
+        b.fx (0, chimera::FXEq, { { "lowcut", 80.f }, { "highgain", -2.f } });
+        b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.42f } });
+        b.fx (1, chimera::FXAmbient, { { "mix", 0.2f } });
+        b.set ("sendA", 0.3f);
+        b.set ("master", 2.2f); } },
+    { "slow brass", "lead", [] (Builder& b) {          // brightness swells in with each note, the way brass opens
+        b.set ("table", 5); b.set ("position", 1.f); b.set ("nodes", 10); b.set ("spread", 0.f); b.set ("snap", 0); b.set ("detune", 0.16f);
+        b.set ("speed", 0.25f); b.set ("chaos", 0.12f); b.set ("att", 0.18f); b.set ("dec", 0.5f); b.set ("sus", 0.85f); b.set ("rel", 0.35f);
+        b.set ("cutoff", 0.9f); b.set ("fold", 0.f); b.set ("net", 0.f); b.set ("fm", 0.f);
+        b.set ("e2a", 0.35f); b.set ("e2d", 0.55f); b.set ("e2s", 0.55f); b.set ("e2r", 0.4f);
+        b.link (Src::Env2, "position", 0.f, 0.7f);
+        b.link (Src::Vel, "position", 0.f, 0.2f);
+        b.fx (0, chimera::FXEq, { { "midfreq", 1200.f }, { "midgain", 2.f }, { "highcut", 12000.f } });
+        b.fx (1, chimera::FXSpring, { { "mix", 0.2f } });
+        b.set ("master", -7.0f); } },
 };
 } // namespace
 
@@ -567,6 +679,7 @@ void MajonezProcessor::initSound()
         params[(size_t) i]->setValueNotifyingHost (params[(size_t) i]->convertTo0to1 (v));
     }
     links.clear();
+    setUserTable (nullptr);
     for (auto& ln : lanes) ln = NodeLane();
     seqSteps = defaultSeq();
     linksChanged();
@@ -604,7 +717,7 @@ bool MajonezProcessor::savePreset (const juce::String& name, const juce::String&
     t.setProperty ("name", name.trim(), nullptr);
     t.setProperty ("category", category.isEmpty() ? juce::String ("yours") : category, nullptr);
     t.setProperty ("version", 1, nullptr);
-    t.appendChild (captureSound(), nullptr);
+    t.appendChild (captureSound (true), nullptr);
     auto xml = t.createXml();
     if (xml == nullptr) return false;
     const auto f = presetDir().getChildFile (clean + ".majonez");

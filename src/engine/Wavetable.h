@@ -1,30 +1,69 @@
-// majonez: the 18 shapes every node reads, band-limited per octave (mip levels), built once.
+// majonez: wavetables. A table is a row of frames, each one cycle, band-limited per octave (mip levels); position
+// morphs through the frames. The factory tables are built once in code; one table of your own can be loaded from a
+// file (Serum-style frames, one cycle, or cycles sliced out of any sound).
 #pragma once
 #include "Defs.h"
+#include <complex>
 
 namespace mz
 {
-class Wavetable
+class WaveTable
 {
 public:
-    static constexpr int kWaves = 18;
-    static constexpr int kSize = 2048;              // samples per cycle
+    static constexpr int kSize = 2048;              // samples per cycle at the full levels
     static constexpr int kMips = 11;                // level k keeps harmonics 1 .. 1024 >> k
-    static const Wavetable& get();
-    // the table for wave w at level m: kSize + 1 samples (the last repeats the first, for interpolation)
-    const float* table (int w, int m) const noexcept { return data.data() + ((size_t) w * kMips + (size_t) m) * (kSize + 1); }
-    // the level whose highest harmonic stays below `nyq` (as a fraction of the sample rate) at `hz`
+    static constexpr int kMaxFrames = 64;           // a table of your own keeps at most this many
+    // samples per cycle at level m: the higher levels need fewer (they keep 16 or more samples per harmonic)
+    static constexpr int sizeOf (int m) noexcept { return m <= 3 ? 2048 : m == 4 ? 1024 : m == 5 ? 512 : 256; }
+    // the level whose highest harmonic stays below 0.45 of the sample rate at `hz`
     static int mipFor (float hz, float sr) noexcept
     {
-        const float h = 0.45f * sr / std::max (1.f, hz);   // harmonics that fit
+        const float h = 0.45f * sr / std::max (1.f, hz);
         int m = 0;
         while (m < kMips - 1 && (float) (1024 >> m) > h) ++m;
         return m;
     }
-    // a small picture of a wave (for the editor): n points of the full-band shape
-    void preview (float pos, float* out, int n) const noexcept;
+    int frames() const noexcept { return nFrames; }
+    // frame f at level m: sizeOf (m) + 1 samples (the last repeats the first, for interpolation)
+    const float* frame (int f, int m) const noexcept { return data.data() + (size_t) f * perFrame + offsets[(size_t) m]; }
+    // a small picture of the table at pos (0..1 across the frames): n points of the shape
+    void preview (float pos01, float* out, int n) const noexcept;
+    // the full-band frames, kSize each (for saving a table of your own)
+    std::vector<float> fullFrames() const;
+    juce::String name;
+    juce::StringArray frameNames;                  // the classic table names its frames; the others don't
+    uint64_t hash = 0;
+
+    // a spectrum: bins 0 .. 1024, in amplitude units (bin h = a e^(i (phase - pi/2)) for a sin (2 pi h x + phase))
+    using Spec = std::vector<std::complex<double>>;
+    // eachFrame: every frame brought to a peak of 1; else the whole table together (keeps a file's own levels)
+    static std::unique_ptr<WaveTable> fromSpectra (const juce::String& name, const std::vector<Spec>& spectra, bool eachFrame);
+    // cycles of any length (each one cycle); harmonics above half their length are left out
+    static std::unique_ptr<WaveTable> fromCycles (const juce::String& name, const std::vector<std::vector<float>>& cycles, bool eachFrame);
+    // a sound from a file: frames of frameLen (a Serum table says so), else 2048-sample frames, one cycle, or
+    // cycles found in the sound (its pitch) or cut from it. nullptr if there is nothing to make a table of
+    static std::unique_ptr<WaveTable> fromAudio (const juce::String& name, const float* x, int n, int frameLen = 0);
+    static Spec spectrumOf (const float* cycle, int len);
+
 private:
-    Wavetable();
+    int nFrames = 0;
+    size_t perFrame = 0;
+    std::array<size_t, kMips> offsets {};
     std::vector<float> data;
+};
+
+// the factory tables, built once (the first time anything asks)
+class Wavetables
+{
+public:
+    static const Wavetables& get();
+    // the choices of the table parameter: the factory tables, then "your own"
+    static const juce::StringArray& names();
+    static int userIndex() noexcept { return names().size() - 1; }
+    int count() const noexcept { return (int) t.size(); }
+    const WaveTable& operator[] (int i) const noexcept { return *t[(size_t) juce::jlimit (0, count() - 1, i)]; }
+private:
+    Wavetables();
+    std::vector<std::unique_ptr<WaveTable>> t;
 };
 } // namespace mz

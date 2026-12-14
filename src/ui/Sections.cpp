@@ -1,0 +1,421 @@
+#include "Sections.h"
+#include "../engine/Wavetable.h"
+
+namespace mz::ui
+{
+namespace
+{
+float ease (double x) { const float u = (float) juce::jlimit (0.0, 1.0, x); return 1.f - (1.f - u) * (1.f - u) * (1.f - u); }
+float c01 (double x) { return (float) juce::jlimit (0.0, 1.0, x); }
+}
+
+// ---------------------------------------------------------------- the wavetable's frames
+FramesView::FramesView (UiHost& h)
+    : Canvas (h, "the wavetable: its frames from first (front) to last (back). the bright one is the position you set; each dot under it is a node, where it reads")
+{
+    load = std::make_unique<Pill> (h, juce::String (juce::CharPointer_UTF8 ("load\xe2\x80\xa6")), [this] { if (onLoad) onLoad(); });
+    load->setHelp ("load a wavetable of your own: a Serum table, a single cycle, or any sound (majonez finds its cycles). or drop the file anywhere on the window. it is kept with the sound");
+    load->setFontSize (10.f);
+    addAndMakeVisible (*load);
+}
+
+void FramesView::resized()
+{
+    load->setBounds (getWidth() - load->idealWidth() - 2, getHeight() - 20, load->idealWidth(), 18);
+}
+
+void FramesView::paint (juce::Graphics& g)
+{
+    auto& pr = host.proc();
+    const auto& v = host.view();
+    const auto& tb = pr.tableNow();
+    const int n = tb.frames();
+    const float W = (float) getWidth(), H = (float) getHeight();
+    const int K = std::min (n, 12);
+    const float dx = 4.5f, dy = 1.5f, fw = W * 0.5f, x0 = 4.f, base = H - 8.f, amp = (H - 10.f - (float) (K - 1) * dy) * 0.48f;
+    float pts[97];
+    auto frameAt = [&] (float pos01, float depth, juce::Colour c, float lw) {
+        tb.preview (pos01, pts, 96);
+        pts[96] = pts[0];
+        const float ox = x0 + depth * dx, oy = base - amp - depth * dy;
+        juce::Path p;
+        for (int i = 0; i <= 96; ++i)
+        {
+            const float x = ox + (float) i / 96.f * fw, y = oy - pts[i] * amp;
+            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+        }
+        g.setColour (c); g.strokePath (p, juce::PathStrokeType (lw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    };
+    // the frames, back to front
+    for (int k = K - 1; k >= 0; --k)
+    {
+        const float u = K > 1 ? (float) k / (float) (K - 1) : 0.f;
+        frameAt (u, (float) k, withA (C::sub, 0.07f + 0.1f * (1.f - u)), 1.f);
+    }
+    // where the nodes read (the newest note), and the position you set
+    const float depthOf = (float) std::max (1, K - 1);
+    const float pos = liveNorm (P::Position);
+    std::vector<std::pair<float, juce::Colour>> marks;
+    if (v.newest >= 0)
+    {
+        const auto& vv = v.voices[(size_t) v.newest];
+        const int step = std::max (1, vv.nodes / 12);
+        bool differs = false;
+        for (int i = 0; i < vv.nodes; i += step)
+        {
+            marks.push_back ({ vv.pos[(size_t) i], host.nodeColour (v.newest, i) });
+            differs = differs || std::abs (vv.pos[(size_t) i] - pos) > 0.004f;
+        }
+        if (differs) for (size_t k = 0; k < marks.size(); k += 3) frameAt (marks[k].first, marks[k].first * depthOf, withA (marks[k].second, 0.45f), 1.f);
+    }
+    frameAt (pos, pos * depthOf, accent, 1.7f);
+    // the frame axis under the stack, a dot per node on it
+    const float ax0 = x0 + fw * 0.5f, ay0 = base + 5.f;
+    g.setColour (withA (C::sub, 0.2f));
+    g.drawLine (ax0, ay0, ax0 + depthOf * dx, ay0 - depthOf * dy, 1.f);
+    for (const auto& m : marks)
+    {
+        const float x = ax0 + m.first * depthOf * dx, y = ay0 - m.first * depthOf * dy;
+        g.setColour (m.second); g.fillEllipse (x - 2.f, y - 2.f, 4.f, 4.f);
+    }
+    {
+        const float x = ax0 + pos * depthOf * dx, y = ay0 - pos * depthOf * dy;
+        g.setColour (accent); g.drawEllipse (x - 3.5f, y - 3.5f, 7.f, 7.f, 1.2f);
+    }
+    // which table, which frame
+    const float tx = x0 + fw + depthOf * dx + 14.f;
+    g.setFont (sans (11.f, 500)); g.setColour (accent);
+    g.drawText (tb.name, juce::Rectangle<float> (tx, 2.f, W - tx, 14.f), juce::Justification::centredLeft, true);
+    g.setFont (mono (10.5f, 400)); g.setColour (C::body);
+    g.drawText (juce::String (n) + (n == 1 ? " frame" : " frames"), juce::Rectangle<float> (tx, 17.f, W - tx, 13.f), juce::Justification::centredLeft, false);
+    g.setColour (C::quiet);
+    const int f = juce::jlimit (1, n, (int) std::lround (pos * (float) (n - 1)) + 1);
+    g.drawText ("at " + juce::String (f), juce::Rectangle<float> (tx, 30.f, W - tx, 13.f), juce::Justification::centredLeft, false);
+}
+
+// ---------------------------------------------------------------- what the Observer hears
+void ReachView::paint (juce::Graphics& g)
+{
+    auto& pr = host.proc();
+    const auto& v = host.view();
+    const float W = (float) getWidth(), H = (float) getHeight();
+    const float reach = 18.f + synthParam (P::Reach).fromNorm (liveNorm (P::Reach)) * 150.f * 1.4f;     // field pixels at 150 a unit
+    const float focus = synthParam (P::Focus).fromNorm (liveNorm (P::Focus));
+    const float far = 2.2f * 18.f + 2.2f * 150.f * 1.4f;          // the axis: out to twice the longest reach
+    const float x0 = 8.f, x1 = W - 8.f, y0 = H - 8.f, y1 = 6.f;
+    auto X = [&] (float d) { return x0 + juce::jlimit (0.f, 1.f, d / far) * (x1 - x0); };
+    auto Y = [&] (float gain) { return y0 - gain * (y0 - y1); };
+    auto gainAt = [&] (float d) { float w = std::max (0.f, 1.f - d / reach); w = w * w * (3.f - 2.f * w); return 1.f + (w - 1.f) * focus; };
+    g.setColour (withA (C::sub, 0.18f)); g.drawLine (x0, y0, x1, y0, 1.f);
+    g.setColour (withA (C::amber, 0.12f)); g.fillRect (juce::Rectangle<float> (x0, y1, X (reach) - x0, y0 - y1));
+    juce::Path p;
+    for (int i = 0; i <= 80; ++i)
+    {
+        const float d = (float) i / 80.f * far;
+        if (i == 0) p.startNewSubPath (X (d), Y (gainAt (d))); else p.lineTo (X (d), Y (gainAt (d)));
+    }
+    g.setColour (accent); g.strokePath (p, juce::PathStrokeType (1.6f));
+    // each node where it is (its distance, from how much the Observer hears it)
+    if (v.newest >= 0)
+    {
+        const auto& vv = v.voices[(size_t) v.newest];
+        for (int i = 0; i < vv.nodes; ++i)
+        {
+            const float w = vv.w[(size_t) i];
+            float d;
+            if (w <= 0.001f) d = reach * (1.08f + 0.5f * std::fmod ((float) i * 0.618f, 1.f));
+            else
+            {
+                // the smoothstep backwards (Newton)
+                float u = w;
+                for (int k = 0; k < 6; ++k) { const float f = u * u * (3.f - 2.f * u) - w, df = 6.f * u * (1.f - u); if (df > 1e-4f) u = juce::jlimit (0.f, 1.f, u - f / df); }
+                d = (1.f - u) * reach;
+            }
+            const float gain = 1.f + (w - 1.f) * focus;
+            g.setColour (host.nodeColour (v.newest, i)); g.fillEllipse (X (d) - 2.5f, Y (gain) - 2.5f, 5.f, 5.f);
+        }
+    }
+    g.setFont (sans (10.f, 400)); g.setColour (C::quiet);
+    g.drawText (juce::String (juce::CharPointer_UTF8 ("near \xe2\x86\x92 far from the Observer")), juce::Rectangle<float> (x1 - 200.f, y1 - 2.f, 198.f, 12.f), juce::Justification::centredRight, false);
+    juce::ignoreUnused (pr);
+}
+
+// ---------------------------------------------------------------- the path
+void MotionView::paint (juce::Graphics& g)
+{
+    auto& pr = host.proc();
+    const float W = (float) getWidth(), H = (float) getHeight(), cx = W * 0.5f, cy = H * 0.5f, rx = W * 0.36f, ry = H * 0.4f;
+    const int path = (int) pr.value (P::Path);
+    const float t = (float) host.now();
+    auto at = [&] (float a, float k) -> juce::Point<float> {
+        switch (path)
+        {
+            case 1: return { cx + std::sin (a) * rx, cy + std::sin (2.f * a) * ry * 0.9f };                     // figure 8
+            case 2: { const float r = 0.35f + 0.65f * std::fmod (a / kTwoPi + k, 1.f); return { cx + std::cos (a) * rx * r, cy + std::sin (a) * ry * r }; }   // spiral
+            case 3: return { cx + std::sin (a) * rx, cy + ry * 0.6f - std::cos (a) * std::cos (a) * ry * 0.9f };  // swing
+            case 4: return { cx + (std::sin (a) * 0.6f + std::sin (a * 2.3f + 1.f) * 0.4f) * rx, cy + (std::cos (a * 1.3f) * 0.6f + std::sin (a * 3.1f) * 0.4f) * ry };   // wander
+            default: return { cx + std::cos (a) * rx, cy + std::sin (a) * ry };                                // orbit
+        }
+    };
+    juce::Path p;
+    for (int i = 0; i <= 160; ++i)
+    {
+        const auto q = at ((float) i / 160.f * kTwoPi, 0.f);
+        if (i == 0) p.startNewSubPath (q); else p.lineTo (q);
+    }
+    g.setColour (withA (accent, 0.55f)); g.strokePath (p, juce::PathStrokeType (1.3f));
+    // a few nodes along it, at the speed you set, shaken by chaos, held still by strobe
+    const float speed = liveNorm (P::Speed), chaos = liveNorm (P::Chaos), strobe = pr.value (P::Strobe);
+    float tt = t;
+    if (strobe > 0.01f) { const float s = strobeSec (strobe); tt = std::floor (t / s) * s; }
+    const float rate = Swarm::orbitRate (speed);
+    for (int k = 0; k < 6; ++k)
+    {
+        const float a = tt * rate * (0.8f + 0.1f * (float) k) + (float) k * kTwoPi / 6.f;
+        auto q = at (a, (float) k / 6.f);
+        q += { chaos * 6.f * std::sin (tt * 7.f + (float) k * 2.1f), chaos * 4.f * std::cos (tt * 5.3f + (float) k) };
+        g.setColour (k == 0 ? C::cream : withA (accent, 0.85f));
+        g.fillEllipse (q.x - 3.f, q.y - 3.f, 6.f, 6.f);
+    }
+}
+
+// ---------------------------------------------------------------- the hits
+void TriggerView::paint (juce::Graphics& g)
+{
+    auto& pr = host.proc();
+    const float W = (float) getWidth(), H = (float) getHeight();
+    const double t = host.now();
+    const bool on = pr.value (P::Trig) > 0.5f;
+    for (int k = 0; k < 16; ++k) { const float x = 8.f + (float) k * (W - 16.f) / 15.f; g.setColour (withA (C::sub, 0.16f)); g.fillRect (x - 0.5f, H - 10.f, 1.f, 6.f); }
+    if (! on)
+    {
+        g.setFont (sans (10.5f, 400)); g.setColour (C::quiet);
+        g.drawFittedText ("off: every node sounds all the time. on: a node sounds as it crosses the ring, so the swarm plays itself",
+                          juce::Rectangle<int> (8, 4, (int) W - 16, (int) H - 16), juce::Justification::centredLeft, 2);
+        return;
+    }
+    // the last 3 seconds, newest on the right; hits close together stack up
+    std::vector<float> lastX;
+    std::vector<int> stack;
+    for (const auto& h : field.hits)
+    {
+        const float age = (float) (t - h.t);
+        if (age > 3.f) continue;
+        const float x = W - 8.f - age / 3.f * (W - 16.f);
+        int level = 0;
+        for (size_t k = 0; k < lastX.size(); ++k) if (std::abs (lastX[k] - x) < 5.f) level = std::max (level, stack[k] + 1);
+        lastX.push_back (x); stack.push_back (level);
+        const float y = H - 16.f - (float) (level % 6) * 7.f;
+        const float fresh = c01 (1.0 - age / 0.3);
+        g.setColour (mixC (h.c, juce::Colours::white, fresh * 0.8f).withAlpha (0.35f + 0.65f * (1.f - age / 3.f)));
+        g.fillEllipse (x - 3.5f, y - 3.5f, 7.f, 7.f);
+    }
+    g.setColour (accent); g.fillRect (W - 8.f, 4.f, 1.f, H - 8.f);
+}
+
+// ---------------------------------------------------------------- the sections
+Sections::Sections (UiHost& h, FieldView& field) : host (h)
+{
+    pitch = std::make_unique<PitchView> (h, "each dot is a node's pitch around the note you play, in its colour. the faint lines are where they snap");
+    frames = std::make_unique<FramesView> (h);
+    frames->onLoad = [this] { if (onLoadTable) onLoadTable(); };
+    filter = std::make_unique<FilterView> (h, "the filter on every node: the bright curve is what you set; the faint ones, nodes whose cutoff something moves");
+    amp = std::make_unique<AmpView> (h, "the amp envelope. each dot is a note you hold, in its colour, travelling along it");
+    reach = std::make_unique<ReachView> (h, "how much the Observer hears at each distance: reach is how far, focus how much less the far ones get. each dot is a node");
+    motion = std::make_unique<MotionView> (h, "the path the nodes take, at their speed. chaos shakes them; strobe holds them still between frames");
+    trigger = std::make_unique<TriggerView> (h, field);
+    struct Def { int id; std::vector<int> params; Canvas* viz; const char* glyph; };
+    const Def defs[] = {
+        { SVoices, { P::Nodes, P::Spread, P::Snap, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
+        { STimbre, { P::Table, P::Position, P::Fm, P::Ratio, P::Net, P::NetMode, P::Fold, P::Anchor }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
+        { SFilter, { P::FMode, P::FModel, P::Cutoff, P::Res, P::KeyTrack, P::Noise, P::FQuant }, filter.get(), "M2 6H30Q38 6 42 3Q46 12 54 14" },
+        { SEnvelope, { P::Att, P::Dec, P::Sus, P::Rel, P::VelSens, P::Level }, amp.get(), "M2 14L8 2L18 8H40L54 14" },
+        { SField, { P::ObsX, P::ObsY, P::Reach, P::Focus, P::Shape, P::Scale, P::Spin, P::Warp, P::SeedLock }, reach.get(), "" },
+        { SMotion, { P::Speed, P::Chaos, P::Impact, P::Path, P::Orbit, P::Scatter, P::Gravity, P::Repel, P::Strobe }, motion.get(), "M4 8C12 -2 20 18 28 8S44 -2 52 8" },
+        { STrigger, { P::Trig, P::Ring, P::TrigSync }, trigger.get(), "M4 14V8M11 14V12M18 14V4M25 14V12M32 14V8M39 14V12M46 14V4M53 14V12" } };
+    for (int k = 0; k < 7; ++k)
+    {
+        auto s = std::make_unique<Sec>();
+        s->id = defs[k].id;
+        s->params = defs[k].params;
+        s->viz = defs[k].viz;
+        if (k == SField) { s->glyph.addEllipse (22.f, 2.f, 12.f, 12.f); s->glyph.addEllipse (27.f, 7.f, 2.f, 2.f); }
+        else s->glyph = juce::Drawable::parseSVGPath (defs[k].glyph);
+        const auto hue = sectionHue (s->id);
+        s->viz->setLook (hue, true);
+        s->holder.addAndMakeVisible (s->viz);
+        s->holder.setInterceptsMouseClicks (false, true);
+        for (int p : s->params)
+        {
+            auto kn = std::make_unique<Knob> (h, p, 30.f);
+            kn->setBar (hue);
+            if (p == P::Speed || p == P::Spin) kn->setHelp (synthParam (p).help + ". right-click to lock it to the song's tempo");
+            if (p == P::Table) kn->onLoad = [this] { if (onLoadTable) onLoadTable(); };
+            kn->onTouch = [this] (int prm) { if (onTouch) onTouch (prm); };
+            s->holder.addAndMakeVisible (*kn);
+            s->bars.push_back (std::move (kn));
+        }
+        const int rows = ((int) s->params.size() + 1) / 2;
+        s->contentH = kViz + 6 + rows * Knob::kBarH + 4;
+        addChildComponent (s->holder);
+        secs[(size_t) k] = std::move (s);
+    }
+    shownH.fill (0.f);
+    shownH[(size_t) openK] = (float) secs[(size_t) openK]->contentH;
+    openAt = -9.0;
+}
+
+std::vector<Knob*> Sections::allBars() const
+{
+    std::vector<Knob*> v;
+    for (const auto& s : secs) for (const auto& b : s->bars) v.push_back (b.get());
+    return v;
+}
+
+void Sections::open (int k)
+{
+    k = juce::jlimit (0, 6, k);
+    if (k == openK) return;
+    closingK = openK; closeAt = host.now();
+    openK = k; openAt = host.now();
+    resized();
+}
+
+void Sections::resized()
+{
+    const int W = getWidth();
+    float y = 0.f;
+    const int colW = (W - 8) / 2;
+    for (int k = 0; k < 7; ++k)
+    {
+        auto& s = *secs[(size_t) k];
+        y += (float) kHead;
+        const int hgt = (int) std::round (shownH[(size_t) k]);
+        s.holder.setVisible (hgt > 0);
+        s.holder.setBounds (0, (int) y, W, std::max (0, hgt));
+        s.viz->setBounds (0, 0, W, kViz);
+        for (size_t j = 0; j < s.bars.size(); ++j)
+        {
+            const int col = (int) j % 2, row = (int) j / 2;
+            s.bars[j]->setBounds (col * (colW + 8), kViz + 6 + row * Knob::kBarH, colW, Knob::kBarH);
+        }
+        y += shownH[(size_t) k];
+    }
+}
+
+void Sections::tick()
+{
+    const double t = host.now();
+    bool moved = false;
+    for (int k = 0; k < 7; ++k)
+    {
+        auto& s = *secs[(size_t) k];
+        float age = 0.f;
+        if (k == openK) age = ease ((t - openAt) / 0.26);
+        else if (k == closingK) age = 1.f - ease ((t - closeAt) / 0.2);
+        const float hgt = (float) s.contentH * age;
+        if (std::abs (hgt - shownH[(size_t) k]) > 0.01f) { shownH[(size_t) k] = hgt; moved = true; }
+        if (k == openK || k == closingK)
+        {
+            s.viz->setAlpha (age);
+            for (size_t j = 0; j < s.bars.size(); ++j)
+                s.bars[j]->setAlpha (k == openK ? c01 ((t - openAt - 0.05 * (double) (j / 2)) / 0.2) : 1.f);
+        }
+    }
+    if (closingK >= 0 && t - closeAt > 0.2) closingK = -1;
+    if (moved) { resized(); repaint(); }
+    // the open one is alive
+    auto& s = *secs[(size_t) openK];
+    s.viz->tick();
+    for (auto& b : s.bars) b->tick();
+    repaint (0, 0, getWidth(), getHeight());
+}
+
+juce::String Sections::mainValue (int k) const
+{
+    auto& pr = host.proc();
+    auto fmt = [&] (int p) { return synthParam (p).format (pr.value (p)); };
+    switch (k)
+    {
+        case SVoices: return juce::String ((int) pr.value (P::Nodes)) + " nodes";
+        case STimbre:
+        {
+            auto t = pr.tableNow().name + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + pr.frameName (pr.norm (P::Position));
+            if (t.length() > 26) t = t.substring (0, 25) + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
+            return t;
+        }
+        case SFilter: return fmt (P::FMode) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::Cutoff);
+        case SEnvelope: return fmt (P::Att) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::Rel);
+        case SField: return "reach " + fmt (P::Reach);
+        case SMotion: return "speed " + (pr.value (P::SpeedSync) > 0.5f ? syncNames()[(int) pr.value (P::SpeedSync) - 1] : fmt (P::Speed));
+        case STrigger: return pr.value (P::Trig) > 0.5f ? "on" + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::TrigSync) : juce::String ("off");
+        default: return {};
+    }
+}
+
+int Sections::headAt (float yy) const
+{
+    float y = 0.f;
+    for (int k = 0; k < 7; ++k)
+    {
+        if (yy >= y && yy < y + (float) kHead) return k;
+        y += (float) kHead + shownH[(size_t) k];
+    }
+    return -1;
+}
+
+void Sections::paint (juce::Graphics& g)
+{
+    const float W = (float) getWidth();
+    float y = 0.f;
+    for (int k = 0; k < 7; ++k)
+    {
+        const auto& s = *secs[(size_t) k];
+        const auto hue = sectionHue (s.id);
+        const bool isOpen = k == openK;
+        if (hoverK == k && ! isOpen) { g.setColour (withA (C::sub, 0.04f)); g.fillRoundedRectangle (0.f, y + 2.f, W, (float) kHead - 4.f, 8.f); }
+        g.setColour (C::line); g.fillRect (0.f, y, W, 1.f);
+        const float cy = y + (float) kHead * 0.5f;
+        g.setColour (withA (hue, isOpen ? 1.f : 0.7f)); g.fillEllipse (2.f, cy - 4.f, 8.f, 8.f);
+        g.setFont (sans (13.f, isOpen ? 500 : 400)); g.setColour (isOpen ? hue : C::sub);
+        g.drawText (sectionName (s.id), juce::Rectangle<float> (22.f, cy - 9.f, 80.f, 18.f), juce::Justification::centredLeft, false);
+        {
+            auto p = s.glyph;
+            p.applyTransform (juce::AffineTransform::translation (104.f, cy - 8.f));
+            g.setColour (isOpen ? hue : mixC (hue, C::win, 0.45f));
+            g.strokePath (p, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        g.setFont (mono (12.f, 400)); g.setColour (isOpen ? C::cream : C::body);
+        g.drawText (mainValue (k), juce::Rectangle<float> (170.f, cy - 9.f, W - 172.f, 18.f), juce::Justification::centredRight, false);
+        y += (float) kHead + shownH[(size_t) k];
+    }
+    g.setColour (C::line); g.fillRect (0.f, y, W, 1.f);
+}
+
+void Sections::mouseMove (const juce::MouseEvent& e)
+{
+    const int k = headAt (e.position.y);
+    if (k != hoverK)
+    {
+        hoverK = k;
+        if (k >= 0)
+        {
+            const int id = secs[(size_t) k]->id;
+            static const char* what[] = { "how many nodes, and how each is tuned", "the wavetable, fm, the network and the fold",
+                                          "the filter on every node: its mode, character and steps", "how each note starts and ends",
+                                          "the Observer and the Boundary", "how the nodes move, and the forces on them",
+                                          "nodes sound as they cross the ring, in time with the song if you like" };
+            host.showHelpIn (sectionName (id) + ": " + what[id] + ". every control of the " + sectionName (id) + " wears this colour, wherever you meet it", sectionHue (id));
+        }
+        repaint();
+    }
+}
+
+void Sections::mouseExit (const juce::MouseEvent&) { hoverK = -1; repaint(); }
+
+void Sections::mouseDown (const juce::MouseEvent& e)
+{
+    const int k = headAt (e.position.y);
+    if (k >= 0) open (k);
+}
+} // namespace mz::ui

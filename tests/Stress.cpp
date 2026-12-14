@@ -39,7 +39,7 @@ void randomNotes (juce::Random& r, juce::MidiBuffer& m, int n, std::array<bool, 
 }
 
 const int kOffered[] = { chimera::FXRain, chimera::FXAmbient, chimera::FXSpring, chimera::FXTape, chimera::FXChorus, chimera::FXStereo, chimera::FXIR,
-                         chimera::FXComp, chimera::FXDrive, chimera::FXDelay, chimera::FXSwamp, chimera::FXOver, chimera::FXJurand, chimera::FXGon, chimera::FXKorale };
+                         chimera::FXComp, chimera::FXDrive, chimera::FXDelay, chimera::FXSwamp, chimera::FXOver, chimera::FXJurand, chimera::FXGon, chimera::FXKorale, chimera::FXEq, chimera::FXLoFi, chimera::FXRing, chimera::FXGlitch, chimera::FXWymiar };
 }
 
 // both threads at once; returns false if anything went wrong
@@ -83,7 +83,7 @@ bool stressThreads (double seconds, int cores)
         switch (r.nextInt (12))
         {
             case 0: p.loadPreset (r.nextInt ((int) p.presets.size())); break;
-            case 1: p.setSlotType (r.nextInt (kNumSlots), kOffered[r.nextInt (15)]); break;
+            case 1: p.setSlotType (r.nextInt (kNumSlots), kOffered[r.nextInt ((int) std::size (kOffered))]); break;
             case 2: p.clearSlot (r.nextInt (kNumSlots)); break;
             case 3: p.moveSlot (r.nextInt (kNumSlots), r.nextInt (kNumSlots)); break;
             case 4:
@@ -154,7 +154,7 @@ bool fuzzSettings (double secondsPerRate, int cores)
                 {
                     const int prm = count == kNumParams ? k : r.nextInt (kNumParams);
                     if (prm == P::Limiter || prm == P::Master) continue;
-                    if (isSlotParam (prm) && fieldOfParam (prm) == 0) { if (r.nextInt (6) == 0) p.setSlotType (slotOfParam (prm), r.nextInt (4) == 0 ? 0 : kOffered[r.nextInt (15)]); continue; }
+                    if (isSlotParam (prm) && fieldOfParam (prm) == 0) { if (r.nextInt (6) == 0) p.setSlotType (slotOfParam (prm), r.nextInt (4) == 0 ? 0 : kOffered[r.nextInt ((int) std::size (kOffered))]); continue; }
                     const float v = r.nextInt (4) == 0 ? (r.nextBool() ? 0.f : 1.f) : r.nextFloat();   // the ends often
                     p.setNorm (prm, v);
                 }
@@ -441,9 +441,9 @@ bool editorWhilePlaying (double seconds)
                 case 1: e->selectSource (r.nextInt (6) == 0 ? -1 : r.nextInt (Src::Count)); break;
                 case 2: e->openPopoverForTests (r.nextInt (3) - 1); break;
                 case 3: p.loadPreset (r.nextInt ((int) p.presets.size())); break;
-                case 4: e->showNodesForTests(); e->setLaneForTests (r.nextInt (kNodeTargets)); break;
-                case 5: e->setLayoutForTests (r.nextBool()); e->showCompactPageForTests (r.nextInt (7)); break;
-                case 6: e->showFieldRowForTests (r.nextInt (2)); break;
+                case 4: e->setLaneForTests (r.nextInt (kNodeTargets)); break;
+                case 5: e->openSectionForTests (r.nextInt (7)); break;
+                case 6: e->setColourModeForTests (r.nextInt (3)); e->hoverSourceForTests (r.nextInt (Src::Count + 1) - 1); break;
                 case 7:
                 {
                     // draw on a lane and the sequencer while it plays

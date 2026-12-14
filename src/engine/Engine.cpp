@@ -28,7 +28,7 @@ Engine::~Engine() = default;
 
 void Engine::prepare (double sampleRate, int block)
 {
-    Wavetable::get();                         // built here, not on the audio thread at the first note
+    Wavetables::get();                        // built here, not on the audio thread at the first note
     sr = sampleRate;
     maxBlock = std::max (64, block);
     synth.prepare (sr, std::max (maxBlock, 4096));
@@ -91,6 +91,7 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
     SynthIn si;
     si.norm = norm.data(); si.real = real.data(); si.links = &ls; si.rain = &rain;
     si.bpm = host.bpm; si.ppq = host.ppq; si.playing = host.playing; si.clock = clock;
+    si.userTable = userTable.load();
     synth.render (L, R, n, midi, si);
     {
         float pk = 0.f, z = 0.f;
@@ -194,5 +195,6 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
     const double el = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
     const float load = (float) (el / ((double) n / sr));
     cpu.store (cpu.load (std::memory_order_relaxed) * 0.9f + load * 0.1f, std::memory_order_relaxed);
+    blocksDone.fetch_add (1);
 }
 } // namespace mz

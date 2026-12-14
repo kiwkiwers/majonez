@@ -7,6 +7,7 @@
 
 namespace mz
 {
+class WaveTable;
 struct SynthIn
 {
     const float* norm = nullptr;          // knob values 0..1 [kNumParams]
@@ -16,6 +17,7 @@ struct SynthIn
     double bpm = 120.0, ppq = 0.0;
     bool playing = false;
     long long clock = 0;                  // the engine's sample clock at the block start
+    const WaveTable* userTable = nullptr; // a table of your own (lives at least to the end of this block)
 };
 
 // the audio thread writes, the editor copies the newest: three copies passed round by one atomic exchange, so neither

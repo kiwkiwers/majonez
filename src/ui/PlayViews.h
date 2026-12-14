@@ -60,5 +60,6 @@ public:
 private:
     UiHost& host;
     float lv[2] {}, pk[2] {}, cpu = 0.f;
+    double limitAt = -9.0;
 };
 } // namespace mz::ui

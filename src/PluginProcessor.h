@@ -3,6 +3,7 @@
 #include "engine/Engine.h"
 #include "engine/Params.h"
 #include "engine/Mod.h"
+#include "engine/Wavetable.h"
 
 namespace mz
 {
@@ -91,13 +92,24 @@ public:
     std::atomic<int> learning { -1 };                        // the parameter waiting for a controller
     std::atomic<int> learnedCc { -1 };                       // set when one was caught (the editor shows it)
     std::atomic<int> ccSourceLearn { 0 };                    // 1: the next controller becomes cc A, 2: cc B
+
+    // ---- a wavetable of your own (message thread)
+    std::shared_ptr<const WaveTable> userTable;
+    juce::String userTablePath;
+    // a sound file (or a Serum table) becomes the table, and the table is chosen; false and why if not
+    bool loadTable (const juce::File& file, juce::String& error);
+    void setUserTable (std::shared_ptr<const WaveTable> t, const juce::String& path = {});
+    static bool isAudioFile (const juce::File& f);
+    // the table the nodes read now (message thread), and what to call the place pos (0..1) in it
+    const WaveTable& tableNow() const;
+    juce::String frameName (float pos01) const;
     int ccFor (int p) const;
     void forgetCc (int p);
 
     // ---- settings
     int quality = 1;                                         // 0 eco, 1 normal, 2 high
     float uiScale = 1.f;
-    bool compactLayout = false;                              // the editor's layout: full, or compact (like Nodes)
+    bool compactLayout = false;                              // (the old layouts; kept so older sessions read back)
     uint32_t seed = 427;
     void setQuality (int q) { quality = juce::jlimit (0, 2, q); engine.setQuality (quality); }
     int cores = 0;                                           // 0: as many as make sense, else this many (the audio thread is one)
@@ -110,7 +122,8 @@ public:
     Engine engine;
 
     // the whole sound as a tree (parameters and links), for presets, undo and A / B
-    juce::ValueTree captureSound() const;
+    // withData: a table of your own goes in whole (state, preset files); else only its fingerprint (undo, A / B)
+    juce::ValueTree captureSound (bool withData = false) const;
     void applySound (const juce::ValueTree& t);
 private:
     std::array<juce::RangedAudioParameter*, kNumParams> params {};
@@ -126,6 +139,15 @@ private:
     std::array<juce::ValueTree, 2> ab;
     juce::String signature (const juce::ValueTree& t) const;
     void timerCallback() override;
+    // tables of your own seen lately (undo and A / B find them by fingerprint), and old ones waiting for the audio
+    // thread to finish a block without them before they are let go
+    std::vector<std::shared_ptr<const WaveTable>> tableCache;
+    struct Retired { std::shared_ptr<const WaveTable> t; uint64_t at; };
+    std::vector<Retired> retiredTables;
+    void retire (std::shared_ptr<const WaveTable> t);
+public:
+    void freeRetired (bool all = false);     // (the timer does this; tests too)
+private:
     static juce::AudioProcessorValueTreeState::ParameterLayout layout (MajonezProcessor& self);
     juce::ValueTree linksToTree() const;
     void linksFromTree (const juce::ValueTree& t);

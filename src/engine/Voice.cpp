@@ -89,6 +89,8 @@ struct Voice::Lanes
     alignas (16) float fa1[3][kMaxLanes], fa2[3][kMaxLanes], fa3[3][kMaxLanes], fgn[3][kMaxLanes];
     alignas (16) float dfa1[3][kMaxLanes], dfa2[3][kMaxLanes], dfa3[3][kMaxLanes], dfgn[3][kMaxLanes];
     alignas (16) uint32_t rng[kMaxLanes];
+    alignas (16) float tsz[kMaxLanes];                          // samples per cycle of each lane's table level
+    alignas (16) int32_t tmax[kMaxLanes];
     alignas (16) float vL[kCtl * 2], vR[kCtl * 2];
     const float* ta[kMaxLanes];
     const float* tb[kMaxLanes];
@@ -166,7 +168,8 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
                 L->nz[i] = L->dnz[i] = 0.f;
                 L->ex[i] = 1.f; L->dex[i] = 0.f;
                 L->outA[i] = L->outB[i] = 0.f;
-                L->ta[i] = L->tb[i] = Wavetable::get().table (0, 0);
+                L->ta[i] = L->tb[i] = Wavetables::get()[0].frame (0, 0);
+                L->tsz[i] = (float) WaveTable::kSize; L->tmax[i] = WaveTable::kSize - 1;
                 L->pitchOff[i] = 0.f; L->level[i] = 0.f;
             }
             lastFType = lastFSub = -1;    // the filters start clean
@@ -484,7 +487,8 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     const float sus = V (P::Sus);
     const float invNS = 1.f / (float) nS;
     const float nyq = 0.45f * c.srInt;
-    const auto& wt = Wavetable::get();
+    const WaveTable& wt = c.table != nullptr ? *c.table : Wavetables::get()[0];
+    const int nFrames = wt.frames();
     const float scl = std::max (0.2f, shapeNow.scale);
     const float basePitch = pitch + bend + (float) c.octave * 12.f;
     const float width = V (P::Width);
@@ -496,6 +500,9 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         {
             L->inc[i] = L->minc[i] = 0.f; L->dgl[i] = -L->gl[i] * invNS; L->dgr[i] = -L->gr[i] * invNS;
             L->dpm[i] = L->dnet[i] = L->dfg[i] = L->dfmix[i] = 0.f; L->dnz[i] = 0.f; L->dex[i] = 0.f;
+            // (a spare lane still reads its table: never one that may go away, a table of your own)
+            L->ta[i] = L->tb[i] = Wavetables::get()[0].frame (0, 0);
+            L->tsz[i] = (float) WaveTable::kSize; L->tmax[i] = WaveTable::kSize - 1;
             if (formant) for (int f = 0; f < 3; ++f) L->dfa1[f][i] = L->dfa2[f][i] = L->dfa3[f][i] = L->dfgn[f][i] = 0.f;
             continue;
         }
@@ -517,12 +524,15 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         L->pitchOff[i] = offS;
         const float hz = clampf (midiHz (semi), 1.f, nyq);
         L->inc[i] = hz / c.srInt;
-        const int mip = Wavetable::mipFor (hz, c.srInt);
-        const float pos = real (P::Position, node (NT::Pos));
-        const int wa = std::min (Wavetable::kWaves - 2, (int) pos);
-        L->wf[i] = pos - (float) wa;
-        L->ta[i] = wt.table (wa, mip);
-        L->tb[i] = wt.table (wa + 1, mip);
+        const int mip = WaveTable::mipFor (hz, c.srInt);
+        // position: through the table's frames, all the way left the first, right the last
+        const float fp = node (NT::Pos) * (float) (nFrames - 1);
+        const int wa = std::min (std::max (0, nFrames - 2), (int) fp);
+        L->wf[i] = nFrames > 1 ? fp - (float) wa : 0.f;
+        L->ta[i] = wt.frame (wa, mip);
+        L->tb[i] = wt.frame (std::min (nFrames - 1, wa + 1), mip);
+        L->tsz[i] = (float) WaveTable::sizeOf (mip);
+        L->tmax[i] = WaveTable::sizeOf (mip) - 1;
         const float fmA = node (NT::Fm);
         const float pmT = fmA * fmA * 1.2f * std::min (1.f, 2500.f / hz);
         L->dpm[i] = jump ? 0.f : (pmT - L->pm[i]) * invNS;
@@ -617,7 +627,6 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         foldOn[g] = on; fmOn[g] = fm; nzOn[g] = nz;
     }
     const __m128 one = _mm_set1_ps (1.f), half = _mm_set1_ps (0.5f), two = _mm_set1_ps (2.f), eps = _mm_set1_ps (1e-4f);
-    const __m128 tsz = _mm_set1_ps ((float) Wavetable::kSize);
     const __m128 nzScale = _mm_set1_ps (0.8f / 2147483648.f);
     for (int s = 0; s < nS; ++s)
     {
@@ -642,8 +651,8 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
             if (nm == 0) pm = _mm_add_ps (pm, _mm_mul_ps (_mm_mul_ps (net, nbv), half));
             const __m128 p = wrap01 (_mm_add_ps (ph, pm));
             // the wavetable: two shapes, linear between neighbouring samples
-            const __m128 fi = _mm_mul_ps (p, tsz);
-            const __m128i ii = _mm_min_epi16 (_mm_cvttps_epi32 (fi), _mm_set1_epi32 (Wavetable::kSize - 1));
+            const __m128 fi = _mm_mul_ps (p, _mm_load_ps (L->tsz + b));
+            const __m128i ii = _mm_min_epi16 (_mm_cvttps_epi32 (fi), _mm_load_si128 ((const __m128i*) (L->tmax + b)));
             alignas (16) float fr[4];
             alignas (16) int idx[4];
             _mm_store_ps (fr, _mm_sub_ps (fi, _mm_cvtepi32_ps (ii)));
@@ -783,7 +792,7 @@ void Voice::fillView (VoiceView& v) const noexcept
     {
         const auto& n = sw.n[(size_t) i];
         v.x[(size_t) i] = n.sx; v.y[(size_t) i] = n.sy; v.w[(size_t) i] = n.w; v.hit[(size_t) i] = hit[(size_t) i];
-        v.pos[(size_t) i] = real (P::Position, nv[NT::Pos][(size_t) i]);
+        v.pos[(size_t) i] = clamp01 (nv[NT::Pos][(size_t) i]);
         v.pitch[(size_t) i] = L->pitchOff[i];
         v.cut[(size_t) i] = clamp01 (nv[NT::Cut][(size_t) i]);
         v.level[(size_t) i] = L->level[i];
