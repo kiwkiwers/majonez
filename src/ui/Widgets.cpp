@@ -60,6 +60,13 @@ juce::Colour UiHost::nodeColour (int vi, int i) const
     }
 }
 
+float UiHost::linkValue (const Link& l) const
+{
+    if (targetScope (l.target) == Scope::Global && srcKind (l.src) != SrcKind::Lfo && srcKind (l.src) != SrcKind::Global)
+        return const_cast<UiHost*> (this)->proc().engine.synth.uiSrc[(size_t) juce::jlimit (0, kSrcSlots - 1, l.slot())].load (std::memory_order_relaxed);
+    return sourceValue (l.slot());
+}
+
 juce::Colour UiHost::keyColour (int note) const
 {
     const int mode = colourMode();
@@ -274,9 +281,9 @@ void Knob::paintBar (juce::Graphics& g)
         float nowV = n; bool moving = false; juce::Colour nc = hue;
         for (auto* l : mine)
         {
-            if (l->bypass || srcKind (l->src) == SrcKind::Node) continue;
+            if (l->bypass || (srcKind (l->src) == SrcKind::Node && targetScope (param) != Scope::Global)) continue;
             if (! moving) nc = srcColour (l->src);
-            nowV += l->apply (host.sourceValue (l->slot()));
+            nowV += l->apply (host.linkValue (*l));
             moving = true;
         }
         if (moving)
@@ -343,7 +350,7 @@ void Knob::paint (juce::Graphics& g)
         g.setColour (withA (col, l.bypass ? 0.15f : (on ? 0.9f : 0.45f)));
         arc (g, c, ro, aOf (n + l.lo), aOf (n + l.hi), on ? 2.4f : 1.6f);
         if (l.bypass) continue;
-        if (srcKind (l.src) == SrcKind::Node)
+        if (srcKind (l.src) == SrcKind::Node && targetScope (param) != Scope::Global)
         {
             const auto& v = host.view();
             if (v.newest >= 0)
@@ -371,7 +378,7 @@ void Knob::paint (juce::Graphics& g)
         }
         else
         {
-            const auto p = polar (c, ro, aOf (n + l.apply (host.sourceValue (l.slot()))));
+            const auto p = polar (c, ro, aOf (n + l.apply (host.linkValue (l))));
             g.setColour (col);
             g.fillEllipse (p.x - 2.3f, p.y - 2.3f, 4.6f, 4.6f);
         }

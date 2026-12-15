@@ -323,6 +323,21 @@ void Sections::tick()
         }
     }
     if (closingK >= 0 && t - closeAt > 0.2) closingK = -1;
+    // the envelope with the trigger on: what each control does then
+    {
+        const bool trig = host.proc().value (P::Trig) > 0.5f;
+        if (trig != envTrig)
+        {
+            envTrig = trig;
+            for (auto& b : secs[(size_t) SEnvelope]->bars)
+            {
+                const int p = b->getParam();
+                if (p == P::Att) { b->setLabel ("attack"); b->setHelp (trig ? "attack: how the note fades in, and each hit's own attack (up to 80 ms)" : synthParam (p).help); }
+                if (p == P::Dec) { b->setLabel (trig ? "hit decay" : "decay"); b->setHelp (trig ? "hit decay: how quickly each hit falls back (the trigger is on)" : synthParam (p).help); }
+                if (p == P::Sus) { b->setLabel (trig ? "between hits" : "sustain"); b->setHelp (trig ? "between hits: how much the nodes sound when they are not hitting (the trigger is on). none: only the hits" : synthParam (p).help); }
+            }
+        }
+    }
     if (moved) { resized(); repaint(); }
     // the open one is alive
     auto& s = *secs[(size_t) openK];

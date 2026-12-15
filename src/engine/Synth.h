@@ -61,6 +61,7 @@ public:
     const uint8_t* gate() const noexcept { return gateBuf.data(); }
     float newestHz() const noexcept { return newestNoteHz; }
     const float* globalSources() const noexcept { return gsrc.data(); }
+    float voiceLevel (int i) const noexcept { return voices[(size_t) i].isActive() ? voices[(size_t) i].level() : 0.f; }   // (tests, on the audio thread)
 
     // the editor
     Shared<SynthView> view;

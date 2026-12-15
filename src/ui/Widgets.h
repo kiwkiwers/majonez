@@ -28,6 +28,9 @@ public:
     virtual int hoverSource() const { return -1; }      // the source under the pointer: what it moves lights up
     virtual void setHoverSource (int) {}
     virtual void showHelpIn (const juce::String& s, juce::Colour) { showHelp (s); }   // with its colour marker
+    // a link's source as its target hears it: on something every note shares (an effect, a send), the one value
+    // the engine makes of a per-note or per-node source; else as sourceValue
+    float linkValue (const Link& l) const;
 };
 
 // hover help for anything

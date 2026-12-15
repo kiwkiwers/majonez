@@ -307,6 +307,7 @@ int MajonezProcessor::rainSlot() const
 
 void MajonezProcessor::clearSlot (int slot)
 {
+    fxTags[(size_t) slot] = {};
     setValue (pSlot (slot, 0), 0.f);
     setValue (pSlot (slot, 1), 1.f);
     engine.syncSlots();
@@ -319,6 +320,7 @@ void MajonezProcessor::setSlotType (int slot, int type)
         const int r = rainSlot();
         if (r >= 0 && r != slot) clearSlot (r);
     }
+    fxTags[(size_t) slot] = {};
     setValue (pSlot (slot, 0), (float) type);
     setValue (pSlot (slot, 1), 1.f);
     const auto& d = chimera::fxTypeParams (type);
@@ -358,13 +360,209 @@ void MajonezProcessor::moveSlot (int from, int to)
             for (int i = 0; i < kNumSlots; ++i) if (perm[(size_t) i] == s) { lk.target = pSlot (i, f); break; }
         }
     engine.permuteSlots (perm);
+    const auto oldTags = fxTags;
     for (int s = 0; s < kNumSlots; ++s)
     {
         if (perm[(size_t) s] == s) continue;
         for (int f = 0; f < kSlotStride; ++f) setNorm (pSlot (s, f), old[(size_t) perm[(size_t) s]][(size_t) f]);
+        fxTags[(size_t) s] = oldTags[(size_t) perm[(size_t) s]];
     }
     linksChanged();
     engine.syncSlots();
+}
+
+// ---------------------------------------------------------------- effect presets
+int MajonezProcessor::applyFXPreset (int slot, const chimera::FXPreset& p)
+{
+    if (slot < 0 || slot >= kNumSlots || p.type <= chimera::FXEmpty || p.type >= chimera::NumFXTypes) return slot;
+    if (slotType (slot) != p.type)
+    {
+        setSlotType (slot, p.type);                      // a new effect: its in / out / link at their defaults
+        if (p.type == chimera::FXRain) slot = rainSlot();
+        if (slot < 0) return slot;
+    }
+    const auto& defs = chimera::fxTypeParams (p.type);
+    for (int k = 0; k < (int) defs.size() && k < kSlotParams; ++k)
+    {
+        const auto& d = defs[(size_t) k];
+        if (chimera::isTrimParam (d)) continue;
+        float v = chimera::isPresetParam (p.type, d) ? chimera::fxPresetValue (p, k) : d.def.def;
+        if (p.type == chimera::FXIR && d.def.id == "ir" && p.irName.isNotEmpty())
+        {
+            // your IRs have other numbers on other machines: the name decides
+            chimera::IRInfo info;
+            if (! (chimera::IRLibrary::get().find ((int) std::lround (v), info) && info.name == p.irName))
+                for (auto& i : chimera::IRLibrary::get().all()) if (i.name == p.irName) { v = (float) i.id; break; }
+        }
+        setNorm (pSlotP (slot, k), d.toNorm (v));
+    }
+    fxTags[(size_t) slot] = { p.name, p.factory };
+    engine.syncSlots();
+    return slot;
+}
+
+chimera::FXPreset MajonezProcessor::captureFXPreset (int slot) const
+{
+    chimera::FXPreset p;
+    p.type = slotType (slot);
+    p.name = fxTags[(size_t) slot].name;
+    const auto& defs = chimera::fxTypeParams (p.type);
+    for (int k = 0; k < (int) defs.size() && k < kSlotParams; ++k)
+    {
+        const auto& d = defs[(size_t) k];
+        if (! chimera::isPresetParam (p.type, d)) continue;
+        const float v = d.fromNorm (norm (pSlotP (slot, k)));
+        p.values.emplace_back (d.def.id, v);
+        if (p.type == chimera::FXIR && d.def.id == "ir")
+        {
+            chimera::IRInfo info;
+            if (chimera::IRLibrary::get().find ((int) std::lround (v), info)) p.irName = info.name;
+        }
+    }
+    return p;
+}
+
+std::vector<float> MajonezProcessor::slotRealValues (int slot) const
+{
+    std::vector<float> r;
+    const auto& defs = chimera::fxTypeParams (slotType (slot));
+    for (int k = 0; k < (int) defs.size(); ++k) r.push_back (k < kSlotParams ? defs[(size_t) k].fromNorm (norm (pSlotP (slot, k))) : defs[(size_t) k].def.def);
+    return r;
+}
+
+// ---------------------------------------------------------------- copy, paste, duplicate
+void MajonezProcessor::removeSlot (int slot)
+{
+    if (slot < 0 || slot >= kNumSlots) return;
+    const int c = chainOfSlot (slot), last = chainFirstSlot (c) + chainSlots (c) - 1;
+    for (int i = (int) links.size(); --i >= 0;)
+        if (isSlotParam (links[(size_t) i].target) && slotOfParam (links[(size_t) i].target) == slot) links.erase (links.begin() + i);
+    linksChanged();
+    clearSlot (slot);
+    for (int s = slot; s < last; ++s) if (slotType (s) == 0 && slotType (s + 1) != 0) moveSlot (s + 1, s);
+}
+
+int MajonezProcessor::moveToChain (int slot, int chain)
+{
+    if (slot < 0 || slot >= kNumSlots || chainOfSlot (slot) == chain) return slot;
+    const int to = firstFreeSlot (chain);
+    if (to < 0) return -1;
+    const int from = chainOfSlot (slot), last = chainFirstSlot (from) + chainSlots (from) - 1;
+    const bool rain = slotType (slot) == chimera::FXRain;
+    moveSlot (slot, to);
+    for (int s = slot; s < last; ++s) if (slotType (s) == 0 && slotType (s + 1) != 0) moveSlot (s + 1, s);
+    return rain ? chainFirstSlot (chain) : to;
+}
+
+void MajonezProcessor::replaceSlot (int slot, int type)
+{
+    if (slot < 0 || slot >= kNumSlots) return;
+    for (int i = (int) links.size(); --i >= 0;)
+        if (isSlotParam (links[(size_t) i].target) && slotOfParam (links[(size_t) i].target) == slot) links.erase (links.begin() + i);
+    linksChanged();
+    setSlotType (slot, type);
+}
+
+int MajonezProcessor::firstFreeSlot (int chain) const
+{
+    for (int s = chainFirstSlot (chain); s < chainFirstSlot (chain) + chainSlots (chain); ++s) if (slotType (s) == 0) return s;
+    return -1;
+}
+
+juce::String MajonezProcessor::copySlot (int slot) const
+{
+    if (slot < 0 || slot >= kNumSlots || slotType (slot) == 0) return {};
+    juce::XmlElement x ("MAJONEZ_EFFECT");
+    x.setAttribute ("version", 1);
+    x.setAttribute ("effect", chimera::fxTypeNames()[slotType (slot)]);
+    x.setAttribute ("on", value (pSlot (slot, 1)) > 0.5f ? 1 : 0);
+    x.setAttribute ("preset", fxTags[(size_t) slot].name);
+    x.setAttribute ("factory", fxTags[(size_t) slot].factory ? 1 : 0);
+    const auto& defs = chimera::fxTypeParams (slotType (slot));
+    for (int k = 0; k < (int) defs.size() && k < kSlotParams; ++k)
+    {
+        auto* e = x.createNewChildElement ("P");
+        e->setAttribute ("id", defs[(size_t) k].def.id);
+        e->setAttribute ("n", juce::String (norm (pSlotP (slot, k)), 6));
+    }
+    for (const auto& l : links)
+    {
+        if (! isSlotParam (l.target) || slotOfParam (l.target) != slot) continue;
+        auto* e = x.createNewChildElement ("LINK");
+        e->setAttribute ("src", l.src);
+        e->setAttribute ("field", fieldOfParam (l.target));
+        e->setAttribute ("lo", l.lo); e->setAttribute ("hi", l.hi);
+        e->setAttribute ("curve", (int) l.kind);
+        if (l.kind == CurveKind::Custom) { juce::String pts; for (float y : l.curve) pts << juce::String (y, 4) << " "; e->setAttribute ("pts", pts.trim()); }
+        e->setAttribute ("bypass", l.bypass ? 1 : 0);
+        e->setAttribute ("quad", l.quad ? 1 : 0);
+    }
+    return x.toString (juce::XmlElement::TextFormat().singleLine());
+}
+
+bool MajonezProcessor::pasteSlot (const juce::String& text, int slot, bool insertAfter)
+{
+    auto x = juce::parseXML (text);
+    if (x == nullptr || ! x->hasTagName ("MAJONEZ_EFFECT") || slot < 0 || slot >= kNumSlots) return false;
+    const int type = chimera::fxTypeFromName (x->getStringAttribute ("effect"));
+    if (type <= chimera::FXEmpty || type >= chimera::NumFXTypes) return false;
+    const int chain = chainOfSlot (slot);
+    int dst = slot;
+    if (insertAfter || slotType (slot) == 0)
+    {
+        // into the chain: the first free place, then moved to just after `slot`
+        dst = firstFreeSlot (chain);
+        if (dst < 0) return false;
+    }
+    setSlotType (dst, type);
+    if (type == chimera::FXRain) dst = rainSlot();
+    if (dst < 0) return false;
+    const auto& defs = chimera::fxTypeParams (type);
+    for (auto* e : x->getChildWithTagNameIterator ("P"))
+        for (int k = 0; k < (int) defs.size() && k < kSlotParams; ++k)
+            if (defs[(size_t) k].def.id == e->getStringAttribute ("id")) setNorm (pSlotP (dst, k), juce::jlimit (0.f, 1.f, (float) e->getDoubleAttribute ("n")));
+    setValue (pSlot (dst, 1), x->getIntAttribute ("on", 1) != 0 ? 1.f : 0.f);
+    for (int i = (int) links.size(); --i >= 0;)
+        if (isSlotParam (links[(size_t) i].target) && slotOfParam (links[(size_t) i].target) == dst) links.erase (links.begin() + i);
+    for (auto* e : x->getChildWithTagNameIterator ("LINK"))
+    {
+        const int src = e->getIntAttribute ("src", -1), field = e->getIntAttribute ("field", -1);
+        if (src < 0 || src >= Src::Count || field < 2 || field >= kSlotStride) continue;
+        if ((int) links.size() >= kMaxLinks) break;
+        Link l;
+        l.src = src; l.target = pSlot (dst, field);
+        l.lo = (float) e->getDoubleAttribute ("lo"); l.hi = (float) e->getDoubleAttribute ("hi");
+        const int kind = juce::jlimit (0, 5, e->getIntAttribute ("curve"));
+        if (kind == (int) CurveKind::Custom)
+        {
+            l.setCurve (CurveKind::Linear);
+            const auto pts = juce::StringArray::fromTokens (e->getStringAttribute ("pts"), " ", "");
+            for (int i = 0; i < kCurvePts && i < pts.size(); ++i) l.curve[(size_t) i] = juce::jlimit (0.f, 1.f, pts[i].getFloatValue());
+            l.kind = CurveKind::Custom;
+        }
+        else l.setCurve ((CurveKind) kind);
+        l.bypass = e->getIntAttribute ("bypass") != 0; l.quad = e->getIntAttribute ("quad") != 0;
+        links.push_back (l);
+    }
+    linksChanged();
+    fxTags[(size_t) dst] = { x->getStringAttribute ("preset"), x->getIntAttribute ("factory") != 0 };
+    engine.syncSlots();
+    if (insertAfter && type != chimera::FXRain && chainOfSlot (dst) == chain)
+    {
+        const int want = std::min (slot + 1, chainFirstSlot (chain) + chainSlots (chain) - 1);
+        if (dst != want) moveSlot (dst, want);
+    }
+    return true;
+}
+
+int MajonezProcessor::duplicateSlot (int slot)
+{
+    if (slot < 0 || slot >= kNumSlots || slotType (slot) == 0 || slotType (slot) == chimera::FXRain) return -1;
+    const int chain = chainOfSlot (slot);
+    if (firstFreeSlot (chain) < 0) return -1;
+    const auto text = copySlot (slot);
+    if (! pasteSlot (text, slot, true)) return -1;
+    return std::min (slot + 1, chainFirstSlot (chain) + chainSlots (chain) - 1);
 }
 
 // ---------------------------------------------------------------- links
@@ -530,6 +728,13 @@ juce::ValueTree MajonezProcessor::captureSound (bool withData) const
     juce::ValueTree s ("seq");
     s.setProperty ("steps", floatsText (seqSteps.data(), kSeqSteps), nullptr);
     t.appendChild (s, nullptr);
+    {
+        juce::ValueTree ft ("fxPresets");
+        for (int k = 0; k < kNumSlots; ++k)
+            if (fxTags[(size_t) k].name.isNotEmpty())
+                ft.setProperty ("s" + juce::String (k), juce::String (fxTags[(size_t) k].factory ? "f|" : "u|") + fxTags[(size_t) k].name, nullptr);
+        t.appendChild (ft, nullptr);
+    }
     if (userTable != nullptr)
     {
         juce::ValueTree w ("wavetable");
@@ -578,6 +783,14 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
         prm->setValueNotifyingHost (prm->convertTo0to1 (v));
     }
     lanesFromTree (t.getChildWithName ("lanes"), t.getChildWithName ("seq"));
+    {
+        const auto ft = t.getChildWithName ("fxPresets");
+        for (int s = 0; s < kNumSlots; ++s)
+        {
+            const auto v = ft.isValid() ? ft.getProperty ("s" + juce::String (s)).toString() : juce::String();
+            fxTags[(size_t) s] = v.length() > 2 ? FXPresetTag { v.substring (2), v.startsWith ("f|") } : FXPresetTag {};
+        }
+    }
     {
         // the table of your own: the one in use, one seen lately, the frames it brings, or the file it came from
         const auto w = t.getChildWithName ("wavetable");

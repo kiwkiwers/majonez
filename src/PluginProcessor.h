@@ -4,6 +4,8 @@
 #include "engine/Params.h"
 #include "engine/Mod.h"
 #include "engine/Wavetable.h"
+#include "fx/FXPresets.h"
+#include "fx/IRLibrary.h"
 
 namespace mz
 {
@@ -56,6 +58,22 @@ public:
     void clearSlot (int slot);
     void moveSlot (int from, int to);                        // to any slot (another chain too); the rest shuffle along
     int rainSlot() const;                                    // -1 if none
+    // effect presets: which one each slot was loaded from (and whether it is one of the factory's); a preset in
+    // (its sound settings; in / out / link and the performance switches stay); what a slot holds, as a preset
+    struct FXPresetTag { juce::String name; bool factory = false; };
+    std::array<FXPresetTag, kNumSlots> fxTags;
+    int applyFXPreset (int slot, const chimera::FXPreset& p);   // returns the slot it ended up in (rain goes first)
+    chimera::FXPreset captureFXPreset (int slot) const;
+    std::vector<float> slotRealValues (int slot) const;
+    // copy / paste / duplicate: an effect (its type, on / off, every setting, its preset's name and the links that
+    // move it) as a small text block, for the clipboard
+    juce::String copySlot (int slot) const;
+    bool pasteSlot (const juce::String& text, int slot, bool insertAfter);   // false: not an effect, or no room
+    int duplicateSlot (int slot);                            // -1: no room (or rain, which can only be in one place)
+    int firstFreeSlot (int chain) const;                     // -1: full
+    void removeSlot (int slot);                              // out of its chain; the rest close the gap
+    int moveToChain (int slot, int chain);                   // to the end of another chain (-1: it is full)
+    void replaceSlot (int slot, int type);                   // another effect in its place (the old one's links go)
 
     // ---- modulation (message thread)
     std::vector<Link> links;

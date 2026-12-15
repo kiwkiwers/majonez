@@ -491,7 +491,7 @@ void LaneEditor::paint (juce::Graphics& g)
     g.setFont (sans (10.f, 500)); g.setColour (hoverNode >= 0 ? Pl.text : Pl.lab);
     const juce::String info = hoverNode >= 0 ? readout (hoverNode)
                             : (layer == 1 ? juce::String ("depth: how much of the knob's links reach each node")
-                                          : juce::String (juce::CharPointer_UTF8 ("draw across the nodes \xc2\xb7 right-click resets one")));
+                                          : juce::String (juce::CharPointer_UTF8 ("draw across the nodes \xc2\xb7 double-click resets one, or the lane's name all of them")));
     const bool toolsOnTop = tools.getFirst() != nullptr && tools.getFirst()->getY() < 4;
     if (! toolsOnTop)
     {
@@ -509,7 +509,8 @@ void LaneEditor::mouseMove (const juce::MouseEvent& e)
 {
     const int i = plot.contains (e.position) ? nodeAt (e.position.x) : -1;
     if (i != hoverNode) { hoverNode = i; repaint(); }
-    if (i >= 0) host.showHelp (juce::String ("node lane, ") + targetLabel (tgt) + (layer == 1 ? " depth" : "") + ": " + readout (i) + ". drag to draw; hold shift for in-between values");
+    if (i >= 0) host.showHelp (juce::String ("node lane, ") + targetLabel (tgt) + (layer == 1 ? " depth" : "") + ": " + readout (i) + ". drag to draw (shift: in-between values); double-click resets it");
+    else if (e.position.y < plot.getY() && e.position.x < (slim ? 32.f : 120.f)) host.showHelp ("the node lane: double-click here to make it flat again");
 }
 
 void LaneEditor::mouseExit (const juce::MouseEvent&) { hoverNode = -1; repaint(); }
@@ -541,4 +542,25 @@ void LaneEditor::mouseDrag (const juce::MouseEvent& e)
 }
 
 void LaneEditor::mouseUp (const juce::MouseEvent&) { drawing = false; }
+
+void LaneEditor::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    // like every other control: a double-click puts it back. On a bar, that node (to the knob's own value, or all of
+    // the modulation on depth); on the lane's name, every node
+    auto& ln = host.proc().lanes[(size_t) tgt];
+    drawing = false;
+    if (plot.contains (e.position))
+    {
+        const int i = nodeAt (e.position.x);
+        if (layer == 1) ln.depth[(size_t) i] = 1.f; else ln.offset[(size_t) i] = 0.f;
+        host.showHelp ("node " + juce::String (i + 1) + (layer == 1 ? ": all of the modulation again" : ": back to the knob's own value"));
+        changed();
+    }
+    else if (e.position.y < plot.getY() && e.position.x < (slim ? 32.f : 120.f))
+    {
+        for (int i = 0; i < kMaxNodes; ++i) { if (layer == 1) ln.depth[(size_t) i] = 1.f; else ln.offset[(size_t) i] = 0.f; }
+        host.showHelp ("the lane is flat again");
+        changed();
+    }
+}
 } // namespace mz::ui

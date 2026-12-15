@@ -48,6 +48,33 @@ constexpr float kVowel[5][3] = { { 730.f, 1090.f, 2440.f }, { 530.f, 1840.f, 248
 constexpr float kFormantGain[3] = { 1.f, 0.62f, 0.3f };
 }
 
+void Voice::forEffects (float* g) const noexcept
+{
+    g[Src::Vel] = vel; g[Src::Lift] = lift;
+    g[Src::Key] = clampf (((float) note - 60.f) / 48.f, -1.f, 1.f);
+    g[Src::Press] = pressure; g[Src::Slide] = slideV; g[Src::Bend] = clampf (bendNorm, -1.f, 1.f);
+    g[Src::NoteRnd] = noteRnd;
+    const int N = juce::jlimit (0, kMaxNodes, nodesNow);
+    const float sc = std::max (0.2f, shapeNow.scale);
+    float w = 0.f, x = 0.f, y = 0.f;
+    for (int i = 0; i < N; ++i)
+    {
+        const auto& nd = sw.n[(size_t) i];
+        w += nd.w; x += clampf (nd.sx / sc, -1.f, 1.f); y += clampf (nd.sy / sc, -1.f, 1.f);
+    }
+    const float inv = 1.f / (float) std::max (1, N);
+    g[Src::Field] = w * inv; g[Src::NodeX] = x * inv; g[Src::NodeY] = y * inv;
+    g[Src::Drift] = driftV[0]; g[Src::NodeSeq] = nseqV[0];
+}
+
+float Voice::hitActivity() const noexcept
+{
+    const int N = juce::jlimit (0, kMaxNodes, nodesNow);
+    float s = 0.f;
+    for (int i = 0; i < N; ++i) s += hit[(size_t) i];
+    return std::min (1.f, s / std::sqrt ((float) std::max (1, N)));
+}
+
 float Env::step (float dt, float a, float d, float s, float r) noexcept
 {
     switch (stage)
@@ -337,7 +364,9 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     // ---------------------------------------------------------------- envelopes
     const float velGain = 1.f - c.velsens * (1.f - std::pow (vel, 1.5f));
     ampPrev = amp.v;
-    if (c.trig) amp.step (dt, 0.003f, 0.05f, 1.f, tRel (V (P::Rel)));
+    // (the trigger: attack fades the whole note in as well; each hit has its own attack, the same up to 80 ms, and
+    // its own decay; sustain is how much the nodes sound between hits)
+    if (c.trig) amp.step (dt, tAtt (V (P::Att)), 0.05f, 1.f, tRel (V (P::Rel)));
     else amp.step (dt, tAtt (V (P::Att)), tDec (V (P::Dec)), V (P::Sus), tRel (V (P::Rel)));
     env2.step (dt, tAtt (V (P::E2A)), tDec (V (P::E2D)), V (P::E2S), tRel (V (P::E2R)));
     env3.step (dt, tAtt (V (P::E3A)), tDec (V (P::E3D)), V (P::E3S), tRel (V (P::E3R)));

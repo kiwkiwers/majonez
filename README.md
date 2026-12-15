@@ -23,11 +23,19 @@ its own fm, network coupling, fold and filter.
 - **Modulation**: 30 sources (swarm, shapes, playing, controllers), among them drift (smooth random per node), a
   16-step sequencer (one for all, per note, or per node a step apart), an envelope follower and two MIDI CCs of your
   choice. Every link has a range with two ends and its own response curve (shapes or drawn). Drag a source onto any
-  knob.
+  knob, the effects' knobs too: there a per-note source follows the newest note, a per-node one the whole swarm (its
+  mean or its centre), and the envelopes and hits the loudest voice. Clicking a source opens its editor in the keyboard's
+  row, so the screen above stays in view. Double-click any control to reset it; on the node lane, double-click a bar
+  to reset that node, or the lane's name to reset them all.
 - **Effects**: a main chain of six and two sends of three, from świeżo: ambient reverb,
   springs, tape, chorus, stereo tool, IR loader, compressor (clean or butter), drive, delay, BAGNO, PRZYJĄŁEM ODBIÓR,
   JURAND KOSMOS ECHO, GOŃ, KORALE, WYMIAR D (after the Dimension D), a four-band EQ, lo-fi (sample rate, bits,
   glitter), a ring modulator (its carrier can follow the note) and a glitch pitch shifter, and rain (from deszcz).
+  The chain is drawn plainly. Right-click an effect for its presets, copy, paste, duplicate, move to another chain,
+  replace, reset or remove (or select it and use Delete, Ctrl+C, Ctrl+V, Ctrl+D).
+- **Effect presets**: every effect has its own presets, with a bar on its panel (previous, the list, next, save):
+  173 factory presets from świeżo plus 7 for rain, and yours, saved to `Documents\majonez\Effect Presets` (świeżo's
+  preset files load too). A star marks a preset you have changed.
 - **One calm screen**: the field is the big thing, the node lane under it; seven sections on the right (voices,
   timbre, filter, envelope, field, motion, trigger), one line each with its main value, one open at a time with its
   picture and its values as bars. The sources live in a row under them, moving; the keys under that; one line at the
@@ -38,6 +46,12 @@ its own fm, network coupling, fold and filter.
   (a band on the bar from where it can take it to where it can bring it, a dot where it is now, a tick per node), and
   pointing at a source lights up all it moves. The keys you hold wear their notes' colours, and a node under the pointer
   shows its card (its note and cents, how much the Observer hears it, its cutoff and its frame).
+- **The keyboard** shows all 88 keys, A0 to C8, and can be hidden in the settings (the window gets shorter).
+- **Settings that stay with you**, in every project: the keyboard shown or hidden, the window size, "colour by", the
+  folder you load tables from, and drawing: *steady* (the default, drawn by the processor, which survives Ableton being
+  minimised) or *graphics card*. They live in `%APPDATA%\majonez\majonez.settings`.
+- **Envelope with the trigger on**: attack fades the note in (hits included), decay becomes how fast each hit falls
+  back, sustain how much the nodes sound between hits, and release ends the note.
 - MPE, poly / mono / legato with glide, 56 presets, undo / redo, A / B, MIDI learn, quality setting.
 
 ## Building

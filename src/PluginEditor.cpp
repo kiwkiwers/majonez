@@ -153,11 +153,13 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
 {
     defaultHelp = "point at anything: its colour tells you where it lives, what moves it, and which note it plays";
     help = defaultHelp;
+    keyboardShown = settings->keyboard();
+    colourBy = settings->colourBy();
     addAndMakeVisible (content);
-    content.setBounds (0, 0, 1200, 740);
+    content.setBounds (0, 0, 1200, baseHeight());
     content.addAndMakeVisible (soundPage);
     content.addChildComponent (fxPageComp);
-    for (auto* c : { &soundPage, &fxPageComp }) { c->setBounds (0, 0, 1200, 740); c->setInterceptsMouseClicks (false, true); }
+    for (auto* c : { &soundPage, &fxPageComp }) { c->setBounds (0, 0, 1200, 614); c->setInterceptsMouseClicks (false, true); }
 
     // the header: the name, two pages, the preset in the middle, the few buttons
     tabSound = std::make_unique<TextTab> (*this, "sound", "sound: the swarm, how it moves and what each node sounds like", [this] { setPage (false); });
@@ -196,7 +198,7 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     field = std::make_unique<FieldView> (*this);
     soundPage.addAndMakeVisible (*field);
     field->setBounds (24, 64, 722, 420);
-    field->onColourMode = [this] (int m) { colourBy = juce::jlimit (0, 2, m); };
+    field->onColourMode = [this] (int m) { colourBy = juce::jlimit (0, 2, m); settings->setColourBy (colourBy); };
     lane = std::make_unique<LaneEditor> (*this, true);
     lane->setSlim (true);
     soundPage.addAndMakeVisible (*lane);
@@ -215,19 +217,19 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     modEditor = std::make_unique<ModEditor> (*this);
     modEditor->onClose = [this] { selectSource (-1); };
     content.addChildComponent (*modEditor);
-    modEditor->setBounds (24, 262, 848, 304);
+    placeModEditor();
 
     buildKeys();
     buildFx();
     overlay = std::make_unique<Overlay> (*this);
     content.addAndMakeVisible (*overlay);
-    overlay->setBounds (0, 0, 1200, 740);
+    overlay->setBounds (0, 0, 1200, baseHeight());
     overlay->setAlwaysOnTop (true);
 
     setWantsKeyboardFocus (true);
     setResizable (true, true);
-    if (auto* c = getConstrainer()) { c->setFixedAspectRatio (1200.0 / 740.0); c->setSizeLimits (900, 555, 2400, 1480); }
-    setScale (processor.uiScale);
+    // the size you last left any majonez window at (or this one's, the first time)
+    setScale (settings->scale() > 0.f ? settings->scale() : processor.uiScale);
     setPage (false);
     startTimerHz (60);
 }
@@ -244,14 +246,74 @@ void MajonezEditor::setScale (float s)
 {
     s = juce::jlimit (0.75f, 2.f, s);
     processor.uiScale = s;
-    setSize (juce::roundToInt (1200.f * s), juce::roundToInt (740.f * s));
+    if (auto* c = getConstrainer())
+    {
+        const double h = (double) baseHeight();
+        c->setFixedAspectRatio (1200.0 / h);
+        c->setSizeLimits (900, juce::roundToInt (h * 0.75), 2400, juce::roundToInt (h * 2.0));
+    }
+    setSize (juce::roundToInt (1200.f * s), juce::roundToInt ((float) baseHeight() * s));
 }
 
 void MajonezEditor::resized()
 {
-    const float s = (float) getWidth() / 1200.f;
+    // (a host can squeeze the window to nothing while it is minimized: that is no size to remember)
+    if (getWidth() < 300) return;
+    const float s = juce::jlimit (0.75f, 2.f, (float) getWidth() / 1200.f);
     content.setTransform (juce::AffineTransform::scale (s));
     processor.uiScale = s;
+    settings->setScale (s);
+}
+
+// ---------------------------------------------------------------- how the window is drawn
+void MajonezEditor::applyDrawing()
+{
+    // software: steady everywhere. The graphics card (Windows: Direct2D) is lighter on the processor, but some
+    // hosts and drivers lose what it draws (a white window after the host is minimized)
+    auto* peer = getPeer();
+    if (peer == nullptr) return;
+    const auto engines = peer->getAvailableRenderingEngines();
+    if (engines.size() < 2) return;
+    const bool wantSoft = settings->drawing() == 0;
+    for (int i = 0; i < engines.size(); ++i)
+    {
+        const bool soft = engines[i].containsIgnoreCase ("software") || engines[i].containsIgnoreCase ("gdi");
+        if (soft == wantSoft)
+        {
+            if (peer->getCurrentRenderingEngine() != i) peer->setCurrentRenderingEngine (i);
+            return;
+        }
+    }
+}
+
+void MajonezEditor::setDrawing (int d)
+{
+    settings->setDrawing (d);
+    applyDrawing();
+    repaint();
+}
+
+// ---------------------------------------------------------------- the keyboard row
+void MajonezEditor::setKeyboardShown (bool on)
+{
+    if (on == keyboardShown) return;
+    keyboardShown = on;
+    settings->setKeyboard (on);
+    content.setSize (1200, baseHeight());
+    overlay->setSize (1200, baseHeight());
+    placeKeys();
+    placeModEditor();
+    setScale (processor.uiScale);
+    content.repaint();
+}
+
+void MajonezEditor::placeKeys()
+{
+    // the keys hide while a source is open (its editor takes their place), and when you switch them off
+    const bool show = keyboardShown && ! stripOpen;
+    for (juce::Component* c : { (juce::Component*) bendStrip.get(), (juce::Component*) wheelStrip.get(), (juce::Component*) keys.get(),
+                                (juce::Component*) latchPill.get(), (juce::Component*) panicPill.get() })
+        c->setVisible (show);
 }
 
 void MajonezEditor::buildKeys()
@@ -260,15 +322,16 @@ void MajonezEditor::buildKeys()
     wheelStrip = std::make_unique<Strip> (*this, false);
     keys = std::make_unique<Keys> (*this);
     content.addAndMakeVisible (*bendStrip); content.addAndMakeVisible (*wheelStrip); content.addAndMakeVisible (*keys);
-    bendStrip->setBounds (24, 624, 16, 50); wheelStrip->setBounds (44, 624, 16, 50);
-    keys->setBounds (68, 624, 1040, 50);
+    bendStrip->setBounds (24, kKeysY, 16, kKeysH); wheelStrip->setBounds (44, kKeysY, 16, kKeysH);
+    keys->setBounds (68, kKeysY, 1040, kKeysH);
     latchPill = std::make_unique<Pill> (*this, "latch", [this] { keys->latch = ! keys->latch; latchPill->setOn (keys->latch); });
     latchPill->setHelp ("latch: clicked notes stay on until you click them again");
     panicPill = std::make_unique<Pill> (*this, "panic", [this] { processor.engine.synth.panic(); processor.engine.rain.clearRequest.store (true); });
     panicPill->setHelp ("panic: stops every note and every tail");
     latchPill->setFontSize (10.f); panicPill->setFontSize (10.f);
     content.addAndMakeVisible (*latchPill); content.addAndMakeVisible (*panicPill);
-    latchPill->setBounds (1118, 626, 58, 20); panicPill->setBounds (1118, 652, 58, 20);
+    latchPill->setBounds (1118, kKeysY + 2, 58, 20); panicPill->setBounds (1118, kKeysY + 28, 58, 20);
+    placeKeys();
 }
 
 void MajonezEditor::buildFx()
@@ -280,6 +343,8 @@ void MajonezEditor::buildFx()
     fxPageComp.addAndMakeVisible (*fxPanel);
     fxPanel->setBounds (24, 316, 1152, 248);
     routing->onAdd = [this] (int chain, juce::Rectangle<int> a) { openAdd (chain, a.translated (24, 64)); };
+    routing->onReplace = [this] (int slot, juce::Rectangle<int> a) { openAdd (chainOfSlot (slot), a.translated (24, 64), slot); };
+    routing->onSavePreset = [this] (int slot) { routing->selected = slot; fxPanel->tick (slot); fxPanel->presets.saveAs (chimera::fxDisplayName (processor.slotType (slot))); };
     rainClear = std::make_unique<Pill> (*this, "clear", [this] { processor.engine.rain.clearRequest.store (true); });
     rainClear->setHelp ("clear: stops all rain at once");
     fxPageComp.addChildComponent (*rainClear);
@@ -313,15 +378,22 @@ void MajonezEditor::setPage (bool effects)
 
 void MajonezEditor::placeModEditor()
 {
-    const int h = modEditor->idealHeight();
-    modEditor->setBounds (24, 566 - h, 848, h);
+    // in the keyboard's row; with the keyboard off, over the lane and the sources row (never the field)
+    const int y = keyboardShown ? kKeysY : 494;
+    const float a = (float) juce::jlimit (0.0, 1.0, (clock - stripAt) / 0.2);
+    const float e = 1.f - (1.f - a) * (1.f - a) * (1.f - a);
+    const float shown = stripOpen ? e : 1.f - e;
+    modEditor->setBounds (24, y + juce::roundToInt ((1.f - shown) * 18.f), 1152, kKeysH);
+    modEditor->setAlpha (shown);
+    modEditor->setVisible (shown > 0.01f);
 }
 
 // ---------------------------------------------------------------- a wavetable of your own
 void MajonezEditor::loadTableFile()
 {
     auto start = processor.userTablePath.isNotEmpty() ? juce::File (processor.userTablePath).getParentDirectory()
-                                                       : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+                                                       : (settings->tableFolder().isNotEmpty() ? juce::File (settings->tableFolder())
+                                                                                                : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
     chooser = std::make_unique<juce::FileChooser> ("a wavetable, a single cycle or any sound", start, "*.wav;*.wave;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
     juce::Component::SafePointer<MajonezEditor> safe (this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc) {
@@ -336,6 +408,7 @@ void MajonezEditor::tableLoaded (const juce::File& f)
     juce::String err;
     if (processor.loadTable (f, err))
     {
+        settings->setTableFolder (f.getParentDirectory().getFullPathName());
         sections->open (STimbre);
         const int n = processor.tableNow().frames();
         showHelpIn ("your wavetable: " + processor.tableNow().name + ", " + juce::String (n) + (n == 1 ? " frame" : " frames")
@@ -370,7 +443,7 @@ void MajonezEditor::paint (juce::Graphics& g) { g.fillAll (C::win); }
 void MajonezEditor::paintContent (juce::Graphics& g)
 {
     g.fillAll (C::win);
-    grain (g, { 0.f, 0.f, 1200.f, 740.f }, 0.3f);
+    grain (g, { 0.f, 0.f, 1200.f, (float) baseHeight() }, 0.3f);
     // the name
     g.setColour (C::gold); g.fillEllipse (24.f, 22.f, 12.f, 12.f);
     g.setFont (sans (18.f, 500)); g.setColour (C::cream);
@@ -379,20 +452,21 @@ void MajonezEditor::paintContent (juce::Graphics& g)
     if (dropping)
     {
         g.setColour (withA (sectionHue (STimbre), 0.8f));
-        g.drawRoundedRectangle (4.f, 4.f, 1192.f, 732.f, 14.f, 2.f);
+        g.drawRoundedRectangle (4.f, 4.f, 1192.f, (float) baseHeight() - 8.f, 14.f, 2.f);
     }
     // the line that says what you are pointing at
-    g.setColour (C::line); g.fillRect (24.f, 690.f, 1152.f, 1.f);
+    const float hy = (float) helpTop();
+    g.setColour (C::line); g.fillRect (24.f, hy, 1152.f, 1.f);
     const float a = (float) juce::jlimit (0.0, 1.0, (clock - helpAt) / 0.12 * 0.8 + 0.2);
-    g.setColour (withA (helpColour, a)); g.fillEllipse (24.f, 704.f, 8.f, 8.f);
+    g.setColour (withA (helpColour, a)); g.fillEllipse (24.f, hy + 14.f, 8.f, 8.f);
     g.setFont (sans (11.5f, 400));
     g.setColour (withA (help == defaultHelp ? C::quiet : C::body, a));
-    g.drawText (help, juce::Rectangle<float> (40.f, 698.f, 860.f, 20.f), juce::Justification::centredLeft, true);
+    g.drawText (help, juce::Rectangle<float> (40.f, hy + 8.f, 860.f, 20.f), juce::Justification::centredLeft, true);
     g.setFont (mono (11.f, 400)); g.setColour (C::quiet);
     const int q = processor.quality;
     g.drawText (juce::String ("quality ") + (q == 0 ? "eco" : (q == 2 ? "high" : "normal")) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + juce::String (processor.coresInUse())
                 + (processor.coresInUse() == 1 ? " core" : " cores") + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + JucePlugin_VersionString,
-                juce::Rectangle<float> (900.f, 698.f, 276.f, 20.f), juce::Justification::centredRight, false);
+                juce::Rectangle<float> (900.f, hy + 8.f, 276.f, 20.f), juce::Justification::centredRight, false);
 }
 
 // ---------------------------------------------------------------- the host side of the widgets
@@ -403,20 +477,24 @@ void MajonezEditor::showHelpIn (const juce::String& s, juce::Colour c)
     if (t != help) helpAt = clock;
     help = t;
     helpColour = s.isEmpty() ? C::sub : c;
-    content.repaint (0, 692, 1200, 34);
+    content.repaint (0, helpTop() + 2, 1200, 34);
 }
 
 void MajonezEditor::selectSource (int src)
 {
+    const bool was = stripOpen;
     selSource = src;
     if (src >= 0)
     {
         modEditor->setSource (src);
-        placeModEditor();
-        modEditor->setVisible (true);
+        stripOpen = true;
         modEditor->toFront (false);
+        overlay->toFront (false);
     }
-    else modEditor->setVisible (false);
+    else stripOpen = false;
+    if (stripOpen != was) stripAt = clock;
+    placeModEditor();
+    placeKeys();
     for (auto* k : sections->allBars()) k->repaint();
 }
 
@@ -482,6 +560,17 @@ bool MajonezEditor::keyPressed (const juce::KeyPress& k)
         return true;
     }
     if (mods.isCommandDown() && (k.getKeyCode() == 'Y' || k.getKeyCode() == 'y')) { processor.redo(); return true; }
+    // the effects page: the selected effect
+    if (fxPage)
+    {
+        const int s = routing->selected;
+        const bool has = s >= 0 && s < kNumSlots && processor.slotType (s) != 0;
+        const int kc = k.getKeyCode();
+        if (has && (kc == juce::KeyPress::deleteKey || kc == juce::KeyPress::backspaceKey) && ! mods.isAnyModifierKeyDown()) { routing->remove (s); return true; }
+        if (mods.isCommandDown() && (kc == 'C' || kc == 'c') && has) { routing->copy (s); return true; }
+        if (mods.isCommandDown() && (kc == 'V' || kc == 'v')) { routing->paste (has ? s : chainFirstSlot (0), has); return true; }
+        if (mods.isCommandDown() && (kc == 'D' || kc == 'd') && has) { routing->duplicate (s); return true; }
+    }
     return false;
 }
 
@@ -522,7 +611,9 @@ void MajonezEditor::timerCallback()
     if (lp != lastLearn) { lastLearn = lp; if (lp >= 0) showHelp ("move a knob or fader on your MIDI controller to link it to " + paramId (lp)); }
     // the help line goes back to its hint after a while
     if (help != defaultHelp && clock - helpAt > 6.0 && ! isMouseOverOrDragging (true)) showHelp ({});
-    if (clock - helpAt < 0.2) content.repaint (0, 692, 1200, 34);
+    if (clock - helpAt < 0.2) content.repaint (0, helpTop() + 2, 1200, 34);
+    // the source editor sliding in or out
+    if (clock - stripAt < 0.25) placeModEditor();
 }
 
 // ---------------------------------------------------------------- popovers
@@ -647,6 +738,12 @@ void MajonezEditor::openSettings()
         [this, coreOpts] { for (int i = 0; i < 5; ++i) if (coreOpts[i] == processor.cores) return i; return -1; },
         [this, coreOpts] (int i) { processor.setCores (coreOpts[i]); },
         "cores: how many of your computer's cores play the voices at once. auto uses all but one. if your DAW already spreads tracks over cores and you run many copies of majonez, try 1 or 2"));
+    refreshers.push_back (row ("keyboard", { "shown", "hidden" }, [this] { return keyboardShown ? 0 : 1; },
+        [this] (int i) { juce::MessageManager::callAsync ([this, i] { closePopovers(); setKeyboardShown (i == 0); }); },
+        "keyboard: show the keys under the sources, or hide them for a smaller window (remembered for every copy of majonez)"));
+    refreshers.push_back (row ("drawing", { "steady", "graphics card" }, [this] { return settings->drawing(); },
+        [this] (int i) { setDrawing (i); },
+        "drawing: steady draws the window in software, which works everywhere. graphics card is lighter on your processor, but some hosts lose the picture (a white window after you minimize)"));
     const float scales[] = { 0.75f, 1.f, 1.25f, 1.5f, 2.f };
     refreshers.push_back (row ("window", { "75%", "100%", "125%", "150%", "200%" },
         [this, scales] { for (int i = 0; i < 5; ++i) if (std::abs (scales[i] - processor.uiScale) < 0.02f) return i; return -1; },
@@ -673,13 +770,14 @@ void MajonezEditor::openSettings()
     popover = std::move (p);
 }
 
-void MajonezEditor::openAdd (int chain, juce::Rectangle<int> anchor)
+void MajonezEditor::openAdd (int chain, juce::Rectangle<int> anchor, int replaceSlot)
 {
     closePopovers();
     auto p = std::make_unique<Popover>();
     auto* pp = p.get();
     const int W = 380;
-    pp->headings.push_back ({ juce::String ("add to ") + (chain == 0 ? "the main chain" : (chain == 1 ? "send A" : "send B")), { 20, 18 } });
+    pp->headings.push_back ({ replaceSlot >= 0 ? "replace " + chimera::fxDisplayName (processor.slotType (replaceSlot)) + " with"
+                                               : juce::String ("add to ") + (chain == 0 ? "the main chain" : (chain == 1 ? "send A" : "send B")), { 20, 18 } });
     auto* close = pp->add (new Pill (*this, "close", [this] { closePopovers(); }));
     close->setBounds (W - 76, 12, 56, 22);
     int y = 44;
@@ -689,9 +787,16 @@ void MajonezEditor::openAdd (int chain, juce::Rectangle<int> anchor)
         int x = 20;
         for (int t : types)
         {
-            if (t == chimera::FXRain && processor.rainSlot() >= 0) continue;
-            auto* b = pp->add (new Pill (*this, chimera::fxShortName (t), [this, chain, t] {
+            if (t == chimera::FXRain && processor.rainSlot() >= 0 && processor.rainSlot() != replaceSlot) continue;
+            auto* b = pp->add (new Pill (*this, chimera::fxShortName (t), [this, chain, t, replaceSlot] {
                 const int first = chainFirstSlot (chain);
+                if (replaceSlot >= 0)
+                {
+                    processor.replaceSlot (replaceSlot, t);
+                    routing->selected = t == chimera::FXRain ? first : replaceSlot;
+                    closePopovers();
+                    return;
+                }
                 int slot = -1;
                 for (int k = 0; k < chainSlots (chain); ++k) if (processor.slotType (first + k) == 0) { slot = first + k; break; }
                 if (slot < 0) { showHelp ("this chain is full"); closePopovers(); return; }
@@ -712,7 +817,7 @@ void MajonezEditor::openAdd (int chain, juce::Rectangle<int> anchor)
                         chimera::FXComp, chimera::FXDrive, chimera::FXDelay, chimera::FXEq, chimera::FXLoFi, chimera::FXRing, chimera::FXGlitch });
     group ("real(ish) gear", { chimera::FXSwamp, chimera::FXOver, chimera::FXJurand, chimera::FXGon, chimera::FXKorale, chimera::FXWymiar });
     const int x = juce::jlimit (24, 1200 - 24 - W, anchor.getX() - 20);
-    const int yy = juce::jlimit (48, 740 - y - 10, anchor.getBottom() + 6);
+    const int yy = juce::jlimit (48, baseHeight() - y - 10, anchor.getBottom() + 6);
     p->setBounds (x, yy, W, y);
     content.addAndMakeVisible (*p);
     popover = std::move (p);

@@ -221,7 +221,7 @@ void FieldView::paint (juce::Graphics& g)
     if (! bg.isValid() || std::abs (sc - bgScale) > 0.01f || bg.getWidth() != std::max (1, (int) (w * sc)) || bg.getHeight() != std::max (1, (int) (h * sc)))
     {
         bgScale = sc;
-        bg = juce::Image (juce::Image::ARGB, std::max (1, (int) (w * sc)), std::max (1, (int) (h * sc)), true);
+        bg = juce::Image (juce::Image::ARGB, std::max (1, (int) (w * sc)), std::max (1, (int) (h * sc)), true, juce::SoftwareImageType());
         juce::Graphics q (bg);
         q.addTransform (juce::AffineTransform::scale (sc));
         q.setColour (C::field); q.fillRect (0.f, 0.f, w, h);
@@ -649,9 +649,46 @@ void AmpView::paint (juce::Graphics& g)
     const float w = (float) getWidth(), h = (float) getHeight();
     if (! bare) surface (g, getLocalBounds().toFloat());
     const bool trig = pr.value (P::Trig) > 0.5f;
-    const float A = tAtt (liveNorm (P::Att)), D = tDec (liveNorm (P::Dec)), R = tRel (liveNorm (P::Rel)), S = trig ? 1.f : liveNorm (P::Sus);
+    const float A = tAtt (liveNorm (P::Att)), D = tDec (liveNorm (P::Dec)), R = tRel (liveNorm (P::Rel)), S = liveNorm (P::Sus);
     auto sc = [] (float x) { return std::log (1.f + x * 8.f) / std::log (1.f + 40.f * 8.f); };
-    const float wa = 6.f + sc (A) * (w * 0.6f), wd = trig ? 0.f : sc (D) * (w * 0.5f), ws = w * 0.18f, wr = sc (R) * (w * 0.6f);
+    if (trig)
+    {
+        // the note fades in (attack) to the level between hits (sustain); each hit rises out of it (its attack, up to
+        // 80 ms) and falls back (decay); release at the end
+        const float x0 = 5.f, y0 = h - 5.f, top = 6.f, yS = y0 - S * (y0 - top);
+        const float wa = 6.f + sc (A) * (w * 0.3f), wr = sc (R) * (w * 0.3f), ws = w - 10.f - wa - wr;
+        const float ha = std::max (2.f, sc (std::min (A, 0.08f)) * ws * 0.3f), hd = 4.f + sc (D) * ws * 0.35f;
+        juce::Path p;
+        p.startNewSubPath (x0, y0);
+        p.lineTo (x0 + wa, yS);
+        for (int k = 0; k < 3; ++k)
+        {
+            const float hx = x0 + wa + ws * (0.08f + 0.3f * (float) k);
+            p.lineTo (hx, yS);
+            p.lineTo (hx + ha, top);
+            for (int j = 1; j <= 8; ++j) { const float u = (float) j / 8.f; p.lineTo (hx + ha + u * hd, yS + (top - yS) * std::exp (-u * 4.6f)); }
+        }
+        p.lineTo (x0 + wa + ws, yS);
+        p.lineTo (x0 + wa + ws + wr, y0);
+        g.setColour (accent); g.strokePath (p, juce::PathStrokeType (1.6f));
+        juce::Path f (p); f.lineTo (x0, y0); f.closeSubPath();
+        g.setColour (withA (accent, 0.07f)); g.fillPath (f);
+        g.setFont (sans (10.f, 400)); g.setColour (C::quiet);
+        g.drawText ("between hits", juce::Rectangle<float> (x0 + wa + ws * 0.7f, yS - 14.f, 80.f, 12.f), juce::Justification::centredLeft, false);
+        for (const auto& vv : v.voices)
+        {
+            if (vv.note < 0) continue;
+            const juce::Colour dc = host.keyColour (vv.note);
+            float x, y;
+            if (! vv.released) { const float fr = std::min (1.f, vv.age / std::max (0.001f, A)); x = x0 + fr * wa + (fr >= 1.f ? std::min (1.f, (vv.age - A) / 4.f) * ws : 0.f); y = y0 - fr * (y0 - yS); }
+            else { const float fr = std::min (1.f, vv.relAge / R); x = x0 + wa + ws + fr * wr; y = y0 - vv.amp * (y0 - yS); }
+            g.setColour (withA (dc, 0.18f)); g.fillEllipse (x - 6.f, y - 6.f, 12.f, 12.f);
+            g.setColour (dc); g.fillEllipse (x - 3.5f, y - 3.5f, 7.f, 7.f);
+        }
+        juce::ignoreUnused (Pl);
+        return;
+    }
+    const float wa = 6.f + sc (A) * (w * 0.6f), wd = sc (D) * (w * 0.5f), ws = w * 0.18f, wr = sc (R) * (w * 0.6f);
     const float tot = wa + wd + ws + wr, k = (w - 10.f) / std::max (tot, w - 10.f);
     const float x0 = 5.f, y0 = h - 5.f, top = 6.f, yS = y0 - S * (y0 - top);
     juce::Path p;
@@ -673,7 +710,7 @@ void AmpView::paint (juce::Graphics& g)
         {
             const float el = vv.age;
             if (el < A) { x = x0 + el / A * wa * k; y = y0 - (el / A) * (y0 - top); }
-            else if (el < A + D && ! trig) { const float fr = (el - A) / D; x = x0 + (wa + fr * wd) * k; y = top + fr * (yS - top); }
+            else if (el < A + D) { const float fr = (el - A) / D; x = x0 + (wa + fr * wd) * k; y = top + fr * (yS - top); }
             else { const float fr = std::min (1.f, (el - A - D) / 3.f); x = x0 + (wa + wd + fr * ws) * k; y = yS; }
         }
         else { const float fr = std::min (1.f, vv.relAge / R); x = x0 + (wa + wd + ws + fr * wr) * k; y = y0 - vv.amp * (y0 - top); }

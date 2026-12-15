@@ -10,6 +10,7 @@
 #include "ui/FxViews.h"
 #include "ui/NodeViews.h"
 #include "ui/Sections.h"
+#include "UserSettings.h"
 
 namespace mz
 {
@@ -24,6 +25,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    void parentHierarchyChanged() override { applyDrawing(); }
+    void visibilityChanged() override { applyDrawing(); }
 
     // ---- ui::UiHost
     MajonezProcessor& proc() override { return processor; }
@@ -37,6 +40,12 @@ public:
     void linkDropped (int src, int param) override;
     juce::Rectangle<int> anchorFor (juce::Component& c) override;
     int colourMode() const override { return colourBy; }
+    // the layout: the keyboard row (taller, all 88 keys), which the source editor takes while a source is open
+    static constexpr int kKeysY = 624, kKeysH = 120;
+    int baseHeight() const noexcept { return keyboardShown ? 800 : 666; }
+    int helpTop() const noexcept { return keyboardShown ? kKeysY + kKeysH + 14 : kKeysY; }
+    void setKeyboardShown (bool on);
+    void setDrawing (int d);
     int hoverSource() const override { return hoverSrc; }
     void setHoverSource (int s) override { hoverSrc = s; }
 
@@ -55,12 +64,18 @@ public:
     void showPageForTests (bool fx, int slot);
     void openSectionForTests (int k) { sections->open (k); }
     void setColourModeForTests (int m) { colourBy = m; }
+    void setKeyboardForTests (bool on) { setKeyboardShown (on); }
+    bool keyboardShownForTests() const { return keyboardShown; }
     void setLaneForTests (int nodeTarget) { lane->setTarget (nodeTarget); }
     void hoverSourceForTests (int s) { hoverSrc = s; }
     void pointAtFieldForTests (float x, float y) { field->pointAtForTests ({ x, y }); }
     void openPopoverForTests (int which);
 private:
     MajonezProcessor& processor;
+    juce::SharedResourcePointer<UserSettings> settings;
+    bool keyboardShown = true;
+    double stripAt = -9.0;                  // when the source editor began sliding in (or out)
+    bool stripOpen = false;
     SynthView synthView;
     double clock = 0.0, lastTick = 0.0;
     bool testClock = false;             // (tests: one frame is a 60th of a second, however fast they run)
@@ -116,10 +131,12 @@ private:
     void timerCallback() override;
     void setPage (bool effects);
     void placeModEditor();
+    void placeKeys();
+    void applyDrawing();
     void closePopovers();
     void openPresets();
     void openSettings();
-    void openAdd (int chain, juce::Rectangle<int> anchor);
+    void openAdd (int chain, juce::Rectangle<int> anchor, int replaceSlot = -1);
     void loadTableFile();
     void tableLoaded (const juce::File& f);
     void buildKeys();

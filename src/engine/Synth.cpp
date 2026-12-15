@@ -513,6 +513,23 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
     while (it != end) { handleMidi ((*it).getMessage()); ++it; }
     if (! std::isfinite (dcL) || ! std::isfinite (dcR)) { dcL = dcR = dcXL = dcXR = 0.f; }
 
+    // the effects (and anything else every note shares) hear the per-note and per-node sources as one value each:
+    // the envelopes as the most open note has them, hits as how much hitting there is, the rest as the newest note
+    {
+        float e2 = 0.f, e3 = 0.f, hits = 0.f;
+        const Voice* nw = nullptr;
+        for (const auto& v : voices)
+        {
+            if (! v.isActive()) continue;
+            e2 = std::max (e2, v.env2Now()); e3 = std::max (e3, v.env3Now()); hits = std::max (hits, v.hitActivity());
+            if (nw == nullptr || v.order() > nw->order()) nw = &v;
+        }
+        gsrc[Src::Env2] = e2; gsrc[Src::Env3] = e3; gsrc[Src::Hit] = hits;
+        if (nw != nullptr) nw->forEffects (gsrc.data());
+        else gsrc[Src::Field] = 0.f;          // (the rest keep the last note's values)
+        gsrc[Src::NodeRnd] = 0.f;
+    }
+
     // what the editor shows
     auto& sv = viewScratch;
     const Voice* newest = nullptr;

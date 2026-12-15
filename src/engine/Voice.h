@@ -99,6 +99,13 @@ public:
     void forgetId() noexcept { noteId = -1; }       // a ringing tail whose key was pressed again: the new note owns the id
     long long order() const noexcept { return ord; }
     float level() const noexcept { return amp.v; }
+    // for what every note shares (the effects, the sends): this note's sources as one value each. Per note: as they
+    // are; per node: the swarm as a whole (how much the Observer hears on average, where its centre is, node 1's drift
+    // and sequencer step)
+    void forEffects (float* g) const noexcept;
+    float env2Now() const noexcept { return env2.v; }
+    float env3Now() const noexcept { return env3.v; }
+    float hitActivity() const noexcept;        // how much hitting is going on (rises with each hit, falls with the decay)
     float velocity() const noexcept { return vel; }
     float pressureNow() const noexcept { return pressure; }
     float slideNow() const noexcept { return slideV; }

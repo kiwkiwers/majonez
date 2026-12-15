@@ -61,14 +61,15 @@ Keys::~Keys() { host.proc().keyboard.removeListener (this); }
 int Keys::whiteIndex (int n)
 {
     static const int idx[] = { 0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6 };
-    return ((n - kLow) / 12) * 7 + idx[n % 12];
+    auto white = [] (int m) { return (m / 12) * 7 + idx[m % 12]; };
+    return white (n) - white (kLow);
 }
 
 juce::Rectangle<float> Keys::keyRect (int n) const
 {
-    const float ww = (float) getWidth() / 21.f, h = (float) getHeight();
+    const float ww = (float) getWidth() / (float) (whiteIndex (kHigh) + 1), h = (float) getHeight();
     if (! isBlack (n)) return { (float) whiteIndex (n) * ww, 0.f, ww, h };
-    const float bw = std::min (26.f, ww * 0.56f);
+    const float bw = std::min (26.f, ww * 0.62f);
     const float x = (float) (whiteIndex (n - 1) + 1) * ww - bw * 0.5f;
     return { x, 0.f, bw, h * 0.6f };
 }
@@ -151,21 +152,21 @@ void Keys::paint (juce::Graphics& g)
     {
         if (isBlack (n)) continue;
         const auto r = keyRect (n).reduced (1.f, 0.f);
-        juce::Path p; p.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), 6.f, 6.f, false, false, true, true);
+        juce::Path p; p.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), 4.f, 4.f, false, false, true, true);
         g.setColour (on[(size_t) n] ? host.keyColour (n) : juce::Colour (0xffE9EAF0));
         g.fillPath (p);
         if (flash[(size_t) n] > 0.02f) { g.setColour (withA (juce::Colours::white, flash[(size_t) n] * 0.8f)); g.fillPath (p); }
         if (n % 12 == 0)
         {
-            g.setFont (mono (8.5f, 500)); g.setColour (withA (Pl.ink, 0.55f));
-            g.drawText ("C" + juce::String (n / 12 - 1), r.withTrimmedTop (r.getHeight() - 14.f), juce::Justification::centred, false);
+            g.setFont (mono (8.5f, 500)); g.setColour (withA (Pl.ink, n == 60 ? 0.9f : 0.55f));
+            g.drawText ("C" + juce::String (n / 12 - 1), r.withTrimmedTop (r.getHeight() - 15.f), juce::Justification::centred, false);
         }
     }
     for (int n = kLow; n <= kHigh; ++n)
     {
         if (! isBlack (n)) continue;
         const auto r = keyRect (n);
-        juce::Path p; p.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), 5.f, 5.f, false, false, true, true);
+        juce::Path p; p.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), 3.f, 3.f, false, false, true, true);
         g.setColour (on[(size_t) n] ? host.keyColour (n) : juce::Colour (0xff232537));
         g.fillPath (p);
         if (flash[(size_t) n] > 0.02f) { g.setColour (withA (juce::Colours::white, flash[(size_t) n] * 0.8f)); g.fillPath (p); }

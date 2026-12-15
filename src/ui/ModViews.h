@@ -100,6 +100,7 @@ public:
     void mouseEnter (const juce::MouseEvent&) override;
     int index;
     bool selected = false;
+    int nameW = 142;
 private:
     UiHost& host;
     juce::String name;
@@ -113,7 +114,7 @@ public:
     explicit ModEditor (UiHost& h);
     void setSource (int src);
     int source() const noexcept { return src; }
-    int idealHeight() const noexcept { return src == Src::Seq || src == Src::NodeSeq ? 392 : 304; }
+    int idealHeight() const noexcept { return 120; }
     void paint (juce::Graphics&) override;
     void resized() override;
     void tick();
@@ -123,7 +124,7 @@ private:
     int src = -1, linkSel = -1, builtLinks = -1, builtVersion = -1;
     juce::OwnedArray<juce::Component> sourceControls;
     juce::String sourceHelp;
-    int helpY = 66;
+    int linksX = 420, curveX = 800, rowW = 360;
     juce::OwnedArray<Knob> sourceKnobs;
     juce::OwnedArray<ChoicePills> sourcePills;
     juce::OwnedArray<LinkRow> rows;

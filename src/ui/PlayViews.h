@@ -33,7 +33,7 @@ public:
     void mouseEnter (const juce::MouseEvent&) override;
     void tick();
     bool latch = false;
-    static constexpr int kLow = 48, kHigh = 83;
+    static constexpr int kLow = 21, kHigh = 108;          // all 88: A0 to C8
 private:
     UiHost& host;
     int dragNote = -1;

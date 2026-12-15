@@ -72,7 +72,9 @@ namespace
 const juce::Image& grainTile()
 {
     static juce::Image img = [] {
-        juce::Image im (juce::Image::ARGB, 160, 160, true);
+        // (in plain memory, never the graphics card's: it is shared by every window and every copy of majonez, and
+        // the card can drop what it holds, when the host is minimized for one)
+        juce::Image im (juce::Image::ARGB, 160, 160, true, juce::SoftwareImageType());
         uint32_t s = 99u;
         auto r = [&s] { s += 0x6D2B79F5u; uint32_t t = s; t = (t ^ (t >> 15)) * (t | 1u); t ^= t + (t ^ (t >> 7)) * (t | 61u); return (float) ((t ^ (t >> 14)) >> 8) / 16777216.f; };
         juce::Image::BitmapData bd (im, juce::Image::BitmapData::writeOnly);

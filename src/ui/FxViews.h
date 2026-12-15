@@ -15,29 +15,31 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
-    void mouseExit (const juce::MouseEvent&) override { hoverSlot = -1; hoverAdd = -1; }
+    void mouseExit (const juce::MouseEvent&) override { hoverSlot = -1; hoverAdd = -1; repaint(); }
     void tick();
     int selected = 0;                                  // the slot whose controls show below
     std::function<void (int chain, juce::Rectangle<int> anchor)> onAdd;
+    std::function<void (int slot, juce::Rectangle<int> anchor)> onReplace;   // the picker, to put another effect in its place
+    std::function<void (int slot)> onSavePreset;                            // the open effect's preset bar: save as
     std::function<void()> onSelect;
+    // the right-click menu (and the keys: delete, ctrl+C / V / D) on the effect in `slot`
+    void contextMenu (int slot, juce::Point<float> at);
+    void copy (int slot);
+    void paste (int slot, bool after);
+    void duplicate (int slot);
+    void remove (int slot);
 private:
     UiHost& host;
     juce::OwnedArray<Knob> knobs;
-    struct Flow { int kind; float u, sp, off; };
-    std::vector<Flow> flow;
-    float flowAcc[3] {};
-    double lastT = 0.0;
-    float level = 0.f;
+    juce::String lastSig;                              // what the chain looked like when last drawn
     int hoverSlot = -1, hoverAdd = -1, dragSlot = -1;
     float dragX = 0.f, dragStartX = 0.f;
     bool moved = false;
-    std::array<double, kNumSlots> quiet {};
     juce::Rectangle<float> slotRect (int slot) const;
     juce::Rectangle<float> dotRect (int slot) const { auto r = slotRect (slot); return { r.getRight() - 17.f, r.getY() + 5.f, 12.f, 12.f }; }
     juce::Rectangle<float> addRect (int chain) const;
     int count (int chain) const;
     std::vector<juce::Point<float>> path (int kind) const;
-    juce::Point<float> at (const std::vector<juce::Point<float>>& pts, float u) const;
     int slotAt (juce::Point<float> p) const;
 };
 
@@ -79,10 +81,48 @@ private:
     int choice (const char* id) const;
 };
 
+// an effect's presets: previous / next, the menu (the factory's by bank, then yours), save. A dot: one of the
+// factory's; a star: changed since it was loaded
+class FxPresetBar : public juce::Component
+{
+public:
+    explicit FxPresetBar (UiHost& h) : host (h) {}
+    void setSlot (int s) { if (s != slot) { slot = s; cacheKey.clear(); tick(); } }
+    void tick();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override { hover = -1; repaint(); }
+    void mouseDown (const juce::MouseEvent&) override;
+    void menu();
+    void step (int dir);
+    void save();
+    void saveAs (const juce::String& suggestion, const juce::File& replacing = {});
+    void rename();
+    void remove();
+    void load (const chimera::FXPreset& p);
+    // every preset for one effect: the factory's, then yours
+    static std::vector<chimera::FXPreset> listFor (int type);
+    // the presets as menu items (ids from `base`), with the factory's banks as headers; the one in use ticked
+    static void addItems (juce::PopupMenu& m, const std::vector<chimera::FXPreset>& list, const MajonezProcessor::FXPresetTag& tag, int base);
+    std::function<void()> onLoaded;
+private:
+    UiHost& host;
+    int slot = -1, hover = -1;
+    juce::String name, cacheKey;
+    bool factory = false, modified = false, found = false;
+    chimera::FXPreset cached;
+    juce::Rectangle<int> prevR, nameR, nextR, saveR;
+    bool currentPreset (chimera::FXPreset& out);
+    int partAt (juce::Point<int> p) const;
+    void writeAndTag (chimera::FXPreset p, const juce::File& f, const juce::File& replacing);
+};
+
 class FxPanel : public juce::Component
 {
 public:
     explicit FxPanel (UiHost& h);
+    FxPresetBar presets;
     void paint (juce::Graphics&) override;
     void resized() override;
     void tick (int slot);

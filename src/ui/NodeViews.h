@@ -80,6 +80,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     int hoverNode = -1;                      // the field rings this node
     // the slim lane under the field: one line of controls, the bars in their nodes' colours
     void setSlim (bool b) { slim = b; resized(); repaint(); }

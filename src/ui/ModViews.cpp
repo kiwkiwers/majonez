@@ -9,22 +9,22 @@ juce::String srcHelp (int s)
 {
     switch (s)
     {
-        case Src::Field:   return "field: the swarm itself. each node gets its own amount, more the closer it is to the Observer";
-        case Src::NodeX:   return "node x: where each node is, left (-1) to right (+1) across the Boundary";
-        case Src::NodeY:   return "node y: where each node is, top (-1) to bottom (+1)";
-        case Src::NodeRnd: return "node random: a fixed random number for every node. spreads any knob across the swarm";
-        case Src::Hit:     return "hit: flashes as a node crosses the trigger ring, and fades with the amp decay";
-        case Src::Drift:   return "drift: smooth random, every node its own. each wanders to a new value at the rate you set";
-        case Src::NodeSeq: return "node seq: the sequencer's steps, every node on its own step (node shift apart), so a pattern runs across the swarm";
+        case Src::Field:   return "field: the swarm itself. each node gets its own amount, more the closer it is to the Observer. on an effect: how much it hears overall";
+        case Src::NodeX:   return "node x: where each node is, left (-1) to right (+1) across the Boundary. on an effect: where the swarm's centre is";
+        case Src::NodeY:   return "node y: where each node is, top (-1) to bottom (+1). on an effect: where the swarm's centre is";
+        case Src::NodeRnd: return "node random: a fixed random number for every node. spreads any knob across the swarm (not on effects: there it would never move)";
+        case Src::Hit:     return "hit: flashes as a node crosses the trigger ring, and fades with the amp decay. on an effect: how much hitting is going on";
+        case Src::Drift:   return "drift: smooth random, every node its own. each wanders to a new value at the rate you set. on an effect: node 1's drift";
+        case Src::NodeSeq: return "node seq: the sequencer's steps, every node on its own step (node shift apart), so a pattern runs across the swarm. on an effect: node 1's step";
         case Src::Seq:     return "sequencer: up to 16 steps you draw, locked to the song or running free; one for everything or one per note";
         case Src::Follow:  return "follower: how loud the swarm is right now. link it back in for sounds that answer themselves";
         case Src::CcA:     return "cc A: any MIDI controller you pick (or learn), the same for every note";
         case Src::CcB:     return "cc B: a second MIDI controller of your choice";
-        case Src::Env2:    return "env 2: a second envelope, one per note";
-        case Src::Env3:    return "env 3: a third envelope, one per note";
+        case Src::Env2:    return "env 2: a second envelope, one per note. on an effect: the most open of the notes sounding";
+        case Src::Env3:    return "env 3: a third envelope, one per note. on an effect: the most open of the notes sounding";
         case Src::Lfo1: case Src::Lfo2: case Src::Lfo3:
             return "a repeating wave: one for everything (locked to the song while it plays), or starting over with every note";
-        case Src::Vel:     return "velocity: how hard you play each note";
+        case Src::Vel:     return "velocity: how hard you play each note. on an effect (and the playing sources all): the newest note's";
         case Src::Lift:    return "lift: how fast you let go of the key (release velocity)";
         case Src::Key:     return "key: which note you play, from -1 four octaves below middle C to +1 four octaves above";
         case Src::Press:   return "pressure: pressing into the key after the note starts (MPE pressure, or aftertouch)";
@@ -373,9 +373,9 @@ void RangeBar::paint (juce::Graphics& g)
     g.setColour (withA (col, l.bypass ? 0.3f : 1.f));
     g.drawEllipse (x0 - 4.f, cy - 4.f, 8.f, 8.f, 1.5f);
     g.fillEllipse (x1 - 4.5f, cy - 4.5f, 9.f, 9.f);
-    if (! l.bypass && srcKind (l.src) != SrcKind::Node)
+    if (! l.bypass && (srcKind (l.src) != SrcKind::Node || targetScope (l.target) == Scope::Global))
     {
-        const float x = xOf (l.apply (host.sourceValue (l.slot())));
+        const float x = xOf (l.apply (host.linkValue (l)));
         g.setColour (Pl.cream); g.fillRect (x - 1.f, cy - 7.f, 2.f, 14.f);
     }
 }
@@ -456,9 +456,9 @@ void CurveEditor::paint (juce::Graphics& g)
     }
     g.setColour (withA (srcColour (l.src), 0.15f)); g.strokePath (p, juce::PathStrokeType (5.f));
     g.setColour (srcColour (l.src)); g.strokePath (p, juce::PathStrokeType (1.8f));
-    if (srcKind (l.src) != SrcKind::Node)
+    if (srcKind (l.src) != SrcKind::Node || targetScope (l.target) == Scope::Global)
     {
-        float u = host.sourceValue (l.slot());
+        float u = host.linkValue (l);
         if (srcBipolar (l.src)) u = (u + 1.f) * 0.5f;
         const float x = r.getX() + r.getWidth() * clamp01 (u), y = r.getBottom() - r.getHeight() * l.shape (u);
         g.setColour (srcColour (l.src)); g.fillEllipse (x - 3.5f, y - 3.5f, 7.f, 7.f);
@@ -518,16 +518,20 @@ void LinkRow::paint (juce::Graphics& g)
     const auto& Pl = pal();
     if (selected) { g.setColour (withA (Pl.gold, 0.07f)); g.fillRoundedRectangle (getLocalBounds().toFloat(), 8.f); }
     g.setFont (sans (10.5f, 500)); g.setColour (Pl.text);
-    g.drawFittedText (name, juce::Rectangle<int> (8, 0, 132, getHeight()), juce::Justification::centredLeft, 2, 0.9f);
+    g.drawFittedText (name, juce::Rectangle<int> (8, 0, nameW - 10, getHeight()), juce::Justification::centredLeft, 2, 0.9f);
 }
 
 void LinkRow::resized()
 {
-    const int h = getHeight();
-    bar.setBounds (142, 0, 136, h);
-    curve.setBounds (282, (h - 20) / 2, 56, 20);
-    bypass.setBounds (342, (h - 20) / 2, 30, 20);
-    remove.setBounds (376, (h - 20) / 2, 20, 20);
+    // as wide as it gets: the name, the range, its curve, bypass, remove (narrow: the curve is picked beside it)
+    const int h = getHeight(), W = getWidth();
+    nameW = juce::jlimit (80, 142, W * 36 / 100);
+    const bool roomy = W >= 300;
+    remove.setBounds (W - 22, (h - 20) / 2, 20, 20);
+    bypass.setBounds (W - 56, (h - 20) / 2, 30, 20);
+    curve.setVisible (roomy);
+    if (roomy) curve.setBounds (W - 116, (h - 20) / 2, 56, 20);
+    bar.setBounds (nameW, 0, (roomy ? W - 120 : W - 60) - nameW, h);
 }
 
 void LinkRow::tick()
@@ -598,7 +602,8 @@ void ModEditor::rebuildSource()
     grid.reset();
     learnPill = nullptr; learnWhich = 0;
     sourceHelp = srcHelp (src);
-    auto knob = [this] (int p, float size, const juce::String& label = {}) { auto* k = sourceKnobs.add (new Knob (host, p, size, label)); addAndMakeVisible (k); return k; };
+    // (a strip: the source's own controls as bars in its colour)
+    auto knob = [this] (int p, float size, const juce::String& label = {}) { auto* k = sourceKnobs.add (new Knob (host, p, size, label)); k->setBar (srcColour (src)); addAndMakeVisible (k); return k; };
     if (src >= Src::Lfo1 && src <= Src::Lfo3)
     {
         const int l = src - Src::Lfo1;
@@ -668,12 +673,12 @@ void ModEditor::rebuildRows()
     {
         if (pr.links[(size_t) i].src != src) continue;
         auto* r = rows.add (new LinkRow (host, i, targetName (pr.links[(size_t) i].target), [this] (int li) { linkSel = li; curve.setLink (li); for (auto* rr : rows) { rr->selected = rr->index == li; rr->repaint(); } }));
-        r->setBounds (0, y, 400, 30);
+        r->setBounds (0, y, rowW, 30);
         rowsHolder.addAndMakeVisible (r);
         y += 32;
         if (linkSel < 0) linkSel = i;
     }
-    rowsHolder.setSize (400, std::max (y, 10));
+    rowsHolder.setSize (rowW, std::max (y, 10));
     if (linkSel >= (int) pr.links.size() || (linkSel >= 0 && pr.links[(size_t) linkSel].src != src)) linkSel = rows.isEmpty() ? -1 : rows[0]->index;
     curve.setLink (linkSel);
     for (auto* r : rows) r->selected = r->index == linkSel;
@@ -683,69 +688,83 @@ void ModEditor::rebuildRows()
 
 void ModEditor::paint (juce::Graphics& g)
 {
-    const auto& Pl = pal();
     const auto r = getLocalBounds().toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.3f));
-    g.fillRoundedRectangle (r.translated (0.f, 8.f).expanded (4.f), 18.f);
     const juce::Colour col = src >= 0 ? srcColour (src) : C::sub;
-    g.setColour (C::card); g.fillRoundedRectangle (r, 14.f);
-    g.setColour (withA (col, 0.45f)); g.drawRoundedRectangle (r.reduced (0.5f), 14.f, 1.f);
+    g.setColour (C::card); g.fillRoundedRectangle (r, 12.f);
+    g.setColour (withA (col, 0.45f)); g.drawRoundedRectangle (r.reduced (0.5f), 12.f, 1.f);
     if (src < 0) return;
-    g.setColour (col); g.fillEllipse (16.f, 17.f, 10.f, 10.f);
-    g.setFont (sans (15.f, 700)); g.setColour (Pl.text);
-    g.drawSingleLineText (srcLabel (src), 34, 27);
-    const float tw = juce::GlyphArrangement::getStringWidth (sans (15.f, 700), srcLabel (src));
-    g.setFont (sans (10.5f, 500)); g.setColour (Pl.lab);
-    g.drawText (srcKind (src) == SrcKind::Node ? "one value per node" : (srcKind (src) == SrcKind::Global ? "one value for everything" : (srcKind (src) == SrcKind::Lfo ? "a wave" : "one value per note")),
-                juce::Rectangle<float> (40.f + tw, 14.f, 260.f, 16.f), juce::Justification::centredLeft, false);
-    // the columns
-    heading (g, "the source", 16.f, 46.f);
-    heading (g, "its links", 236.f, 46.f);
-    heading (g, "response", 650.f, 46.f);
-    g.setFont (sans (10.f, 500)); g.setColour (withA (Pl.lab, 0.95f));
-    g.drawFittedText (sourceHelp, juce::Rectangle<int> (16, helpY, 200, getHeight() - helpY - 12), juce::Justification::topLeft, 7, 0.95f);
+    // the header: which source, what kind, what it is
+    g.setColour (col); g.fillEllipse (12.f, 8.f, 9.f, 9.f);
+    g.setFont (sans (13.f, 600)); g.setColour (C::cream);
+    const float tw = juce::GlyphArrangement::getStringWidth (sans (13.f, 600), srcLabel (src));
+    g.drawText (srcLabel (src), juce::Rectangle<float> (27.f, 3.f, tw + 2.f, 18.f), juce::Justification::centredLeft, false);
+    g.setFont (sans (10.5f, 400)); g.setColour (C::quiet);
+    const juce::String kind = srcKind (src) == SrcKind::Node ? "one value per node" : (srcKind (src) == SrcKind::Global ? "one value for everything" : (srcKind (src) == SrcKind::Lfo ? "a wave" : "one value per note"));
+    const float kw = juce::GlyphArrangement::getStringWidth (sans (10.5f, 400), kind);
+    g.drawText (kind, juce::Rectangle<float> (35.f + tw, 3.f, kw + 2.f, 18.f), juce::Justification::centredLeft, false);
+    g.setColour (C::sub);
+    g.drawText (sourceHelp, juce::Rectangle<float> (47.f + tw + kw, 3.f, r.getWidth() - 120.f - tw - kw, 18.f), juce::Justification::centredLeft, true);
+    // the columns' quiet dividers and names
+    g.setColour (C::line);
+    g.fillRect ((float) linksX - 9.f, 28.f, 1.f, r.getHeight() - 36.f);
+    g.fillRect ((float) curveX - 9.f, 28.f, 1.f, r.getHeight() - 36.f);
     if (rows.isEmpty())
     {
-        g.setColour (withA (Pl.txt, 0.7f));
-        g.drawFittedText (juce::String ("no links yet. drag the ") + srcLabel (src) + " chip onto any knob, or drag a knob while this is open",
-                          juce::Rectangle<int> (236, 70, 390, 60), juce::Justification::topLeft, 3);
+        g.setFont (sans (11.f, 400)); g.setColour (C::sub);
+        g.drawFittedText (juce::String ("no links yet. drag the ") + srcLabel (src) + " chip onto any value, or drag a value while this is open",
+                          juce::Rectangle<int> (linksX, 34, curveX - linksX - 20, 60), juce::Justification::topLeft, 3);
     }
-    g.setColour (mute (0.12f));
-    g.fillRect (224.f, 44.f, 1.f, r.getHeight() - 58.f);
-    g.fillRect (638.f, 44.f, 1.f, r.getHeight() - 58.f);
 }
 
 void ModEditor::resized()
 {
-    close->setBounds (getWidth() - 62, 12, 48, 22);
-    int x = 16, y = 64;
+    // a strip: the source's own controls | its step grid (the sequencers) | its links | the response curve
+    const int W = getWidth(), top = 28, bottom = getHeight() - 6;
+    close->setBounds (W - 60, 4, 48, 18);
+    const int x0 = 12, srcW = 392, perRow = grid != nullptr ? 4 : 3, colW = (srcW - 4 * (perRow - 1)) / perRow;
+    int x = x0, y = top;
+    int col = 0;
     for (auto* k : sourceKnobs)
     {
-        const int cw = k->cellWidth();
-        if (x + cw > 216) { x = 16; y += k->cellHeight() + 8; }
-        k->setBounds (x, y, cw, k->cellHeight());
-        x += cw + 4;
+        if (col == perRow) { col = 0; y += 34; }
+        k->setBounds (x0 + col * (colW + 4), y, colW, 32);
+        juce::ignoreUnused (x);
+        ++col;
     }
-    if (! sourceKnobs.isEmpty()) y += sourceKnobs.getLast()->cellHeight() + 10;
+    if (! sourceKnobs.isEmpty()) y += 34;
+    // the pills: side by side where they fit, otherwise each on its own line
+    x = x0;
+    int lineH = 0;
     for (auto* p : sourcePills)
     {
-        const int h = p->idealHeight (200);
-        p->setBounds (16, y, 200, h);
-        y += h + 6;
+        const int w = std::min (srcW, p->idealWidth());
+        if (x > x0 && x + w > x0 + srcW) { x = x0; y += lineH + 4; lineH = 0; }
+        const int h = p->idealHeight (w);
+        p->setBounds (x, y, w, h);
+        x += w + 8;
+        lineH = std::max (lineH, h);
     }
-    if (learnPill != nullptr) { learnPill->setBounds (16, y, 56, 22); y += 28; }
-    if (grid != nullptr) { grid->setBounds (16, y, 200, 70); y += 76; }
-    helpY = sourceKnobs.isEmpty() && sourcePills.isEmpty() && learnPill == nullptr ? 66 : y + 6;
-    rowsView.setBounds (230, 64, 404, getHeight() - 76);
-    curve.setBounds (650, 64, 184, 150);
-    int px = 650, py = 222;
+    if (! sourcePills.isEmpty()) y += lineH + 4;
+    if (learnPill != nullptr) learnPill->setBounds (x0 + colW + 8, top + 6, 56, 20);
+    int next = x0 + srcW + 18;
+    if (sourceKnobs.isEmpty() && sourcePills.isEmpty() && learnPill == nullptr) next = x0 + 160;
+    if (grid != nullptr) { grid->setBounds (next, top, 200, bottom - top); next += 214; }
+    linksX = next;
+    curveX = W - 280;
+    rowW = std::max (200, curveX - linksX - 18);
+    rowsView.setBounds (linksX, top, rowW + 8, bottom - top);
+    for (auto* rr : rows) rr->setSize (rowW, 30);
+    rowsHolder.setSize (rowW, rowsHolder.getHeight());
+    curve.setBounds (curveX, top, 130, bottom - top);
+    int px = curveX + 140, py = top;
     for (auto* p : curvePills)
     {
         const int w = p->idealWidth() - 2;
-        if (px + w > 834) { px = 650; py += 24; }
-        p->setBounds (px, py, w, 20);
+        if (px + w > W - 12) { px = curveX + 140; py += 22; }
+        p->setBounds (px, py, w, 19);
         px += w + 3;
     }
+    juce::ignoreUnused (y);
 }
 
 void ModEditor::tick()

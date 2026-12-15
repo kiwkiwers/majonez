@@ -80,6 +80,7 @@ private:
     std::unique_ptr<MotionView> motion;
     std::unique_ptr<TriggerView> trigger;
     int openK = 1, closingK = -1, hoverK = -1;
+    bool envTrig = false;
     double openAt = -9.0, closeAt = -9.0;
     std::array<float, 7> shownH {};
     juce::String mainValue (int k) const;

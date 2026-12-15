@@ -318,8 +318,10 @@ bool canLink (int src, Scope t) noexcept
     if (t == Scope::None || src < 0 || src >= Src::Count) return false;
     switch (srcKind (src))
     {
-        case SrcKind::Node:   return t == Scope::Node;
-        case SrcKind::Voice:  return t == Scope::Node || t == Scope::Voice;
+        // (on what every note shares, the effects and the sends: one value for all, see Synth: the swarm as a whole,
+        // the newest note, the most open envelope. node random has no such value: on average it never moves)
+        case SrcKind::Node:   return t == Scope::Node || (t == Scope::Global && src != Src::NodeRnd);
+        case SrcKind::Voice:  return t == Scope::Node || t == Scope::Voice || t == Scope::Global;
         case SrcKind::Lfo:
         case SrcKind::Global: return true;
     }

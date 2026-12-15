@@ -2,6 +2,7 @@
 // undo undoes; and the window is drawn to PNG files to look at.
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "UserSettings.h"
 #include "fx/FXTypes.h"
 
 using namespace mz;
@@ -18,6 +19,8 @@ void renderPresets (int first, const juce::File& dir);
 void renderTones (const juce::File& dir);
 bool newFeatures();
 bool wavetableTests();
+bool envelopeTests();
+bool fixTests();
 
 namespace
 {
@@ -92,6 +95,9 @@ int main (int argc, char** argv)
     });
     const juce::File out = argc > 1 ? juce::File (argv[1]) : juce::File::getCurrentWorkingDirectory().getChildFile ("test-out");
     out.createDirectory();
+    // the tests' own user settings, fresh each run (never the real ones)
+    mz::UserSettings::fileForTests() = out.getChildFile ("test.settings");
+    mz::UserSettings::fileForTests().deleteFile();
 
     // MAJONEZ_ONLY=fuzz:<cores> or threads:<cores>: just that, for chasing a bug
     const auto only = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_ONLY", {});
@@ -111,6 +117,8 @@ int main (int argc, char** argv)
         if (only.startsWith ("tone")) { renderTones (out); return 0; }
         if (only.startsWith ("features")) return newFeatures() ? 0 : 1;
         if (only == "tables") return wavetableTests() ? 0 : 1;
+        if (only == "envelope") return envelopeTests() ? 0 : 1;
+        if (only == "fixes") return fixTests() ? 0 : 1;
         if (only.startsWith ("shots")) goto window;
         if (only.startsWith ("swarm"))
         {
@@ -252,6 +260,7 @@ int main (int argc, char** argv)
     // ---- node lanes, the trigger grid, the new sources, forces, pitch and mix, the filters
     if (! newFeatures()) ++fails;
     if (! wavetableTests()) ++fails;
+    if (! fixTests()) ++fails;
     // ---- rough handling: two threads at once, random settings, every sample rate, one core and many
     {
         const bool longRun = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_LONG", {}).isNotEmpty();
@@ -395,6 +404,26 @@ window:
                 p.setValue (P::Table, (float) tbl);
                 drive (0.3, {});
                 shot (*e, out.getChildFile ("20 table " + juce::String (tbl) + ".png"));
+            }
+            // an effect from one of its presets; the keyboard hidden, and a source open in its place
+            {
+                for (int s = 0; s < kNumSlots; ++s) p.clearSlot (s);
+                p.setSlotType (0, chimera::FXChorus);
+                p.setSlotType (1, chimera::FXDelay);
+                p.applyFXPreset (1, chimera::factoryFXPresets (chimera::FXDelay).front());
+                e->showPageForTests (true, 1);
+                drive (0.3, {});
+                shot (*e, out.getChildFile ("22 effect presets.png"));
+                e->showPageForTests (false, 0);
+                e->setKeyboardForTests (false);
+                drive (0.3, {});
+                shot (*e, out.getChildFile ("23 keyboard hidden.png"));
+                e->selectSource (Src::Lfo1);
+                drive (0.4, {});
+                shot (*e, out.getChildFile ("24 keyboard hidden, a source open.png"));
+                e->selectSource (-1);
+                e->setKeyboardForTests (true);
+                drive (0.3, {});
             }
             check (true, "window drawn (see the PNG files)");
         }

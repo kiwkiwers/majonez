@@ -26,6 +26,7 @@ void rr (juce::Graphics& g, juce::Rectangle<float> r, float rad, juce::Colour fi
     g.setColour (fill); g.fillRoundedRectangle (r, rad);
 }
 const float kRows[3] = { 122.f, 50.f, 194.f };
+const float kSendX = 792.f, kSendStep = 90.f, kOutX = 1124.f;   // the sends, the out circle (in a 1152-wide panel)
 }
 
 // ================================================================ routing
@@ -38,12 +39,11 @@ RoutingView::RoutingView (UiHost& h) : host (h)
         auto* k = knobs.add (new Knob (h, ps[i], 26.f, lb[i]));
         addAndMakeVisible (k);
     }
-    quiet.fill (0.0);
 }
 
 void RoutingView::resized()
 {
-    const float xs[] = { 766.f, 1092.f, 766.f, 1092.f }, ys[] = { 50.f, 50.f, 194.f, 194.f };
+    const float xs[] = { 764.f, 1078.f, 764.f, 1078.f }, ys[] = { 50.f, 50.f, 194.f, 194.f };
     for (int i = 0; i < 4; ++i) knobs[i]->setBounds ((int) xs[i] - 24, (int) ys[i] - 13, 48, 56);
 }
 
@@ -58,7 +58,7 @@ juce::Rectangle<float> RoutingView::slotRect (int slot) const
 {
     const int c = chainOfSlot (slot), i = slot - chainFirstSlot (c);
     juce::Rectangle<float> r = c == 0 ? juce::Rectangle<float> (96.f + (float) i * 104.f, kRows[0] - 22.f, 94.f, 44.f)
-                                      : juce::Rectangle<float> (800.f + (float) i * 92.f, kRows[c] - 22.f, 84.f, 44.f);
+                                      : juce::Rectangle<float> (kSendX + (float) i * kSendStep, kRows[c] - 22.f, 82.f, 44.f);
     if (slot == dragSlot && moved) r.setX (dragX);
     return r;
 }
@@ -73,24 +73,10 @@ juce::Rectangle<float> RoutingView::addRect (int chain) const
 
 std::vector<juce::Point<float>> RoutingView::path (int kind) const
 {
-    if (kind == 0) return { { 46.f, 122.f }, { 738.f, 122.f }, { 1140.f, 122.f } };
+    if (kind == 0) return { { 46.f, 122.f }, { 738.f, 122.f }, { kOutX, 122.f } };
     const float y = kRows[kind], dy = kind == 1 ? -1.f : 1.f;
-    return { { 738.f, 122.f }, { 748.f, 122.f + dy * 14.f }, { 758.f, y - dy * 20.f }, { 766.f, y }, { 1092.f, y },
-             { 1112.f, y + dy * 20.f }, { 1128.f, 122.f - dy * 12.f }, { 1140.f, 122.f } };
-}
-
-juce::Point<float> RoutingView::at (const std::vector<juce::Point<float>>& pts, float u) const
-{
-    float L = 0.f;
-    for (size_t i = 1; i < pts.size(); ++i) L += pts[i].getDistanceFrom (pts[i - 1]);
-    float d = u * L;
-    for (size_t i = 1; i < pts.size(); ++i)
-    {
-        const float s = pts[i].getDistanceFrom (pts[i - 1]);
-        if (d <= s) return pts[i - 1] + (pts[i] - pts[i - 1]) * (s > 0.f ? d / s : 0.f);
-        d -= s;
-    }
-    return pts.back();
+    return { { 738.f, 122.f }, { 748.f, 122.f + dy * 14.f }, { 758.f, y - dy * 20.f }, { 764.f, y }, { 1078.f, y },
+             { 1100.f, y }, { 1112.f, 122.f + dy * 20.f }, { kOutX, 122.f } };
 }
 
 int RoutingView::slotAt (juce::Point<float> p) const
@@ -102,26 +88,13 @@ int RoutingView::slotAt (juce::Point<float> p) const
 
 void RoutingView::tick()
 {
-    const double t = host.now();
-    const float dt = (float) juce::jlimit (0.0, 0.1, t - lastT);
-    lastT = t;
-    auto& e = host.proc().engine;
-    const float pk = std::max (e.peakL.load(), e.peakR.load());
-    level += (std::min (1.f, std::sqrt (pk) * 1.2f) - level) * std::min (1.f, dt * 8.f);
+    // a plain chain: it draws again only when the chain changes (what is in it, on / off, the sends)
     auto& pr = host.proc();
-    const float sa = pr.value (P::SendA), sb = pr.value (P::SendB);
-    const float rates[3] = { level * 46.f, count (1) > 0 ? level * sa * 34.f : 0.f, count (2) > 0 ? level * sb * 34.f : 0.f };
-    juce::Random& rnd = juce::Random::getSystemRandom();
-    for (int k = 0; k < 3; ++k)
-    {
-        flowAcc[k] += rates[k] * dt;
-        while (flowAcc[k] >= 1.f) { flowAcc[k] -= 1.f; if (flow.size() < 260) flow.push_back ({ k, 0.f, 0.85f + rnd.nextFloat() * 0.3f, (rnd.nextFloat() - 0.5f) * 6.f }); }
-    }
-    for (auto& f : flow) f.u += dt * f.sp * (f.kind == 0 ? 0.42f : 0.55f);
-    flow.erase (std::remove_if (flow.begin(), flow.end(), [] (const Flow& f) { return f.u >= 1.f; }), flow.end());
-    for (int s = 0; s < kNumSlots; ++s) quiet[(size_t) s] = level > 0.004f ? 0.0 : quiet[(size_t) s] + dt;
+    juce::String sig;
+    for (int s = 0; s < kNumSlots; ++s) sig << pr.slotType (s) << (pr.value (pSlot (s, 1)) > 0.5f ? "+" : "-");
+    sig << pr.value (P::SendA) << "/" << pr.value (P::SendB) << "/" << selected << "/" << dragSlot << (moved ? (int) dragX : 0);
     for (auto* k : knobs) k->tick();
-    repaint();
+    if (sig != lastSig) { lastSig = sig; repaint(); }
 }
 
 void RoutingView::paint (juce::Graphics& g)
@@ -136,25 +109,16 @@ void RoutingView::paint (juce::Graphics& g)
         for (size_t i = 1; i < pts.size(); ++i) p.lineTo (pts[i]);
         g.setColour (withA (c, a)); g.strokePath (p, juce::PathStrokeType (1.5f));
     };
-    line (0, Pl.gold, 0.35f);
+    line (0, Pl.gold, 0.45f);
     if (count (1) > 0) line (1, Pl.cyan, 0.15f + 0.4f * pr.value (P::SendA));
     if (count (2) > 0) line (2, Pl.cyan, 0.15f + 0.4f * pr.value (P::SendB));
-    // the voices, the split, out
-    const float t = (float) host.now();
+    // the voices, the split, out: still
     g.setColour (Pl.fed); g.fillEllipse (46.f - 22.f, 122.f - 22.f, 44.f, 44.f);
-    g.setColour (withA (Pl.gold, 0.4f + 0.6f * level)); g.drawEllipse (46.f - 22.f, 122.f - 22.f, 44.f, 44.f, 1.5f);
-    for (int i = 0; i < 12; ++i)
-    {
-        const float a = (float) i / 12.f * kTwoPi + t * 0.8f * (i % 2 ? 1.f : -1.f), r = 6.f + (float) (i % 3) * 4.f, s = 1.3f + level * 1.5f;
-        g.setColour (withA (mixC (Pl.node, Pl.amber, (float) (i % 4) / 4.f), 0.4f + 0.6f * level));
-        g.fillEllipse (46.f + std::cos (a) * r - s, 122.f + std::sin (a) * r - s, s * 2.f, s * 2.f);
-    }
+    g.setColour (withA (Pl.gold, 0.7f)); g.drawEllipse (46.f - 22.f, 122.f - 22.f, 44.f, 44.f, 1.5f);
+    g.setColour (withA (Pl.gold, 0.8f)); g.fillEllipse (46.f - 4.f, 122.f - 4.f, 8.f, 8.f);
     g.setColour (Pl.gold); g.fillEllipse (738.f - 3.5f, 122.f - 3.5f, 7.f, 7.f);
-    g.setColour (Pl.fed); g.fillEllipse (1140.f - 17.f, 122.f - 17.f, 34.f, 34.f);
-    g.setColour (withA (Pl.cream, 0.5f + 0.5f * level)); g.drawEllipse (1140.f - 17.f, 122.f - 17.f, 34.f, 34.f, 1.f);
-    g.setColour (Pl.gold);
-    g.fillRect (1140.f - 6.f, 122.f + 6.f - level * 14.f, 4.f, level * 14.f);
-    g.fillRect (1140.f + 2.f, 122.f + 6.f - level * 12.f, 4.f, level * 12.f);
+    g.setColour (Pl.fed); g.fillEllipse (kOutX - 17.f, 122.f - 17.f, 34.f, 34.f);
+    g.setColour (withA (Pl.cream, 0.7f)); g.drawEllipse (kOutX - 17.f, 122.f - 17.f, 34.f, 34.f, 1.f);
     // rain in a send hears the voices straight
     for (int c = 1; c < 3; ++c)
     {
@@ -168,19 +132,12 @@ void RoutingView::paint (juce::Graphics& g)
         juce::PathStrokeType (1.2f).createDashedStroke (d, p, dashes, 2);
         g.setColour (withA (Pl.cyan, 0.5f)); g.fillPath (d);
     }
-    for (const auto& f : flow)
-    {
-        const auto q = at (path (f.kind), f.u);
-        const juce::Colour c = f.kind == 0 ? Pl.gold : Pl.cyan;
-        g.setColour (withA (c, 0.15f)); g.fillEllipse (q.x - 5.f, q.y + f.off * 0.4f - 5.f, 10.f, 10.f);
-        g.setColour (withA (c, 0.9f)); g.fillEllipse (q.x - 2.f, q.y + f.off * 0.4f - 2.f, 4.f, 4.f);
-    }
     // labels
     g.setFont (sans (10.f, 500)); g.setColour (Pl.lab);
     g.drawText ("voices", juce::Rectangle<float> (24.f, 148.f, 46.f, 12.f), juce::Justification::centred, false);
     g.drawSingleLineText ("main chain", 96, 90);
-    g.drawSingleLineText ("send A", 800, 20); g.drawSingleLineText ("send B", 800, 232);
-    g.drawText ("out", juce::Rectangle<float> (1126.f, 146.f, 30.f, 12.f), juce::Justification::centred, false);
+    g.drawSingleLineText ("send A", (int) kSendX, 20); g.drawSingleLineText ("send B", (int) kSendX, 232);
+    g.drawText ("out", juce::Rectangle<float> (kOutX - 15.f, 146.f, 30.f, 12.f), juce::Justification::centred, false);
     // add buttons
     for (int c = 0; c < 3; ++c)
     {
@@ -200,7 +157,6 @@ void RoutingView::paintOverChildren (juce::Graphics& g)
 {
     const auto& Pl = pal();
     auto& pr = host.proc();
-    const float t = (float) host.now();
     for (int pass = 0; pass < 2; ++pass)
         for (int s = 0; s < kNumSlots; ++s)
         {
@@ -222,25 +178,6 @@ void RoutingView::paintOverChildren (juce::Graphics& g)
             const auto d = dotRect (s);
             g.setColour (on ? col : juce::Colours::transparentBlack); g.fillEllipse (d.reduced (1.f));
             g.setColour (col); g.drawEllipse (d.reduced (1.f), 1.5f);
-            // a glow while sound runs through it, z z z while it sleeps
-            if (on && level > 0.01f)
-            {
-                g.setColour (withA (col, std::min (0.6f, 0.15f + level * 0.5f)));
-                g.drawRoundedRectangle (r.expanded (1.f), 11.f, 1.2f);
-            }
-            if (on && quiet[(size_t) s] > 2.5 && type != FXRain)
-            {
-                g.setColour (withA (Pl.dark, 0.45f)); g.fillRoundedRectangle (r, 10.f);
-                const int z = (int) (t * 1.5f) % 3;
-                g.setFont (mono (9.f, 500)); g.setColour (withA (Pl.txt, 0.75f));
-                g.drawSingleLineText (juce::String ("z") + (z > 0 ? " z" : "") + (z > 1 ? " z" : ""), juce::roundToInt (r.getRight() - 30.f), juce::roundToInt (r.getY() + 38.f));
-            }
-            if (type == FXRain && on)
-                for (int k = 0; k < 3; ++k)
-                {
-                    const float yy = r.getY() + std::fmod (t * 40.f + (float) k * 15.f, 44.f);
-                    g.setColour (withA (Pl.cyan, 0.5f)); g.fillRect (r.getX() + r.getWidth() - 34.f + (float) k * 9.f, yy, 1.2f, 5.f);
-                }
         }
 }
 
@@ -253,14 +190,148 @@ void RoutingView::mouseMove (const juce::MouseEvent& e)
     {
         hoverSlot = s; hoverAdd = a;
         if (s >= 0)
-            host.showHelp (chimera::fxDisplayName (host.proc().slotType (s)) + ": click to open it, drag to move it along the chain. the dot switches it on and off");
-        else if (a >= 0) host.showHelp ("add an effect here");
+            host.showHelp (chimera::fxDisplayName (host.proc().slotType (s)) + ": click to open it, drag to move it along the chain, the dot switches it on and off. right-click: presets, copy, duplicate, move, remove");
+        else if (a >= 0) host.showHelp ("add an effect here (right-click: paste one)");
         repaint();
     }
 }
 
+void RoutingView::copy (int s)
+{
+    const auto t = host.proc().copySlot (s);
+    if (t.isEmpty()) return;
+    juce::SystemClipboard::copyTextToClipboard (t);
+    host.showHelp (chimera::fxDisplayName (host.proc().slotType (s)) + " copied: paste it into any chain, here or in another majonez");
+}
+
+void RoutingView::paste (int s, bool after)
+{
+    auto& pr = host.proc();
+    const auto t = juce::SystemClipboard::getTextFromClipboard();
+    if (! t.startsWith ("<MAJONEZ_EFFECT")) { host.showHelp ("nothing to paste: copy an effect first"); return; }
+    const int chain = chainOfSlot (s);
+    if ((after || pr.slotType (s) == 0) && pr.firstFreeSlot (chain) < 0) { host.showHelp ("this chain is full"); return; }
+    if (pr.pasteSlot (t, s, after && pr.slotType (s) != 0))
+    {
+        selected = after && pr.slotType (s) != 0 ? std::min (s + 1, chainFirstSlot (chain) + chainSlots (chain) - 1) : s;
+        if (pr.slotType (selected) == 0) selected = s;
+        if (onSelect) onSelect();
+    }
+}
+
+void RoutingView::duplicate (int s)
+{
+    auto& pr = host.proc();
+    if (pr.slotType (s) == FXRain) { host.showHelp ("rain can only be in one place"); return; }
+    const int d = pr.duplicateSlot (s);
+    if (d < 0) { host.showHelp ("this chain is full"); return; }
+    selected = d;
+    if (onSelect) onSelect();
+}
+
+void RoutingView::remove (int s)
+{
+    auto& pr = host.proc();
+    if (s < 0 || pr.slotType (s) == 0) return;
+    const auto name = chimera::fxDisplayName (pr.slotType (s));
+    pr.removeSlot (s);
+    if (pr.slotType (selected) == 0) selected = std::max (chainFirstSlot (chainOfSlot (s)), s - 1);
+    host.showHelp (name + " removed (ctrl+Z brings it back)");
+    if (onSelect) onSelect();
+}
+
+void RoutingView::contextMenu (int s, juce::Point<float> at)
+{
+    auto& pr = host.proc();
+    const bool canPaste = juce::SystemClipboard::getTextFromClipboard().startsWith ("<MAJONEZ_EFFECT");
+    juce::Component::SafePointer<RoutingView> safe (this);
+    static const char* chainNames[] = { "the main chain", "send A", "send B" };
+    if (s < 0)
+    {
+        // an empty + : add, or paste
+        int c = -1;
+        for (int k = 0; k < 3; ++k) if (addRect (k).contains (at)) c = k;
+        if (c < 0) return;
+        juce::PopupMenu m;
+        m.addSectionHeader (chainNames[c]);
+        m.addItem (1, juce::String (juce::CharPointer_UTF8 ("addâ¦")));
+        m.addItem (2, "paste here", canPaste);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (addRect (c).toNearestInt())), [safe, c] (int r) {
+            if (safe == nullptr) return;
+            auto& prr = safe->host.proc();
+            if (r == 1 && safe->onAdd) safe->onAdd (c, safe->addRect (c).toNearestInt());
+            if (r == 2) { const int f = prr.firstFreeSlot (c); if (f >= 0) safe->paste (f, false); }
+        });
+        return;
+    }
+    selected = s;
+    if (onSelect) onSelect();
+    repaint();
+    const int type = pr.slotType (s), chain = chainOfSlot (s);
+    const bool on = pr.value (pSlot (s, 1)) > 0.5f, full = pr.firstFreeSlot (chain) < 0;
+    juce::PopupMenu m;
+    m.addSectionHeader (chimera::fxDisplayName (type));
+    m.addItem (1, on ? "switch off" : "switch on");
+    juce::PopupMenu presets;
+    const auto list = FxPresetBar::listFor (type);
+    FxPresetBar::addItems (presets, list, pr.fxTags[(size_t) s], 1000);
+    presets.addSeparator();
+    presets.addItem (20, juce::String (juce::CharPointer_UTF8 ("save asâ¦")));
+    m.addSubMenu ("presets", presets);
+    m.addSeparator();
+    auto keyed = [&m] (int id, const juce::String& text, bool enabled, const juce::String& keys) {
+        juce::PopupMenu::Item it (text);
+        it.itemID = id; it.isEnabled = enabled; it.shortcutKeyDescription = keys;
+        m.addItem (it);
+    };
+    keyed (2, "copy", true, "ctrl+C");
+    keyed (3, "paste over it", canPaste, {});
+    keyed (4, "paste after it", canPaste && ! full, "ctrl+V");
+    keyed (5, "duplicate", ! full && type != FXRain, "ctrl+D");
+    juce::PopupMenu move;
+    for (int c = 0; c < 3; ++c) if (c != chain) move.addItem (10 + c, chainNames[c], pr.firstFreeSlot (c) >= 0);
+    m.addSubMenu ("move to", move);
+    m.addItem (6, juce::String (juce::CharPointer_UTF8 ("replace withâ¦")));
+    m.addItem (7, "reset to its defaults");
+    m.addSeparator();
+    keyed (8, "remove", true, "delete");
+    const auto area = localAreaToGlobal (slotRect (s).toNearestInt());
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (area), [safe, s, list, type] (int r) {
+        if (safe == nullptr || r == 0) return;
+        auto& prr = safe->host.proc();
+        if (prr.slotType (s) != type) return;
+        if (r >= 1000 && r - 1000 < (int) list.size())
+        {
+            safe->selected = prr.applyFXPreset (s, list[(size_t) (r - 1000)]);
+            if (safe->onSelect) safe->onSelect();
+            return;
+        }
+        switch (r)
+        {
+            case 1: prr.setValue (pSlot (s, 1), prr.value (pSlot (s, 1)) > 0.5f ? 0.f : 1.f); break;
+            case 2: safe->copy (s); break;
+            case 3: safe->paste (s, false); break;
+            case 4: safe->paste (s, true); break;
+            case 5: safe->duplicate (s); break;
+            case 6: if (safe->onReplace) safe->onReplace (s, safe->slotRect (s).toNearestInt()); break;
+            case 7: prr.setSlotType (s, type); break;
+            case 8: safe->remove (s); break;
+            case 20: if (safe->onSavePreset) safe->onSavePreset (s); break;
+            case 10: case 11: case 12:
+            {
+                const int to = prr.moveToChain (s, r - 10);
+                if (to >= 0) { safe->selected = to; if (safe->onSelect) safe->onSelect(); }
+                break;
+            }
+            default: break;
+        }
+        safe->repaint();
+    });
+}
+
 void RoutingView::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu()) { contextMenu (slotAt (e.position), e.position); return; }
     for (int c = 0; c < 3; ++c)
         if (addRect (c).contains (e.position))
         {
@@ -287,7 +358,7 @@ void RoutingView::mouseDrag (const juce::MouseEvent& e)
     if (moved)
     {
         const int c = chainOfSlot (dragSlot), i = dragSlot - chainFirstSlot (c);
-        const float x0 = c == 0 ? 96.f : 800.f, step = c == 0 ? 104.f : 92.f;
+        const float x0 = c == 0 ? 96.f : kSendX, step = c == 0 ? 104.f : kSendStep;
         dragX = x0 + (float) i * step + (e.position.x - dragStartX);
         repaint();
     }
@@ -307,7 +378,7 @@ void RoutingView::mouseUp (const juce::MouseEvent& e)
     }
     moved = false;
     const int c = chainOfSlot (s), i = s - chainFirstSlot (c);
-    const float x0 = c == 0 ? 96.f : 800.f, step = c == 0 ? 104.f : 92.f;
+    const float x0 = c == 0 ? 96.f : kSendX, step = c == 0 ? 104.f : kSendStep;
     const float nx = x0 + (float) i * step + (e.position.x - dragStartX);
     auto& pr = host.proc();
     const int pinned = pr.slotType (chainFirstSlot (c)) == FXRain ? 1 : 0;
@@ -372,7 +443,7 @@ void SkyView::paint (juce::Graphics& g)
     if (! bg.isValid() || std::abs (sc - bgScale) > 0.01f || bg.getWidth() != std::max (1, (int) (w * sc)) || bg.getHeight() != std::max (1, (int) (h * sc)))
     {
         bgScale = sc;
-        bg = juce::Image (juce::Image::ARGB, std::max (1, (int) (w * sc)), std::max (1, (int) (h * sc)), true);
+        bg = juce::Image (juce::Image::ARGB, std::max (1, (int) (w * sc)), std::max (1, (int) (h * sc)), true, juce::SoftwareImageType());
         juce::Graphics q (bg);
         q.addTransform (juce::AffineTransform::scale (sc));
         juce::ColourGradient gr (Pl.sky0, 0.f, 0.f, Pl.sky2, 0.f, h, false);
@@ -897,21 +968,16 @@ bool visibleNow (MajonezProcessor& pr, int slot, const chimera::FXParamDef& d)
 }
 
 FxPanel::FxPanel (UiHost& h)
-    : host (h), sky (h), vis (h), onPill (h, "on"), removePill (h, "remove"), morePill (h, "more")
+    : presets (h), host (h), sky (h), vis (h), onPill (h, "on"), removePill (h, "remove"), morePill (h, "more")
 {
     addChildComponent (sky);
     addChildComponent (vis);
     onPill.setHelp ("switch this effect on or off. effects with tails let them ring out");
     onPill.onClick = [this] { auto& pr = host.proc(); if (slot >= 0) pr.setValue (pSlot (slot, 1), pr.value (pSlot (slot, 1)) > 0.5f ? 0.f : 1.f); };
     removePill.setHelp ("take this effect out of the chain");
-    removePill.onClick = [this] {
-        auto& pr = host.proc();
-        if (slot < 0) return;
-        const int c = chainOfSlot (slot), last = chainFirstSlot (c) + chainSlots (c) - 1;
-        pr.clearSlot (slot);
-        // close the gap
-        for (int s = slot; s < last; ++s) if (pr.slotType (s) == 0 && pr.slotType (s + 1) != 0) pr.moveSlot (s + 1, s);
-    };
+    removePill.onClick = [this] { if (slot >= 0) host.proc().removeSlot (slot); };
+    presets.onLoaded = [this] { layoutSig.clear(); };
+    addChildComponent (presets);
     morePill.setHelp ("show every setting of this effect, or just the main ones");
     morePill.onClick = [this] { more = ! more; layoutSig.clear(); };
     addChildComponent (onPill); addChildComponent (removePill); addChildComponent (morePill);
@@ -1100,7 +1166,7 @@ void FxPanel::paint (juce::Graphics& g)
     const float nw = juce::GlyphArrangement::getStringWidth (sans (15.f, 700), name);
     g.setFont (sans (11.f, 500)); g.setColour (Pl.lab);
     const auto origin = type == FXRain ? juce::String ("drops of your notes, after deszcz") : chimera::fxGearOrigin (type);
-    g.drawText (origin, juce::Rectangle<float> (44.f + nw, 18.f, 520.f, 16.f), juce::Justification::centredLeft, true);
+    g.drawText (origin, juce::Rectangle<float> (44.f + nw, 18.f, std::max (0.f, 366.f - 44.f - nw), 16.f), juce::Justification::centredLeft, true);
     const int c = chainOfSlot (slot);
     const juce::String where = juce::String (c == 0 ? "main chain" : (c == 1 ? "send A" : "send B")) + ", slot " + juce::String (slot - chainFirstSlot (c) + 1)
                                + (c != 0 ? " (all wet)" : "");
@@ -1119,6 +1185,7 @@ void FxPanel::paint (juce::Graphics& g)
 
 void FxPanel::resized()
 {
+    presets.setBounds (380, 13, 300, 26);
     sky.setBounds (16, 48, 656, getHeight() - 62);
     vis.setBounds (16, 48, 500, getHeight() - 62);
     onPill.setBounds (getWidth() - 132, 15, 44, 22);
@@ -1133,6 +1200,9 @@ void FxPanel::tick (int s)
     if (s != slot) { slot = s; layoutSig.clear(); }
     auto& pr = host.proc();
     if (slot >= 0 && pr.slotType (slot) == 0) slot = -1;
+    presets.setSlot (slot);
+    presets.setVisible (slot >= 0);
+    presets.tick();
     const auto sig = signature();
     if (sig != layoutSig) { layoutSig = sig; build(); }
     if (slot < 0) return;
@@ -1150,5 +1220,275 @@ void FxPanel::tick (int s)
         p->setOn ((int) std::lround (defs[(size_t) k].fromNorm (pr.value (prm))) == i);
     }
     if (type == FXRain) sky.tick (slot); else vis.tick (slot);
+}
+// ---------------------------------------------------------------- an effect's presets
+std::vector<chimera::FXPreset> FxPresetBar::listFor (int type)
+{
+    auto r = chimera::factoryFXPresets (type);
+    for (auto& u : chimera::userFXPresets (type)) r.push_back (std::move (u));
+    return r;
+}
+
+void FxPresetBar::addItems (juce::PopupMenu& m, const std::vector<chimera::FXPreset>& list, const MajonezProcessor::FXPresetTag& tag, int base)
+{
+    juce::String bank;
+    bool yours = false;
+    for (int i = 0; i < (int) list.size(); ++i)
+    {
+        const auto& p = list[(size_t) i];
+        if (p.factory && p.bank != bank) { bank = p.bank; m.addSectionHeader (bank); }
+        if (! p.factory && ! yours) { yours = true; m.addSectionHeader ("yours"); }
+        m.addItem (base + i, p.name, true, p.name == tag.name && p.factory == tag.factory);
+    }
+    if (! yours) { m.addSectionHeader ("yours"); m.addItem (-1, "(none yet: save one)", false); }
+}
+
+bool FxPresetBar::currentPreset (chimera::FXPreset& out)
+{
+    auto& pr = host.proc();
+    if (slot < 0) return false;
+    const int type = pr.slotType (slot);
+    const auto& tag = pr.fxTags[(size_t) slot];
+    if (type == 0 || tag.name.isEmpty()) return false;
+    const auto key = juce::String (type) + (tag.factory ? "|f|" : "|u|") + tag.name;
+    if (key != cacheKey)
+    {
+        cacheKey = key;
+        cached = {};
+        if (tag.factory) found = chimera::findFactoryFXPreset (type, tag.name, cached);
+        else
+        {
+            found = false;
+            for (auto& p : chimera::userFXPresets (type)) if (p.name == tag.name) { cached = p; found = true; break; }
+        }
+    }
+    if (found) out = cached;
+    return found;
+}
+
+void FxPresetBar::tick()
+{
+    auto& pr = host.proc();
+    if (slot < 0 || pr.slotType (slot) == 0) return;
+    const auto tag = pr.fxTags[(size_t) slot];
+    chimera::FXPreset p;
+    const bool has = currentPreset (p);
+    const bool mod = has && ! chimera::fxPresetMatches (p, pr.slotRealValues (slot), chainOfSlot (slot) != 0);
+    if (tag.name != name || tag.factory != factory || mod != modified)
+    {
+        name = tag.name; factory = tag.factory; modified = mod;
+        repaint();
+    }
+}
+
+void FxPresetBar::resized()
+{
+    auto b = getLocalBounds();
+    saveR = b.removeFromRight (50);
+    b.removeFromRight (6);
+    prevR = b.removeFromLeft (26);
+    nextR = b.removeFromRight (26);
+    nameR = b;
+}
+
+int FxPresetBar::partAt (juce::Point<int> p) const
+{
+    if (prevR.contains (p)) return 0;
+    if (nextR.contains (p)) return 2;
+    if (saveR.contains (p)) return 3;
+    if (nameR.contains (p)) return 1;
+    return -1;
+}
+
+void FxPresetBar::paint (juce::Graphics& g)
+{
+    const auto pill = prevR.getUnion (nextR).toFloat();
+    g.setColour (withA (C::sub, hover >= 0 && hover <= 2 ? 0.1f : 0.06f)); g.fillRoundedRectangle (pill, pill.getHeight() * 0.5f);
+    g.setFont (sans (13.f, 400));
+    g.setColour (hover == 0 ? C::cream : C::quiet); g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xb9")), prevR, juce::Justification::centred, false);
+    g.setColour (hover == 2 ? C::cream : C::quiet); g.drawText (juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xba")), nextR, juce::Justification::centred, false);
+    auto nr = nameR.reduced (4, 0);
+    const auto shown = name.isEmpty() ? juce::String ("presets") : name + (modified ? " *" : "");
+    if (factory && name.isNotEmpty())
+    {
+        g.setColour (withA (C::gold, 0.8f));
+        g.fillEllipse ((float) nr.getX() + 2.f, (float) nr.getCentreY() - 2.5f, 5.f, 5.f);
+    }
+    g.setFont (sans (12.f, 500));
+    g.setColour (name.isEmpty() ? C::quiet : (hover == 1 ? C::cream : C::body));
+    g.drawFittedText (shown, nr.withTrimmedLeft (10).withTrimmedRight (12), juce::Justification::centred, 1, 0.85f);
+    {
+        juce::Path tri;
+        const float cx = (float) nr.getRight() - 5.f, cy = (float) nr.getCentreY();
+        tri.addTriangle (cx - 3.5f, cy - 2.f, cx + 3.5f, cy - 2.f, cx, cy + 2.5f);
+        g.setColour (hover == 1 ? C::cream : C::quiet); g.fillPath (tri);
+    }
+    const auto sr = saveR.toFloat();
+    g.setColour (withA (C::sub, hover == 3 ? 0.14f : 0.06f)); g.fillRoundedRectangle (sr, sr.getHeight() * 0.5f);
+    g.setFont (sans (11.f, 500)); g.setColour (hover == 3 ? C::cream : C::sub);
+    g.drawText ("save", saveR, juce::Justification::centred, false);
+}
+
+void FxPresetBar::mouseMove (const juce::MouseEvent& e)
+{
+    const int h = partAt (e.getPosition());
+    if (h != hover)
+    {
+        hover = h; repaint();
+        chimera::FXPreset p;
+        const bool has = currentPreset (p);
+        juce::String tip;
+        if (h == 0 || h == 2) tip = "the previous / next preset for this effect";
+        else if (h == 3) tip = "save these settings as a preset of yours (in Documents/majonez/Effect Presets)";
+        else if (name.isEmpty()) tip = "presets for this effect: pick one, or save what you have";
+        else if (has && p.factory) tip = name + ": " + p.note;
+        else if (has) tip = name + " (yours)";
+        else tip = name + ": not found any more (renamed or deleted)";
+        if (modified && h == 1) tip += ". * changed since it was loaded";
+        host.showHelp (tip);
+    }
+}
+
+void FxPresetBar::mouseDown (const juce::MouseEvent& e)
+{
+    if (slot < 0 || host.proc().slotType (slot) == 0) return;
+    switch (partAt (e.getPosition()))
+    {
+        case 0: step (-1); break;
+        case 2: step (1); break;
+        case 1: menu(); break;
+        case 3: save(); break;
+        default: break;
+    }
+}
+
+void FxPresetBar::load (const chimera::FXPreset& p)
+{
+    slot = host.proc().applyFXPreset (slot, p);
+    cacheKey.clear();
+    tick();
+    if (onLoaded) onLoaded();
+}
+
+void FxPresetBar::step (int dir)
+{
+    auto& pr = host.proc();
+    const int type = pr.slotType (slot);
+    const auto list = listFor (type);
+    if (list.empty()) return;
+    const auto tag = pr.fxTags[(size_t) slot];
+    int at = -1;
+    for (int i = 0; i < (int) list.size(); ++i)
+        if (list[(size_t) i].name == tag.name && list[(size_t) i].factory == tag.factory) { at = i; break; }
+    const int n = (int) list.size();
+    const int next = at < 0 ? (dir > 0 ? 0 : n - 1) : ((at + dir) % n + n) % n;
+    load (list[(size_t) next]);
+}
+
+void FxPresetBar::menu()
+{
+    auto& pr = host.proc();
+    const int type = pr.slotType (slot);
+    const auto list = listFor (type);
+    const auto tag = pr.fxTags[(size_t) slot];
+    juce::PopupMenu m;
+    addItems (m, list, tag, 1000);
+    m.addSeparator();
+    chimera::FXPreset cur;
+    const bool mine = currentPreset (cur) && ! cur.factory;
+    m.addItem (1, mine ? "save over \"" + tag.name + "\"" : juce::String ("save"), mine);
+    m.addItem (2, juce::String (juce::CharPointer_UTF8 ("save as\xe2\x80\xa6")));
+    m.addItem (3, "rename \"" + (mine ? tag.name : juce::String ("...")) + "\"", mine);
+    m.addItem (4, "delete \"" + (mine ? tag.name : juce::String ("...")) + "\"", mine);
+    m.addSeparator();
+    m.addItem (5, "back to the defaults");
+    m.addItem (6, "show the folder with yours");
+    juce::Component::SafePointer<FxPresetBar> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth()), [safe, list, type] (int r) {
+        if (safe == nullptr || r == 0) return;
+        if (r >= 1000 && r - 1000 < (int) list.size()) { safe->load (list[(size_t) (r - 1000)]); return; }
+        switch (r)
+        {
+            case 1: safe->save(); break;
+            case 2: { chimera::FXPreset c; safe->saveAs (safe->currentPreset (c) ? c.name : chimera::fxDisplayName (type)); break; }
+            case 3: safe->rename(); break;
+            case 4: safe->remove(); break;
+            case 5: { chimera::FXPreset d; d.type = type; safe->load (d); break; }
+            case 6: chimera::fxPresetFolder (type).revealToUser(); break;
+            default: break;
+        }
+    });
+}
+
+void FxPresetBar::writeAndTag (chimera::FXPreset p, const juce::File& f, const juce::File& replacing)
+{
+    if (! chimera::writeFXPreset (p, f)) { host.showHelp ("could not write " + f.getFullPathName()); return; }
+    if (replacing.existsAsFile() && replacing != f) replacing.deleteFile();
+    host.proc().fxTags[(size_t) slot] = { p.name, false };
+    cacheKey.clear();
+    tick();
+    host.showHelp ("saved: " + p.name);
+}
+
+void FxPresetBar::save()
+{
+    chimera::FXPreset cur;
+    if (currentPreset (cur) && ! cur.factory && cur.file.existsAsFile())
+    {
+        auto p = host.proc().captureFXPreset (slot);
+        p.name = cur.name;
+        writeAndTag (p, cur.file, {});
+        return;
+    }
+    saveAs (currentPreset (cur) ? cur.name : chimera::fxDisplayName (host.proc().slotType (slot)));
+}
+
+void FxPresetBar::saveAs (const juce::String& suggestion, const juce::File& replacing)
+{
+    const int type = host.proc().slotType (slot);
+    if (type == 0) return;
+    const bool renaming = replacing != juce::File();
+    auto* w = new juce::AlertWindow (renaming ? "rename preset" : "save preset", renaming ? juce::String() : "your " + chimera::fxDisplayName (type) + " preset, called:",
+                                     juce::MessageBoxIconType::NoIcon);
+    w->addTextEditor ("name", renaming ? suggestion : chimera::uniqueFXPresetName (type, suggestion));
+    w->addButton (renaming ? "rename" : "save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<FxPresetBar> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w, type, replacing, renaming] (int res) {
+        if (res != 1 || safe == nullptr || safe->host.proc().slotType (safe->slot) != type) return;
+        const auto nm = w->getTextEditorContents ("name").trim();
+        if (nm.isEmpty()) return;
+        chimera::FXPreset p;
+        if (renaming) { if (! chimera::readFXPreset (replacing, p)) return; }
+        else p = safe->host.proc().captureFXPreset (safe->slot);
+        p.name = nm;
+        safe->writeAndTag (p, chimera::userFXPresetFile (type, nm), replacing);
+    }), true);
+}
+
+void FxPresetBar::rename()
+{
+    chimera::FXPreset cur;
+    if (! currentPreset (cur) || cur.factory) return;
+    saveAs (cur.name, cur.file);
+}
+
+void FxPresetBar::remove()
+{
+    chimera::FXPreset cur;
+    if (! currentPreset (cur) || cur.factory) return;
+    juce::Component::SafePointer<FxPresetBar> safe (this);
+    const auto f = cur.file;
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                      .withTitle ("delete preset").withMessage ("delete \"" + cur.name + "\"? (the effect keeps its settings)")
+                                      .withButton ("delete", 1).withButton ("cancel", 0),
+                                  [safe, f] (int r) {
+                                      if (r != 1) return;
+                                      f.deleteFile();
+                                      if (safe == nullptr) return;
+                                      safe->host.proc().fxTags[(size_t) safe->slot] = {};
+                                      safe->cacheKey.clear();
+                                      safe->tick();
+                                  });
 }
 } // namespace mz::ui
