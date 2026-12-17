@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "fx/FXTypes.h"
+#include "LegatoPresets.h"
 
 namespace mz
 {
@@ -203,12 +204,17 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     lane->setSlim (true);
     soundPage.addAndMakeVisible (*lane);
     lane->setBounds (24, 494, 722, 68);
+    lane->onSize = [this] { setBigLane (true); };
+    bigLane = std::make_unique<LaneEditor> (*this, true);
+    bigLane->setSlim (false);
+    bigLane->onSize = [this] { setBigLane (false); };
+    content.addChildComponent (*bigLane);
     // the seven sections
     sections = std::make_unique<Sections> (*this, *field);
     soundPage.addAndMakeVisible (*sections);
     sections->setBounds (774, 64, 402, 500);
-    sections->onTouch = [this] (int prm) { const int t = nodeTargetOf (prm); if (t >= 0) lane->setTarget (t); };
-    sections->onLoadTable = [this] { loadTableFile(); };
+    sections->onTouch = [this] (int prm) { const int t = nodeTargetOf (prm); if (t >= 0) { lane->setTarget (t); bigLane->setTarget (t); } };
+    sections->onLoadTable = [this] { openTableBrowser(); };
     // the sources (on both pages: effects can be moved by them too), and the editor that opens over the field
     modStrip = std::make_unique<ModStrip> (*this);
     modStrip->setSlim (true);
@@ -303,14 +309,66 @@ void MajonezEditor::setKeyboardShown (bool on)
     overlay->setSize (1200, baseHeight());
     placeKeys();
     placeModEditor();
+    placeBigLane();
     setScale (processor.uiScale);
     content.repaint();
+}
+
+void MajonezEditor::setBigLane (bool open)
+{
+    if (open == bigLaneOpen) return;
+    if (open)
+    {
+        if (stripOpen) selectSource (-1);
+        if (fxPage) setPage (false);
+        bigLane->setTarget (lane->target()); bigLane->setLayer (lane->layerNow());
+    }
+    else { lane->setTarget (bigLane->target()); lane->setLayer (bigLane->layerNow()); }
+    bigLaneOpen = open;
+    placeBigLane();
+    placeKeys();
+    if (open) { bigLane->toFront (false); overlay->toFront (false); }
+    showHelp (open ? "the lane, bigger: draw each node exactly; shift-drag sets one node finely. smaller (or esc) puts it back" : juce::String());
+}
+
+void MajonezEditor::openTableBrowser()
+{
+    if (tableBrowser != nullptr) { closeTableBrowser(); return; }
+    closePopovers();
+    setBigLane (false);
+    if (fxPage) setPage (false);
+    tableBrowser = std::make_unique<TableBrowser> (*this);
+    tableBrowser->onClose = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MajonezEditor> (this)] { if (safe != nullptr) safe->closeTableBrowser(); }); };
+    tableBrowser->onFile = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MajonezEditor> (this)] { if (safe != nullptr) { safe->closeTableBrowser(); safe->loadTableFile(); } }); };
+    content.addAndMakeVisible (*tableBrowser);
+    tableBrowser->setBounds (24, 64, 722, 500);
+    tableBrowser->toFront (true);
+    overlay->toFront (false);
+    tableBrowser->grabKeyboardFocus();
+    showHelp ("the tables: choose one and it plays at once. up and down for the next, left and right for the next category, the star keeps a favourite");
+}
+
+void MajonezEditor::closeTableBrowser()
+{
+    if (tableBrowser == nullptr) return;
+    tableBrowser.reset();
+    showHelp ({});
+    grabKeyboardFocus();
+}
+
+void MajonezEditor::placeBigLane()
+{
+    // in the keyboard's row and the sources' row above it; with the keyboard off, over the lane and the sources
+    if (keyboardShown) bigLane->setBounds (24, 574, 1152, 170);
+    else bigLane->setBounds (24, 494, 1152, 120);
+    bigLane->setVisible (bigLaneOpen);
+    modStrip->setVisible (! (bigLaneOpen && keyboardShown) || fxPage);
 }
 
 void MajonezEditor::placeKeys()
 {
     // the keys hide while a source is open (its editor takes their place), and when you switch them off
-    const bool show = keyboardShown && ! stripOpen;
+    const bool show = keyboardShown && ! stripOpen && ! bigLaneOpen;
     for (juce::Component* c : { (juce::Component*) bendStrip.get(), (juce::Component*) wheelStrip.get(), (juce::Component*) keys.get(),
                                 (juce::Component*) latchPill.get(), (juce::Component*) panicPill.get() })
         c->setVisible (show);
@@ -366,6 +424,7 @@ void MajonezEditor::openPopoverForTests (int which)
 
 void MajonezEditor::setPage (bool effects)
 {
+    if (effects) { setBigLane (false); closeTableBrowser(); }
     fxPage = effects;
     soundPage.setVisible (! fxPage);
     fxPageComp.setVisible (fxPage);
@@ -486,6 +545,7 @@ void MajonezEditor::selectSource (int src)
     selSource = src;
     if (src >= 0)
     {
+        setBigLane (false);
         modEditor->setSource (src);
         stripOpen = true;
         modEditor->toFront (false);
@@ -553,7 +613,7 @@ juce::Rectangle<int> MajonezEditor::anchorFor (juce::Component& c) { return cont
 bool MajonezEditor::keyPressed (const juce::KeyPress& k)
 {
     const auto mods = k.getModifiers();
-    if (k.getKeyCode() == juce::KeyPress::escapeKey) { closePopovers(); selectSource (-1); return true; }
+    if (k.getKeyCode() == juce::KeyPress::escapeKey) { closePopovers(); selectSource (-1); setBigLane (false); closeTableBrowser(); return true; }
     if (mods.isCommandDown() && (k.getKeyCode() == 'Z' || k.getKeyCode() == 'z'))
     {
         if (mods.isShiftDown()) processor.redo(); else processor.undo();
@@ -584,9 +644,10 @@ void MajonezEditor::timerCallback()
     processor.engine.synth.view.read (synthView);
     if (! fxPage)
     {
-        field->highlight = lane->hoverNode;
+        field->highlight = bigLaneOpen && bigLane->hoverNode >= 0 ? bigLane->hoverNode : lane->hoverNode;
         field->tick();
         lane->tick();
+        if (bigLaneOpen) bigLane->tick();
         sections->tick();
     }
     else
@@ -679,13 +740,94 @@ void MajonezEditor::openPresets()
     save->setHelp ("save the sound as a preset of yours (Documents/majonez/Presets)");
     save->setBounds (196, y, 48, 24);
     auto* init = pp->add (new Pill (*this, "init", [this] { processor.loadPreset (0); closePopovers(); }));
-    init->setHelp ("start from a plain sound");
+    init->setHelp (MajonezProcessor::hasUserInit() ? "start from your init" : "start from a plain sound: one node, a saw, the filter open");
     init->setBounds (250, y, 42, 24);
     auto* folder = pp->add (new Pill (*this, "folder", [] { MajonezProcessor::presetDir().startAsProcess(); }));
     folder->setHelp ("open the folder your presets are in");
     folder->setBounds (298, y, 60, 24);
+    y += 30;
+    auto* mineInit = pp->add (new Pill (*this, "save as init", [this] {
+        showHelp (processor.saveAsInit() ? "this sound is your init now: init and every new majonez start with it" : "could not save it");
+        closePopovers();
+    }));
+    mineInit->setHelp ("make this sound your init: the init button and every new majonez start with it");
+    mineInit->setBounds (20, y, 96, 24);
+    if (MajonezProcessor::hasUserInit())
+    {
+        auto* plain = pp->add (new Pill (*this, "plain init", [this] {
+            MajonezProcessor::clearUserInit();
+            processor.loadPreset (0);
+            showHelp ("back to the plain init");
+            closePopovers();
+        }));
+        plain->setHelp ("forget your init: init goes back to the plain sound (one node, a saw, the filter open)");
+        plain->setBounds (122, y, 80, 24);
+    }
     y += 40;
     p->setBounds (600 - W / 2, 48, W, y);
+    content.addAndMakeVisible (*p);
+    popover = std::move (p);
+}
+
+void MajonezEditor::openLegato()
+{
+    if (popover != nullptr) { closePopovers(); return; }
+    auto p = std::make_unique<Popover>();
+    auto* pp = p.get();
+    const int W = 460;
+    pp->headings.push_back ({ "poly legato", { 20, 18 } });
+    int y = 40;
+    // on or off (it is a way of playing), the presets, the style
+    auto* on = pp->add (new Pill (*this, "on", [this] { processor.setValue (P::Mode, processor.value (P::Mode) > 2.5f ? 0.f : 3.f); }));
+    on->setHelp ("poly legato on: chords, and each new note takes over from the nearest one you hold (off: back to poly)");
+    on->setBounds (20, y, 40, 22);
+    auto* presetsM = pp->add (new MenuPill (*this, [] { return juce::String ("presets"); },
+        [] (juce::PopupMenu& m) {
+            juce::String group;
+            int i = 0;
+            for (const auto& lp : legatoPresets())
+            {
+                if (lp.group != group) { group = lp.group; m.addSectionHeader (group); }
+                m.addItem (++i, lp.name);
+            }
+        },
+        [this] (int r) {
+            const auto& all = legatoPresets();
+            if (r < 1 || r > (int) all.size()) return;
+            const auto& lp = all[(size_t) (r - 1)];
+            for (int prm : legatoParams()) processor.setValue (prm, synthParam (prm).def);
+            for (const auto& kv : lp.values) processor.setValue (kv.first, kv.second);
+            if (processor.value (P::Mode) < 2.5f) processor.setValue (P::Mode, 3.f);
+            showHelp ("poly legato: " + lp.name + ". " + lp.help);
+        }));
+    presetsM->setHelp ("presets: majonez's own for synths and pads, and the SIPS legato script's for orchestral lines (they bend)");
+    presetsM->setBounds (66, y, std::max (80, presetsM->idealWidth()), 22);
+    auto* style = pp->add (new ChoicePills (*this, P::LegStyle, { "glide", "bend" },
+        { "glide: the new note starts at the old one's pitch and slides to its own", "bend: the new note starts near its own pitch, the old one bends toward it" }));
+    style->setBounds (W - 20 - style->idealWidth(), y, style->idealWidth(), 22);
+    y += 34;
+    // two columns of bars, as in the sections
+    const int colW = (W - 40 - 10) / 2;
+    int i = 0;
+    for (int prm : { P::LegTime, P::LegXfade, P::LegBend, P::LegSlope, P::LegWindow, P::LegRange, P::LegRelFade, P::LegAtkFade, P::LegNode })
+    {
+        auto* k = pp->add (new Knob (*this, prm, 30.f));
+        k->setBar (C::gold);
+        k->setBounds (20 + (i % 2) * (colW + 10), y + (i / 2) * Knob::kBarH, colW, Knob::kBarH);
+        ++i;
+    }
+    y += ((i + 1) / 2) * Knob::kBarH + 10;
+    pp->labels.push_back ({ "each new note takes over from the nearest one held (or let go within the window);", { 20, y, W - 40, 15 } });
+    pp->labels.push_back ({ "a note you keep holding past the window stays, as a chord", { 20, y + 15, W - 40, 15 } });
+    y += 38;
+    auto* close = pp->add (new Pill (*this, "close", [this] { closePopovers(); }));
+    close->setBounds (W - 76, y, 56, 22);
+    y += 36;
+    pp->onTick = [pp, on, this] {
+        on->setOn (processor.value (P::Mode) > 2.5f);
+        for (auto* c : pp->parts) { if (auto* k = dynamic_cast<Knob*> (c)) k->tick(); if (auto* cp = dynamic_cast<ChoicePills*> (c)) cp->tick(); }
+    };
+    p->setBounds (1200 - 24 - W, 48, W, y);
     content.addAndMakeVisible (*p);
     popover = std::move (p);
 }
@@ -723,8 +865,18 @@ void MajonezEditor::openSettings()
     refreshers.push_back (row ("voices", { "1", "2", "4", "6", "8", "12", "16" },
         [this, voiceOpts] { const int v = (int) processor.value (P::Voices); int best = 0; for (int i = 0; i < 7; ++i) if (voiceOpts[i] <= v) best = i; return best; },
         [this, voiceOpts] (int i) { processor.setValue (P::Voices, (float) voiceOpts[i]); }, synthParam (P::Voices).help));
-    refreshers.push_back (row ("play", { "poly", "mono", "legato" }, [this] { return (int) processor.value (P::Mode); },
+    refreshers.push_back (row ("play", { "poly", "mono", "legato", "poly legato" }, [this] { return (int) processor.value (P::Mode); },
         [this] (int i) { processor.setValue (P::Mode, (float) i); }, synthParam (P::Mode).help));
+    refreshers.push_back (row ("glide", { "always", "when overlapping" }, [this] { return processor.value (P::GlideFinger) > 0.5f ? 1 : 0; },
+        [this] (int i) { processor.setValue (P::GlideFinger, (float) i); }, synthParam (P::GlideFinger).help));
+    {
+        pp->labels.push_back ({ "poly legato", { 20, y, 76, 22 } });
+        auto* leg = pp->add (new Pill (*this, juce::String (juce::CharPointer_UTF8 ("settings and presets\xe2\x80\xa6")),
+                                       [this] { juce::MessageManager::callAsync ([this] { closePopovers(); openLegato(); }); }));
+        leg->setHelp ("poly legato: how new notes take over from the ones you hold (glide or bend, the crossfade, the window), and 24 presets");
+        leg->setBounds (98, y, leg->idealWidth(), 22);
+        y += 30;
+    }
     const int bends[] = { 2, 7, 12, 24 };
     refreshers.push_back (row ("pitch bend", { "2", "7", "12", "24" },
         [this, bends] { const int v = (int) processor.value (P::BendRange); for (int i = 0; i < 4; ++i) if (bends[i] == v) return i; return -1; },
@@ -812,7 +964,7 @@ void MajonezEditor::openAdd (int chain, juce::Rectangle<int> anchor, int replace
         }
         y += 34;
     };
-    group ("rain", { chimera::FXRain });
+    group ("majonez's own", { chimera::FXRain, chimera::FXSala });
     group ("classic", { chimera::FXAmbient, chimera::FXSpring, chimera::FXTape, chimera::FXChorus, chimera::FXStereo, chimera::FXIR,
                         chimera::FXComp, chimera::FXDrive, chimera::FXDelay, chimera::FXEq, chimera::FXLoFi, chimera::FXRing, chimera::FXGlitch });
     group ("real(ish) gear", { chimera::FXSwamp, chimera::FXOver, chimera::FXJurand, chimera::FXGon, chimera::FXKorale, chimera::FXWymiar });

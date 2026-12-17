@@ -275,6 +275,70 @@ std::unique_ptr<WaveTable> WaveTable::fromCycles (const juce::String& name, cons
     return fromSpectra (name, sp, eachFrame);
 }
 
+std::unique_ptr<WaveTable> WaveTable::morphOf (const juce::String& name, const std::vector<std::vector<float>>& keys, int count, bool align, bool eachFrame)
+{
+    if (keys.empty()) return nullptr;
+    std::vector<Spec> ks;
+    for (const auto& c : keys)
+    {
+        std::vector<float> d (c);
+        double mean = 0.0;
+        for (float v : d) mean += v;
+        mean /= std::max<size_t> (1, d.size());
+        for (float& v : d) v -= (float) mean;
+        auto sp = spectrumOf (d.data(), (int) d.size());
+        if (align && sp.size() > 1 && std::abs (sp[1]) > 1e-9)
+        {
+            // turn the cycle so its fundamental starts at the same phase as every other's
+            const double ph = std::arg (sp[1]);
+            for (size_t k = 1; k < sp.size(); ++k) sp[k] *= std::polar (1.0, -ph * (double) k);
+        }
+        if (eachFrame)
+        {
+            double e = 0.0;
+            for (size_t k = 1; k < sp.size(); ++k) e += std::norm (sp[k]);
+            if (e > 1e-12) { const double g = 1.0 / std::sqrt (e); for (auto& v : sp) v *= g; }
+        }
+        ks.push_back (std::move (sp));
+    }
+    count = juce::jlimit (1, kMaxLibFrames, std::max (count, (int) ks.size()));
+    std::vector<Spec> out;
+    for (int f = 0; f < count; ++f)
+    {
+        const double pos = ks.size() < 2 ? 0.0 : (double) f / (double) (count - 1) * (double) (ks.size() - 1);
+        const int a = std::min ((int) ks.size() - 1, (int) pos), b = std::min ((int) ks.size() - 1, a + 1);
+        const double t = pos - (double) a;
+        const auto& A = ks[(size_t) a];
+        const auto& B = ks[(size_t) b];
+        Spec s (std::max (A.size(), B.size()));
+        for (size_t k = 0; k < s.size(); ++k)
+        {
+            const auto x = k < A.size() ? A[k] : std::complex<double>();
+            const auto y = k < B.size() ? B[k] : std::complex<double>();
+            const double m = std::abs (x) * (1.0 - t) + std::abs (y) * t;
+            double d = std::arg (y) - std::arg (x);
+            while (d > kPiD) d -= 2.0 * kPiD;
+            while (d < -kPiD) d += 2.0 * kPiD;
+            // a harmonic only one side has takes the other side's phase
+            const double ph = std::abs (x) < 1e-12 ? std::arg (y) : (std::abs (y) < 1e-12 ? std::arg (x) : std::arg (x) + d * t);
+            s[k] = std::polar (m, ph);
+        }
+        out.push_back (std::move (s));
+    }
+    return fromSpectra (name, out, eachFrame);
+}
+
+std::unique_ptr<WaveTable> WaveTable::fromFrames (const juce::String& name, const std::vector<std::vector<float>>& frames, bool eachFrame)
+{
+    if (frames.empty()) return nullptr;
+    const int n = (int) frames.size();
+    if (n >= 2 && n <= 32) return morphOf (name, frames, 64, false, eachFrame);
+    if (n <= kMaxLibFrames) return fromCycles (name, frames, eachFrame);
+    std::vector<std::vector<float>> fewer;
+    for (int k = 0; k < kMaxLibFrames; ++k) fewer.push_back (frames[(size_t) ((double) k / (kMaxLibFrames - 1) * (n - 1))]);
+    return fromCycles (name, fewer, eachFrame);
+}
+
 std::unique_ptr<WaveTable> WaveTable::fromAudio (const juce::String& name, const float* x, int n, int frameLen)
 {
     if (x == nullptr || n < 8) return nullptr;
@@ -288,10 +352,12 @@ std::unique_ptr<WaveTable> WaveTable::fromAudio (const juce::String& name, const
     if (frameLen > 0 && n >= frameLen)
     {
         for (int s = 0; s + frameLen <= n; s += frameLen) cycles.push_back (cut (s, frameLen));       // a Serum table
+        return fromFrames (name, cycles, false);
     }
-    else if (n % kSize == 0 && n / kSize <= 256)
+    else if (n % kSize == 0 && n / kSize <= 256 && n > kSize)
     {
         for (int s = 0; s < n; s += kSize) cycles.push_back (cut (s, kSize));                        // frames of 2048
+        return fromFrames (name, cycles, false);
     }
     else if (n <= 4096)
     {

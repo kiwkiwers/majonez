@@ -31,6 +31,7 @@ juce::String srcHelp (int s)
         case Src::Slide:   return "slide: moving your finger along the key (MPE slide, CC 74)";
         case Src::Bend:    return "bend: the note's own pitch bend (MPE), or the pitch wheel";
         case Src::NoteRnd: return "note random: a new random number with every note";
+        case Src::Pulse:   return "pulse: rytmikon's beat for each note (the chord's ratios as rhythm). it runs while rytmikon is on, or while something listens to it; on an effect, the newest note's";
         case Src::Wheel:   return "mod wheel: your controller's wheel, or the strip left of the keys";
         case Src::Aftertouch: return "aftertouch: pressing into the keys (channel pressure), the same for every note";
         case Src::Expr:    return "expression: CC 11, an expression pedal";

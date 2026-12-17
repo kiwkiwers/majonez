@@ -177,7 +177,7 @@ juce::Colour sectionHue (int s)
 
 juce::String sectionName (int s)
 {
-    static const char* n[] = { "voices", "timbre", "filter", "envelope", "field", "motion", "trigger", "" };
+    static const char* n[] = { "voices", "timbre", "filter", "envelope", "field", "motion", "rhythm", "" };
     return n[juce::jlimit (0, 7, s)];
 }
 
@@ -185,14 +185,15 @@ int sectionOf (int p)
 {
     switch (p)
     {
-        case P::Nodes: case P::Spread: case P::Snap: case P::Tune: case P::Detune: case P::Octave: case P::Fine: case P::Doppler:
+        case P::Nodes: case P::Spread: case P::SpreadDn: case P::Snap: case P::Tune: case P::Detune: case P::Octave: case P::Fine: case P::Doppler:
         case P::Pan: case P::Width: case P::Root: case P::ScaleType: return SVoices;
         case P::Table: case P::Position: case P::Fm: case P::Ratio: case P::Net: case P::NetMode: case P::Fold: case P::Anchor: return STimbre;
         case P::FMode: case P::FModel: case P::Cutoff: case P::Res: case P::KeyTrack: case P::Noise: case P::FQuant: return SFilter;
         case P::Att: case P::Dec: case P::Sus: case P::Rel: case P::VelSens: case P::Level: return SEnvelope;
         case P::ObsX: case P::ObsY: case P::Reach: case P::Focus: case P::Shape: case P::Scale: case P::Spin: case P::Warp: case P::SeedLock: return SField;
         case P::Speed: case P::Chaos: case P::Impact: case P::Path: case P::Orbit: case P::Scatter: case P::Gravity: case P::Repel: case P::Strobe: return SMotion;
-        case P::Trig: case P::Ring: case P::TrigSync: return STrigger;
+        case P::Trig: case P::Ring: case P::TrigSync:
+        case P::RytmOn: case P::RytmDiv: case P::RytmTuning: case P::RytmFold: case P::RytmLen: case P::RytmDepth: return STrigger;
         default: return SNone;
     }
 }
@@ -225,6 +226,7 @@ juce::Colour srcColour (int s)
         case Src::Slide: return P.mint;
         case Src::Bend: return P.sky;
         case Src::NoteRnd: return P.orchid.interpolatedWith (P.cream, 0.35f);
+        case Src::Pulse: return P.coral.interpolatedWith (P.gold, 0.4f);
         case Src::Wheel: return P.cyan;
         case Src::Aftertouch: return P.peach;
         case Src::Expr: return P.cyan;

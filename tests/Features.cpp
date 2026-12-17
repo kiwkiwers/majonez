@@ -95,7 +95,7 @@ void plain (MajonezProcessor& p, int nodes)
 {
     p.setValue (P::Nodes, (float) nodes);
     p.setValue (P::Position, 0.f);
-    for (int q : { (int) P::Spread, (int) P::Fm, (int) P::Net, (int) P::Fold, (int) P::Detune, (int) P::Focus, (int) P::Chaos, (int) P::Anchor, (int) P::Impact })
+    for (int q : { (int) P::Spread, (int) P::SpreadDn, (int) P::Fm, (int) P::Net, (int) P::Fold, (int) P::Detune, (int) P::Focus, (int) P::Chaos, (int) P::Anchor, (int) P::Impact })
         p.setValue (q, 0.f);
     p.setValue (P::Cutoff, 1.f);
     p.setValue (P::Res, 0.f);

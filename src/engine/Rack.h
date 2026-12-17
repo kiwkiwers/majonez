@@ -9,6 +9,7 @@
 namespace mz
 {
 class RainHub;
+struct SalaHub;
 
 class Rack
 {
@@ -16,6 +17,7 @@ public:
     Rack() = default;
     ~Rack();
     void setRainHub (RainHub* h) noexcept { hub = h; }
+    void setSalaHub (SalaHub* h) noexcept { salaHub = h; }
     // message thread (or an offline render, never at the same time as process)
     void sync (const int* types, double sr, int maxBlock);             // types[kNumSlots]
     void rebuild (const int* types, double sr, int maxBlock);          // audio stopped: fresh units everywhere
@@ -32,9 +34,10 @@ public:
     std::atomic<int> sleeping { 0 };
     // for the tests: the last effect that turned numbers into not-numbers
     std::atomic<int> badType { -1 };
-    static std::unique_ptr<chimera::FXUnit> make (int type, RainHub* hub);
+    static std::unique_ptr<chimera::FXUnit> make (int type, RainHub* hub, SalaHub* sala = nullptr);
 private:
     RainHub* hub = nullptr;
+    SalaHub* salaHub = nullptr;
     struct Cmd { int kind = 0; int slot = 0; chimera::FXUnit* unit = nullptr; int type = 0; std::array<int8_t, kNumSlots> perm {}; };
     juce::AbstractFifo cmdFifo { 64 };
     std::array<Cmd, 64> cmds;

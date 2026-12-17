@@ -574,6 +574,24 @@ std::vector<std::vector<FXParamDef>> buildAll()
         t.b ("hold", "hold", false, "hold", "the notes keep raining after you let go, until you play new ones");
         all[FXRain] = t.v;
     }
+    {
+        // (the order is SalaP's, in engine/Sala.h)
+        TB t; t.prefix = "sala_";
+        t.f ("mix", "room", 0.f, 1.f, 0.35f, "%", 0.f, "room", "how loud the room is (the near nodes stay as they are)");
+        t.f ("size", "size", 0.f, 1.f, 0.55f, "%", 0.f, "size", "how big the room is");
+        t.f ("decay", "decay", 0.3f, 15.f, 2.6f, "s", 3.f, "decay", "how long the room rings");
+        t.f ("damp", "damping", 0.f, 1.f, 0.4f, "%", 0.f, "damp", "how much sooner the highs die away in the room");
+        t.f ("depth", "depth", 0.f, 1.f, 0.6f, "%", 0.f, "depth",
+             "how deep the room is: nodes far from the Observer move to the back (quieter direct, later, more of the room). 0: the swarm stays at the front");
+        t.f ("air", "air", 0.f, 1.f, 0.5f, "%", 0.f, "air", "how much darker the far nodes are (the air between)");
+        t.f ("bloom", "bloom", 0.f, 1.f, 0.5f, "%", 0.f, "bloom",
+             "bloom: held notes open into the room the longer you hold them; quick notes stay clear. 0: everything reaches the room alike");
+        t.f ("bloomtime", "bloom time", 0.2f, 10.f, 2.f, "s", 2.f, "bloom time", "how long a held note takes to open fully into the room");
+        t.f ("early", "early", 0.f, 1.f, 0.4f, "%", 0.f, "early", "the room's first reflections: how close its walls sound");
+        t.f ("width", "width", 0.f, 1.f, 1.f, "%", 0.f, "width", "how wide the room is");
+        t.f ("out", "output", -24.f, 12.f, 0.f, "dB", 0.f, "out", "level out").def.randomizable = false;
+        all[FXSala] = t.v;
+    }
     for (int ty = 1; ty < NumFXTypes; ++ty) jassert ((int) all[(size_t) ty].size() <= kFXSlotParams);
     return all;
 }
@@ -589,7 +607,7 @@ const juce::StringArray& fxTypeNames()
                                  u8 ("GO\xc5\x83 ROZKOSZ RZYMSKICH \xc5\x81" "A\xc5\xb9NI"),
                                  "KORALE",
                                  "Ring Modulator", "JURAND WYMIAR D", "Ambient Reverb", "Lo-Fi",
-                                 "Glitch Shifter", "Distance", "Rain" };
+                                 "Glitch Shifter", "Distance", "Rain", "Sala" };
     jassert (n.size() == NumFXTypes);
     return n;
 }
@@ -696,14 +714,15 @@ juce::String fxTypeHelp (int type)
         "retro sampler converters: rate and bit crush with uLaw, held or joined points, rounded corners, glitter (after Airwindows)",
         "a raw, gnarly pitch shifter that splices at zero crossings instead of fading: tight and robotic, or loose and chopping (after Airwindows GlitchShifter)",
         "far away: the highs and the edges taken off by miles of air, which distorts a little on the way (after Airwindows Distance3)",
-        "drops of each note you play fall again on the notes you hold. it always sits first in its chain and takes its drops straight from the voices" };
+        "drops of each note you play fall again on the notes you hold. it always sits first in its chain and takes its drops straight from the voices",
+        "the room the swarm flies through: nodes near the Observer close and dry, far ones darker, later and deeper in the room; held notes bloom into it. in the main chain it hears every node's distance" };
     static_assert (sizeof (h) / sizeof (h[0]) == NumFXTypes, "one help line per effect type");
     return h[juce::jlimit (0, NumFXTypes - 1, type)];
 }
 
 juce::String fxLegacyPrefix (int type)
 {
-    static const char* p[] = { "", "drv_", "cho_", "pha_", "eq_", "cmp_", "dly_", "rvb_", "spr_", "tap_", "swamp_", "ovr_", "str_", "ir_", "jur_", "gon_", "kor_", "ring_", "wym_", "amb_", "lof_", "gls_", "dst_", "rain_" };
+    static const char* p[] = { "", "drv_", "cho_", "pha_", "eq_", "cmp_", "dly_", "rvb_", "spr_", "tap_", "swamp_", "ovr_", "str_", "ir_", "jur_", "gon_", "kor_", "ring_", "wym_", "amb_", "lof_", "gls_", "dst_", "rain_", "sala_" };
     static_assert (sizeof (p) / sizeof (p[0]) == NumFXTypes, "one prefix per effect type");
     return p[juce::jlimit (0, NumFXTypes - 1, type)];
 }

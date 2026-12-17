@@ -10,17 +10,31 @@ its own fm, network coupling, fold and filter.
   load button, or drop a file anywhere on the window): a Serum wavetable, any file of 2048-sample frames, a single
   cycle, or any sound at all (majonez finds its pitch and slices up to 32 cycles, lined up, out of it; a sound without
   a pitch is cut into looped windows). Your table is kept with the sound: in the session and in presets you save.
+- **The table library**: put your wavetable folders in `Documents\majonez\Tables` (or choose another folder) and the
+  *tables…* button opens a browser: majonez's own tables, your favourites and majonez's picks, then categories by what
+  the tables sound like (basic shapes, vintage synths, soft & evolving, voices & choirs, keys & mallets, plucked, bowed
+  strings, brass & winds, bells & metal, talking & robots, digital, fm & bright, modular & motion, spectral & strange,
+  growls & harsh, noise & glitch, one shots). majonez knows the Echo Sound Works tables (Core and Modular, 440 of them,
+  55 picked as the ones that suit a swarm best); any others are listed by their folder. A picture of each, search,
+  a star for favourites; choosing one plays it at once (up / down for the next, left / right for the next category).
+  Tables keep all their frames (up to 256); a table of a few key frames gets the frames in between morphed; the analog
+  single cycles become three morphing tables (*vintage saws, squares, triangles & sines*: a node's position picks a
+  synth). A big table is kept with the sound, packed.
 - **Sound**: fm, network (fm / ring / drive between neighbours), an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
   [sst-filters](https://github.com/surge-synthesizer/sst-filters)), comb and formant, with noise, key tracking and
   cutoff steps (notes or the scale). An anchor oscillator, impact, tempo sync, seed lock.
 - **Each node its own**: tune (in semitones, on the scale if you like), detune, doppler (pitch bends as a node moves to
-  or from the Observer), level and pan, plus width for the swarm.
+  or from the Observer), level and pan, plus width for the swarm. Spread has two ranges, up and down: at 0 down, the
+  nodes that would go down stay on the note, so the swarm only rises.
+- **Steps** (right-click the bar): tune on whole semitones, the fm ratio on simple ratios (1, 1.5, 2, 3...), position on
+  whole frames; the knob, its links and the lane alike.
 - **The node lane** (under the field): any per-node control across all 48 nodes, each bar in its node's colour. Draw what each node adds (a ramp, a scatter, one node pulled away; on tune, a chord from one key), or how
-  much of the knob's modulation reaches each node.
+  much of the knob's modulation reaches each node. *bigger* opens it in the keyboard's row; shift-drag sets one node
+  finely, and its value shows while you set it.
 - **Motion**: paths (orbit, figure 8, spiral, swing, wander), orbit direction, scatter, gravity towards the Observer,
   repel, strobe (stop-frame motion). The trigger ring can wait for the song's grid (1/8, 1/16, triplets, dotted);
   each hit is about as loud as a note, and rings on through the filter (a comb plucks).
-- **Modulation**: 30 sources (swarm, shapes, playing, controllers), among them drift (smooth random per node), a
+- **Modulation**: 31 sources (swarm, shapes, playing, controllers), among them drift (smooth random per node), a
   16-step sequencer (one for all, per note, or per node a step apart), an envelope follower and two MIDI CCs of your
   choice. Every link has a range with two ends and its own response curve (shapes or drawn). Drag a source onto any
   knob, the effects' knobs too: there a per-note source follows the newest note, a per-node one the whole swarm (its
@@ -30,14 +44,17 @@ its own fm, network coupling, fold and filter.
 - **Effects**: a main chain of six and two sends of three, from świeżo: ambient reverb,
   springs, tape, chorus, stereo tool, IR loader, compressor (clean or butter), drive, delay, BAGNO, PRZYJĄŁEM ODBIÓR,
   JURAND KOSMOS ECHO, GOŃ, KORALE, WYMIAR D (after the Dimension D), a four-band EQ, lo-fi (sample rate, bits,
-  glitter), a ring modulator (its carrier can follow the note) and a glitch pitch shifter, and rain (from deszcz).
+  glitter), a ring modulator (its carrier can follow the note) and a glitch pitch shifter, rain (from deszcz) and
+  **sala**: the room the swarm flies through. Nodes near the Observer sound close and dry, far ones darker, later and
+  deeper in the room (depth, air); held notes open into it the longer you hold them, so quick notes stay clear (bloom).
+  In the main chain it hears every node's distance; 6 presets (one of them, *kwiat*, only blooms).
   The chain is drawn plainly. Right-click an effect for its presets, copy, paste, duplicate, move to another chain,
   replace, reset or remove (or select it and use Delete, Ctrl+C, Ctrl+V, Ctrl+D).
 - **Effect presets**: every effect has its own presets, with a bar on its panel (previous, the list, next, save):
   173 factory presets from świeżo plus 7 for rain, and yours, saved to `Documents\majonez\Effect Presets` (świeżo's
   preset files load too). A star marks a preset you have changed.
 - **One calm screen**: the field is the big thing, the node lane under it; seven sections on the right (voices,
-  timbre, filter, envelope, field, motion, trigger), one line each with its main value, one open at a time with its
+  timbre, filter, envelope, field, motion, rhythm), one line each with its main value, one open at a time with its
   picture and its values as bars. The sources live in a row under them, moving; the keys under that; one line at the
   bottom says what you are pointing at.
 - **Colour says what things are**: a node's hue is the note it plays (on the circle of fifths, so a chord's notes sit
@@ -52,7 +69,17 @@ its own fm, network coupling, fold and filter.
   minimised) or *graphics card*. They live in `%APPDATA%\majonez\majonez.settings`.
 - **Envelope with the trigger on**: attack fades the note in (hits included), decay becomes how fast each hit falls
   back, sustain how much the nodes sound between hits, and release ends the note.
-- MPE, poly / mono / legato with glide, 56 presets, undo / redo, A / B, MIDI learn, quality setting.
+- **Rytmikon** (in the rhythm section, after Henry Cowell): every note pulses at its own rate, the chord's pitch ratios
+  as rhythm. The lowest note held keeps the beat (1/1 to 1/16 of the song); a fifth pulses three against two, a major
+  chord four, five and six. *pure* ratios meet again on the beat, *real* ones drift apart and back; octaves fold or
+  double. The pulse is also a source (per note), so it can open a filter instead of gating the sound.
+- **Poly legato** (after świeżo): chords, and each new note takes over from the nearest one held (or just let go)
+  without a new attack, gliding from its pitch or bending toward it, over a crossfade; the swarm carries over, so the
+  nodes stay where they were. 24 presets (majonez's own for synths and pads, and the SIPS legato script's). Glide can
+  also be only between notes that overlap (fingered portamento).
+- **A plain init**: one node, a saw, the filter open, nothing moving the sound. *save as init* makes the sound you have
+  your init (and every new majonez starts with it); *plain init* forgets it.
+- MPE, poly / mono / legato / poly legato with glide, 56 presets, undo / redo, A / B, MIDI learn, quality setting.
 
 ## Building
 
@@ -73,3 +100,5 @@ test programs (`majonez_enginetest`, `majonez_tests`).
 
 JUCE is used under the AGPLv3; sst-filters and sst-basic-blocks are GPLv3; the effects' third-party DSP keeps its own
 licences (see `third_party`). DM Sans and DM Mono are under the SIL Open Font Licence.
+The table library only lists and reads tables you keep on your own computer; none are part of majonez. The Echo Sound
+Works tables are free from echosoundworks.com (royalty free); majonez only knows their names.

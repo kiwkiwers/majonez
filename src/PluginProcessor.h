@@ -5,6 +5,7 @@
 #include "engine/Mod.h"
 #include "engine/Wavetable.h"
 #include "fx/FXPresets.h"
+#include "TableLibrary.h"
 #include "fx/IRLibrary.h"
 
 namespace mz
@@ -96,6 +97,11 @@ public:
     bool savePreset (const juce::String& name, const juce::String& category);
     void initSound();
     static juce::File presetDir();
+    // your own init: the sound "init" loads (and a new majonez starts with) instead of the plain one
+    static juce::File userInitFile();
+    static bool hasUserInit() { return userInitFile().existsAsFile(); }
+    bool saveAsInit();
+    static void clearUserInit() { userInitFile().deleteFile(); }
 
     // ---- undo, A / B
     void undo();
@@ -116,6 +122,16 @@ public:
     juce::String userTablePath;
     // a sound file (or a Serum table) becomes the table, and the table is chosen; false and why if not
     bool loadTable (const juce::File& file, juce::String& error);
+    // the table library: one of its tables (built on a thread of its own, then swapped in); onDone on the message
+    // thread (false and why, if it couldn't)
+    TableLibrary library;
+    void chooseLibraryTable (const LibEntry& e, std::function<void (bool, const juce::String&)> onDone = {});
+    juce::String libraryChoice;                       // the entry last chosen (the browser shows it)
+    bool useLibraryTable (const LibEntry& e, std::shared_ptr<const WaveTable> t);   // (message thread) in use now
+    bool useLibraryTableNow (const LibEntry& e, juce::String& error);              // (tests: built here, then in use)
+    void clearTableCacheForTests() { tableCache.clear(); }
+    juce::ThreadPool libPool { 1 };
+    std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
     void setUserTable (std::shared_ptr<const WaveTable> t, const juce::String& path = {});
     static bool isAudioFile (const juce::File& f);
     // the table the nodes read now (message thread), and what to call the place pos (0..1) in it

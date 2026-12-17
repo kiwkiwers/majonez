@@ -107,11 +107,38 @@ juce::Rectangle<float> Knob::knobArea() const
     return { x, 0.f, sz, sz };
 }
 
+namespace
+{
+// the steps switch that belongs to a control (-1: none)
+int stepsParamOf (int p) noexcept { return p == P::Tune ? (int) P::TuneSteps : p == P::Ratio ? (int) P::RatioSteps : p == P::Position ? (int) P::PosSteps : -1; }
+}
+
+int Knob::stepsParam() const noexcept { return stepsParamOf (param); }
+bool Knob::stepsOn() const noexcept { const int s = stepsParam(); return s >= 0 && host.proc().value (s) > 0.5f; }
+
+// a knob value (0..1) on its steps, when they are on
+float Knob::stepNorm (float n) const noexcept
+{
+    if (! stepsOn()) return n;
+    auto& pr = host.proc();
+    const auto& d = synthParam (param);
+    if (param == P::Tune) return d.toNorm (std::round (d.fromNorm (n)));
+    if (param == P::Ratio) return d.toNorm (stepRatio (d.fromNorm (n)));
+    if (param == P::Position) return stepPos (n, pr.tableNow().frames());
+    return n;
+}
+
 juce::String Knob::valueText() const
 {
     auto& pr = host.proc();
     if (param < P::NumSynth)
     {
+        if (stepsOn())
+        {
+            const float n = stepNorm (pr.norm (param));
+            if (param == P::Position) return pr.frameName (n);
+            return synthParam (param).format (synthParam (param).fromNorm (n));
+        }
         if (param == P::Position) return pr.frameName (pr.norm (P::Position));
         if (param == P::Table && (int) pr.value (P::Table) == Wavetables::userIndex()) return pr.userTable != nullptr ? pr.userTable->name : juce::String ("your own (none)");
         if (param == P::Speed && pr.value (P::SpeedSync) > 0.5f) return syncNames()[(int) pr.value (P::SpeedSync) - 1];
@@ -170,7 +197,7 @@ void Knob::choiceMenu()
         if (param == P::Table && i == Wavetables::userIndex() && pr.userTable != nullptr) name += ": " + pr.userTable->name;
         m.addItem (1 + i, name, true, i == now);
     }
-    if (param == P::Table) { m.addSeparator(); m.addItem (1000, juce::String (juce::CharPointer_UTF8 ("load a sound or a wavetable\xe2\x80\xa6"))); }
+    if (param == P::Table) { m.addSeparator(); m.addItem (1000, juce::String (juce::CharPointer_UTF8 ("browse the tables\xe2\x80\xa6"))); }
     const int p = param;
     juce::Component::SafePointer<Knob> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe, p] (int r) {
@@ -258,6 +285,17 @@ void Knob::paintBar (juce::Graphics& g)
     else
     {
         g.setColour (C::track); g.fillRoundedRectangle (x0, ty + 4.f, tw, 2.f, 1.f);
+        if (stepsOn())
+        {
+            // the steps: a tick on each place the value can land
+            const auto& d = synthParam (param);
+            std::vector<float> at;
+            if (param == P::Tune) for (int s = -24; s <= 24; ++s) at.push_back (d.toNorm ((float) s));
+            else if (param == P::Ratio) for (float r : { 0.5f, 1.f, 1.5f, 2.f, 2.5f, 3.f, 3.5f, 4.f, 5.f, 6.f, 7.f, 8.f }) at.push_back (d.toNorm (r));
+            else if (param == P::Position) { const int f = pr.tableNow().frames(); if (f > 1 && f <= 64) for (int i = 0; i < f; ++i) at.push_back ((float) i / (float) (f - 1)); }
+            g.setColour (withA (accent, 0.55f));
+            for (float u : at) g.fillRect (X (u) - 0.5f, ty + 7.5f, 1.f, 3.f);
+        }
         // each source's band: from where it can take the value to where it can bring it (stacked)
         const float grow = (float) juce::jlimit (0.0, 1.0, (now - linkGrowAt) / 0.22);
         const float growE = 1.f - (1.f - grow) * (1.f - grow) * (1.f - grow);
@@ -468,6 +506,7 @@ void Knob::mouseDrag (const juce::MouseEvent& e)
     if (auto* prm = pr.param (param))
     {
         float nn = clamp01 (startNorm + dy * sens);
+        nn = stepNorm (nn);
         if (param < P::NumSynth && synthParam (param).kind != PKind::Float)
         {
             const auto& d = synthParam (param);
@@ -535,6 +574,9 @@ void Knob::menu()
     m.addSectionHeader (label);
     m.addItem (1, "type a value");
     m.addItem (2, "back to default");
+    if (stepsParam() >= 0)
+        m.addItem (6, param == P::Tune ? "steps: whole semitones" : param == P::Ratio ? "steps: simple ratios (1, 1.5, 2, 3...)" : "steps: whole frames",
+                   true, stepsOn());
     const int cc = pr.ccFor (param);
     m.addSeparator();
     if (pr.learning.load() == param) m.addItem (4, "stop waiting for a controller");
@@ -572,6 +614,7 @@ void Knob::menu()
         else if (r == 3) pr2.learning.store (p);
         else if (r == 4) pr2.learning.store (-1);
         else if (r == 5) pr2.forgetCc (p);
+        else if (r == 6 && safe->stepsParam() >= 0) { const int sp = safe->stepsParam(); pr2.setValue (sp, pr2.value (sp) > 0.5f ? 0.f : 1.f); safe->repaint(); }
         else if (canSync && r >= 100 && r < 200) pr2.setValue (p == P::Speed ? P::SpeedSync : P::SpinSync, (float) (r - 100));
         else if (r >= 200) pr2.removeLink (r - 200);
         safe->repaint();

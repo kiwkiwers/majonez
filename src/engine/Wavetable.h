@@ -12,7 +12,8 @@ class WaveTable
 public:
     static constexpr int kSize = 2048;              // samples per cycle at the full levels
     static constexpr int kMips = 11;                // level k keeps harmonics 1 .. 1024 >> k
-    static constexpr int kMaxFrames = 64;           // a table of your own keeps at most this many
+    static constexpr int kMaxFrames = 64;           // a table cut from a sound keeps at most this many
+    static constexpr int kMaxLibFrames = 256;       // a table made as one (Serum's, the library's) keeps them all
     // samples per cycle at level m: the higher levels need fewer (they keep 16 or more samples per harmonic)
     static constexpr int sizeOf (int m) noexcept { return m <= 3 ? 2048 : m == 4 ? 1024 : m == 5 ? 512 : 256; }
     // the level whose highest harmonic stays below 0.45 of the sample rate at `hz`
@@ -43,6 +44,12 @@ public:
     // a sound from a file: frames of frameLen (a Serum table says so), else 2048-sample frames, one cycle, or
     // cycles found in the sound (its pitch) or cut from it. nullptr if there is nothing to make a table of
     static std::unique_ptr<WaveTable> fromAudio (const juce::String& name, const float* x, int n, int frameLen = 0);
+    // frames of a table made as one: all of them (up to kMaxLibFrames); a few key frames (2 - 32) get the frames in
+    // between, morphed one spectrum into the next (a crossfade between two different waves sounds hollow half way)
+    static std::unique_ptr<WaveTable> fromFrames (const juce::String& name, const std::vector<std::vector<float>>& frames, bool eachFrame);
+    // key frames morphed into `count` frames: each harmonic's level in a line, its phase the short way round;
+    // align: each frame turned so its fundamental starts alike (single cycles from different synths)
+    static std::unique_ptr<WaveTable> morphOf (const juce::String& name, const std::vector<std::vector<float>>& keys, int count, bool align, bool eachFrame);
     static Spec spectrumOf (const float* cycle, int len);
 
 private:

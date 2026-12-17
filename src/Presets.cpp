@@ -1,6 +1,7 @@
 // majonez: presets. The factory ones are built here; yours live in Documents/majonez/Presets as .majonez files.
 #include "PluginProcessor.h"
 #include "fx/FXTypes.h"
+#include "UserSettings.h"
 
 namespace mz
 {
@@ -9,7 +10,13 @@ namespace
 struct Builder
 {
     MajonezProcessor& p;
-    void set (const char* id, float v) { const int i = paramIndex (id); jassert (i >= 0); if (i >= 0) p.setValue (i, v); }
+    void set (const char* id, float v)
+    {
+        const int i = paramIndex (id);
+        jassert (i >= 0);
+        if (i >= 0) p.setValue (i, v);
+        if (i == P::Spread) p.setValue (P::SpreadDn, v);      // both ways alike, unless the preset says otherwise after
+    }
     void fx (int slot, int type, std::initializer_list<std::pair<const char*, float>> vals = {})
     {
         p.setSlotType (slot, type);
@@ -72,7 +79,11 @@ constexpr int A0 = kMainSlots, B0 = kMainSlots + kSendSlots;
 
 struct Factory { const char* name; const char* cat; void (*build) (Builder&); };
 const Factory kFactory[] = {
-    { "init", "simple", [] (Builder&) {} },
+    { "init", "simple", [] (Builder& b) {
+        // plain: one node, a saw, the filter open, nothing moving the sound until you bring it in
+        b.set ("nodes", 1); b.set ("width", 0.f); b.set ("focus", 0.f); b.set ("spread", 0.f); b.set ("detune", 0.f);
+        b.set ("fm", 0.f); b.set ("net", 0.f); b.set ("fold", 0.f); b.set ("anchor", 0.f); b.set ("position", 3.f);
+        b.set ("cutoff", 1.f); b.set ("res", 0.f); b.set ("att", 0.05f); b.set ("dec", 0.42f); b.set ("sus", 1.f); b.set ("rel", 0.45f); } },
     { "mayo cloud", "pad", [] (Builder& b) {
         b.set ("shape", 0.55f); b.set ("scale", 0.86f); b.set ("spin", 0.12f); b.set ("warp", 0.24f); b.set ("speed", 0.34f); b.set ("chaos", 0.26f);
         b.set ("nodes", 32); b.set ("reach", 0.42f); b.set ("position", 3.4f); b.set ("spread", 0.32f); b.set ("cutoff", 0.64f); b.set ("res", 0.24f);
@@ -690,7 +701,14 @@ void MajonezProcessor::loadPreset (int index)
 {
     if (index < 0 || index >= (int) presets.size()) return;
     const auto& pi = presets[(size_t) index];
-    if (pi.factoryIndex >= 0)
+    std::unique_ptr<juce::XmlElement> mine;
+    if (pi.factoryIndex == 0 && hasUserInit()) mine = juce::XmlDocument::parse (userInitFile());
+    if (mine != nullptr)
+    {
+        initSound();
+        applySound (juce::ValueTree::fromXml (*mine).getChildWithName ("sound"));
+    }
+    else if (pi.factoryIndex >= 0)
     {
         initSound();
         Builder b { *this };
@@ -707,6 +725,24 @@ void MajonezProcessor::loadPreset (int index)
     presetName = pi.name;
     presetIndex = index;
     engine.syncSlots();
+}
+
+juce::File MajonezProcessor::userInitFile()
+{
+    juce::SharedResourcePointer<UserSettings> s;
+    return s->file().getSiblingFile ("init.majonez");
+}
+
+bool MajonezProcessor::saveAsInit()
+{
+    juce::ValueTree t ("majonez-preset");
+    t.setProperty ("name", "init", nullptr);
+    t.setProperty ("version", 1, nullptr);
+    t.appendChild (captureSound (true), nullptr);
+    auto xml = t.createXml();
+    const auto f = userInitFile();
+    f.getParentDirectory().createDirectory();
+    return xml != nullptr && xml->writeTo (f);
 }
 
 bool MajonezProcessor::savePreset (const juce::String& name, const juce::String& category)

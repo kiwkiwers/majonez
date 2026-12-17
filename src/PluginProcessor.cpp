@@ -88,7 +88,7 @@ MajonezProcessor::MajonezProcessor()
     engine.attach (raw);
     engine.setQuality (quality);
     scanPresets();
-    loadPreset (1);            // mayo cloud
+    loadPreset (hasUserInit() ? 0 : 1);            // your init, else mayo cloud
     undoStack.clear(); redoStack.clear();
     current = captureSound(); currentSig = signature (current);
     startTimerHz (20);
@@ -97,6 +97,8 @@ MajonezProcessor::MajonezProcessor()
 MajonezProcessor::~MajonezProcessor()
 {
     stopTimer();
+    alive->store (false);
+    libPool.removeAllJobs (true, 4000);
     engine.userTable.store (nullptr);
 }
 
@@ -163,6 +165,46 @@ void MajonezProcessor::setUserTable (std::shared_ptr<const WaveTable> t, const j
         while (tableCache.size() > 8) { retire (tableCache.front()); tableCache.erase (tableCache.begin()); }
     }
     retire (old);
+}
+
+void MajonezProcessor::chooseLibraryTable (const LibEntry& e, std::function<void (bool, const juce::String&)> onDone)
+{
+    libraryChoice = e.id;
+    if (e.factory >= 0)
+    {
+        setValue (P::Table, (float) e.factory);
+        if (onDone) onDone (true, {});
+        return;
+    }
+    // the newest choice wins: one still being built when another comes is dropped
+    libPool.removeAllJobs (false, 0);
+    auto token = alive;
+    const LibEntry entry = e;
+    libPool.addJob ([this, token, entry, onDone] {
+        juce::String err;
+        auto t = TableLibrary::build (entry, err);
+        std::shared_ptr<const WaveTable> sp (std::move (t));
+        juce::MessageManager::callAsync ([this, token, entry, sp, err, onDone] {
+            if (! token->load() || libraryChoice != entry.id) return;
+            useLibraryTable (entry, sp);
+            if (onDone) onDone (sp != nullptr, err);
+        });
+    });
+}
+
+bool MajonezProcessor::useLibraryTable (const LibEntry& e, std::shared_ptr<const WaveTable> t)
+{
+    if (t == nullptr) return false;
+    setUserTable (t, e.merged >= 0 ? "majonez:" + e.name : e.file.getFullPathName());
+    setValue (P::Table, (float) Wavetables::userIndex());
+    return true;
+}
+
+bool MajonezProcessor::useLibraryTableNow (const LibEntry& e, juce::String& error)
+{
+    libraryChoice = e.id;
+    if (e.factory >= 0) { setValue (P::Table, (float) e.factory); return true; }
+    return useLibraryTable (e, std::shared_ptr<const WaveTable> (TableLibrary::build (e, error)));
 }
 
 bool MajonezProcessor::loadTable (const juce::File& file, juce::String& error)
@@ -749,7 +791,19 @@ juce::ValueTree MajonezProcessor::captureSound (bool withData) const
             juce::MemoryBlock mb (f.size() * 2);
             auto* q = (int16_t*) mb.getData();
             for (size_t i = 0; i < f.size(); ++i) q[i] = (int16_t) juce::jlimit (-32767, 32767, (int) std::lround (f[i] * 32767.f));
-            w.setProperty ("data", mb, nullptr);
+            if (userTable->frames() > WaveTable::kMaxFrames)
+            {
+                // a big table (up to 256 frames): packed
+                juce::MemoryBlock z;
+                {
+                    juce::MemoryOutputStream mo (z, false);
+                    juce::GZIPCompressorOutputStream gz (mo, 6);
+                    gz.write (mb.getData(), mb.getSize());
+                }
+                w.setProperty ("gz", true, nullptr);
+                w.setProperty ("data", z, nullptr);
+            }
+            else w.setProperty ("data", mb, nullptr);
         }
         t.appendChild (w, nullptr);
     }
@@ -767,6 +821,7 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
         const auto id = paramId (i);
         float v;
         if (p.hasProperty (id)) v = (float) p.getProperty (id);
+        else if (i == P::SpreadDn) v = stored (P::Spread, synthParam (P::Spread).def);     // from before spread had two ranges
         else if (i < P::NumSynth) v = synthParam (i).def;
         else v = fieldOfParam (i) == 1 ? 1.f : (fieldOfParam (i) == 0 ? 0.f : 0.5f);
         if (old)
@@ -802,12 +857,21 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
             for (const auto& c : tableCache) if (c->hash == hash) found = c;
             if (found == nullptr && w.hasProperty ("data"))
             {
-                if (const auto* mb = w["data"].getBinaryData())
+                juce::MemoryBlock unpacked;
+                const juce::MemoryBlock* mb = w["data"].getBinaryData();
+                if (mb != nullptr && (bool) w.getProperty ("gz", false))
+                {
+                    juce::MemoryInputStream mi (*mb, false);
+                    juce::GZIPDecompressorInputStream gz (mi);
+                    gz.readIntoMemoryBlock (unpacked, 1 << 22);
+                    mb = &unpacked;
+                }
+                if (mb != nullptr)
                 {
                     const int count = (int) (mb->getSize() / 2 / WaveTable::kSize);
                     const auto* q = (const int16_t*) mb->getData();
                     std::vector<std::vector<float>> cycles;
-                    for (int k = 0; k < count && k < WaveTable::kMaxFrames; ++k)
+                    for (int k = 0; k < count && k < WaveTable::kMaxLibFrames; ++k)
                     {
                         std::vector<float> c ((size_t) WaveTable::kSize);
                         for (int i = 0; i < WaveTable::kSize; ++i) c[(size_t) i] = (float) q[(size_t) k * WaveTable::kSize + (size_t) i] / 32767.f;

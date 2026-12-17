@@ -22,6 +22,10 @@ public:
     void setColourBy (int m);
     juce::String tableFolder() const;
     void setTableFolder (const juce::String& f);
+    juce::String libraryFolder() const;                 // where the table library is (empty: Documents/majonez/Tables)
+    void setLibraryFolder (const juce::String& f);
+    juce::StringArray tableFavourites() const;
+    void setTableFavourites (const juce::StringArray& ids);
     juce::File file() const;
     static juce::File& fileForTests();            // (tests: a file of their own, set before the first window)
 private:

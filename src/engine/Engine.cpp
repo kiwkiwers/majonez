@@ -8,6 +8,7 @@ namespace mz
 Engine::Engine() : limiter (std::make_unique<chimera::LimiterFX>())
 {
     rack.setRainHub (&rain);
+    rack.setSalaHub (&sala);
     synth.setWorkers (&workers);
     // on a send, an effect is all wet: its own dry part would come back twice
     for (int t = 0; t < chimera::NumFXTypes && t < (int) forced.size(); ++t)
@@ -33,6 +34,7 @@ void Engine::prepare (double sampleRate, int block)
     maxBlock = std::max (64, block);
     synth.prepare (sr, std::max (maxBlock, 4096));
     rain.prepare (sr);
+    sala.prepare (std::max (maxBlock, 4096));
     limiter->prepare (sr);
     aL.assign ((size_t) 4096, 0.f); aR.assign ((size_t) 4096, 0.f);
     bL.assign ((size_t) 4096, 0.f); bR.assign ((size_t) 4096, 0.f);
@@ -86,10 +88,23 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
     for (int s = 0; s < kNumSlots; ++s) rainIn = rainIn || (int) real[(size_t) pSlot (s, 0)] == chimera::FXRain;
     rain.inUse = rainIn;
     rain.clearEvents();
+    // sala: the first one that is on; the voices split near / far for it when it is in the main chain
+    sala.split = sala.any = false;
+    for (int s = 0; s < kNumSlots; ++s)
+    {
+        if ((int) real[(size_t) pSlot (s, 0)] != chimera::FXSala || real[(size_t) pSlot (s, 1)] < 0.5f) continue;
+        const auto& d = chimera::fxTypeParams (chimera::FXSala);
+        sala.any = true;
+        sala.split = chainOfSlot (s) == 0;
+        sala.depth = d[(size_t) SalaP::Depth].fromNorm (norm[(size_t) pSlotP (s, SalaP::Depth)]);
+        sala.bloomTime = d[(size_t) SalaP::BloomTime].fromNorm (norm[(size_t) pSlotP (s, SalaP::BloomTime)]);
+        if (sala.depth <= 0.001f) sala.split = false;
+        break;
+    }
 
     // the voices
     SynthIn si;
-    si.norm = norm.data(); si.real = real.data(); si.links = &ls; si.rain = &rain;
+    si.norm = norm.data(); si.real = real.data(); si.links = &ls; si.rain = &rain; si.sala = &sala;
     si.bpm = host.bpm; si.ppq = host.ppq; si.playing = host.playing; si.clock = clock;
     si.userTable = userTable.load();
     synth.render (L, R, n, midi, si);
@@ -131,6 +146,7 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
         info.ppq = host.ppq + (double) pos / sr * host.bpm / 60.0;
         info.gate = synth.gate() + pos; info.noteHz = synth.newestHz();
         rain.now = clock + pos;
+        sala.pos = pos;
 
         float* l = L + pos;
         float* r = R + pos;

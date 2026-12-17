@@ -646,11 +646,11 @@ void renderTones (const juce::File& dir)
     struct V { const char* name; std::function<void (MajonezProcessor&)> set; };
     const V vs[] = {
         { "plain", [] (MajonezProcessor&) {} },
-        { "still", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); } },
-        { "still-nofx", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::Fm, 0.f); p.setValue (P::Net, 0.f); p.setValue (P::Fold, 0.f); } },
-        { "fm", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::Net, 0.f); p.setValue (P::Fold, 0.f); p.setValue (P::Fm, 0.3f); p.setValue (P::Ratio, 2.f); } },
-        { "fold", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::Net, 0.f); p.setValue (P::Fm, 0.f); p.setValue (P::Fold, 0.3f); } },
-        { "net", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::Fm, 0.f); p.setValue (P::Fold, 0.f); p.setValue (P::Net, 0.3f); } },
+        { "still", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::SpreadDn, 0.f); } },
+        { "still-nofx", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::SpreadDn, 0.f); p.setValue (P::Fm, 0.f); p.setValue (P::Net, 0.f); p.setValue (P::Fold, 0.f); } },
+        { "fm", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::SpreadDn, 0.f); p.setValue (P::Net, 0.f); p.setValue (P::Fold, 0.f); p.setValue (P::Fm, 0.3f); p.setValue (P::Ratio, 2.f); } },
+        { "fold", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::SpreadDn, 0.f); p.setValue (P::Net, 0.f); p.setValue (P::Fm, 0.f); p.setValue (P::Fold, 0.3f); } },
+        { "net", [] (MajonezProcessor& p) { p.setValue (P::Speed, 0.f); p.setValue (P::Chaos, 0.f); p.setValue (P::Spread, 0.f); p.setValue (P::SpreadDn, 0.f); p.setValue (P::Fm, 0.f); p.setValue (P::Fold, 0.f); p.setValue (P::Net, 0.3f); } },
     };
     for (int q = 1; q <= 2; ++q)
         for (const auto& v : vs)

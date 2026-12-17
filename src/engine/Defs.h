@@ -40,7 +40,7 @@ namespace P { enum : int {
     ObsX, ObsY, Reach, Focus,
     Trig, Ring, TrigSync,
     // the sound of each node
-    Table, Position, Snap, Spread, Octave, Fine, Root, ScaleType,
+    Table, Position, Snap, Spread, SpreadDn, Octave, Fine, Root, ScaleType,
     Tune, Detune, Doppler, Level, Pan, Width,
     Fm, Ratio, Net, NetMode, Fold, Anchor,
     FMode, FModel, Cutoff, Res, KeyTrack, Noise, FQuant,
@@ -59,6 +59,10 @@ namespace P { enum : int {
     M1, M2, M3, M4,
     // playing
     Voices, Mode, Glide, BendRange, Mpe, SeedLock,
+    TuneSteps, RatioSteps, PosSteps,                         // steps: tune in semitones, fm ratio on simple ratios, position on whole frames
+    GlideFinger,                                             // glide only between notes that overlap
+    LegStyle, LegTime, LegXfade, LegBend, LegSlope, LegWindow, LegRange, LegRelFade, LegAtkFade, LegNode,   // poly legato (after świeżo)
+    RytmOn, RytmDiv, RytmTuning, RytmFold, RytmLen, RytmDepth,   // rytmikon: the chord's ratios as rhythm (after Henry Cowell)
     // out (the last group: global modulation of these happens after the voices)
     SendA, RetA, SendB, RetB, Master, Limiter,
     NumSynth }; }
@@ -75,10 +79,10 @@ constexpr int lfoParam (int lfo, int k) noexcept { return P::L1Rate + lfo * 5 + 
 enum class Scope : uint8_t { None, Node, Voice, Global };
 
 // the controls every node has its own value of (in this order: the node lanes, Voice's per-node values)
-constexpr int kNodeTargets = 17;
+constexpr int kNodeTargets = 18;
 constexpr int kNodeTarget[kNodeTargets] = { P::Speed, P::Chaos, P::Position, P::Spread, P::Fine, P::Fm, P::Ratio, P::Net, P::Fold,
-                                            P::Cutoff, P::Res, P::Tune, P::Detune, P::Doppler, P::Level, P::Pan, P::Noise };
-namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise }; }
+                                            P::Cutoff, P::Res, P::Tune, P::Detune, P::Doppler, P::Level, P::Pan, P::Noise, P::SpreadDn };
+namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn }; }
 inline int nodeTargetOf (int p) noexcept
 {
     for (int i = 0; i < kNodeTargets; ++i) if (kNodeTarget[i] == p) return i;
@@ -89,7 +93,7 @@ inline int nodeTargetOf (int p) noexcept
 namespace Src { enum : int {
     Field, NodeX, NodeY, NodeRnd, Hit, Drift, NodeSeq,       // swarm: one value per node
     Env2, Env3, Lfo1, Lfo2, Lfo3, Seq, Follow,               // shapes
-    Vel, Lift, Key, Press, Slide, Bend, NoteRnd,             // playing: one value per note
+    Vel, Lift, Key, Press, Slide, Bend, NoteRnd, Pulse,      // playing: one value per note (pulse: rytmikon's)
     Wheel, Aftertouch, Expr, CcA, CcB, Mac1, Mac2, Mac3, Mac4,   // controllers: one value for everything
     Count }; }
 constexpr int kSrcSlots = Src::Count + 3;      // the sources, then the three lfos a quarter cycle on (circles)
@@ -129,6 +133,20 @@ inline float tRel (float v) noexcept { return 0.01f * std::pow (1000.f, v); }
 inline float cutoffHz (float v) noexcept { return 20.f * std::pow (1000.f, v); }
 inline float lfoHz (float v) noexcept { return 0.02f * std::pow (1000.f, v); }
 inline float glideSec (float v) noexcept { return v * v * 2.f; }
+// steps: the fm ratio on whole numbers and simple ratios (nearest, by how far apart they sound)
+inline float stepRatio (float r) noexcept
+{
+    static constexpr float kR[] = { 0.5f, 1.f, 1.5f, 2.f, 2.5f, 3.f, 3.5f, 4.f, 5.f, 6.f, 7.f, 8.f };
+    float best = kR[0], bd = 1e9f;
+    for (float x : kR) { const float d = std::abs (std::log (std::max (0.01f, r) / x)); if (d < bd) { bd = d; best = x; } }
+    return best;
+}
+// steps: a position (0..1 across the frames) on a whole frame
+inline float stepPos (float pos01, int frames) noexcept
+{
+    if (frames < 2) return 0.f;
+    return std::round (std::clamp (pos01, 0.f, 1.f) * (float) (frames - 1)) / (float) (frames - 1);
+}
 inline float strobeSec (float v) noexcept { return 0.008f + 0.4f * v * v; }      // how long the nodes hold still
 inline float seqHz (float v) noexcept { return 0.25f * std::pow (160.f, v); }    // steps a second (free)
 inline float driftHz (float v) noexcept { return 0.05f * std::pow (400.f, v); }  // new random values a second

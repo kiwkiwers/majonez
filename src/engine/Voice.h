@@ -31,6 +31,14 @@ struct BlockCtx
     float speedHz = -1.f, spinHz = 0.f;   // tempo sync (< 0 / 0: off)
     bool spinSync = false;
     int nodes = 32, snap = 1, root = 0, netMode = 0, octave = 0;
+    bool tuneSteps = false, ratioSteps = false, posSteps = false;
+    float salaDepth = 0.f;                // sala: how far back the nodes away from the Observer go (0: no split)
+    // rytmikon: the beat (song beats; free-running while the song is stopped), the lowest note held, its pulse
+    double beat = 0.0;
+    float bpm = 120.f, rytmRef = 60.f, rytmDiv = 1.f;
+    bool rytmOn = false, rytmPure = true, rytmFold = true;
+    // poly legato (after świeżo)
+    float legXfade = 0.05f, legRelFade = 1.f, legAtkFade = 1.f, legNode = 0.5f, legWindow = 0.06f;
     uint16_t scaleMask = 0xfff;
     int fType = 0, fSub = 0;              // sst filter type / subtype
     int fMode = 0;                        // 0 lp 1 bp 2 hp 3 notch 4 comb 5 formant (formant is majonez's own)
@@ -111,10 +119,17 @@ public:
     float slideNow() const noexcept { return slideV; }
     float pitchNow() const noexcept { return pitch; }
     void retarget (int newNote, float vel, int newId, bool retrigger) noexcept;   // mono / legato: the same voice, a new note
+    // poly legato: can a new note take over from this one (held, or let go within the window, not taken over yet)
+    bool connectable (float windowSec) const noexcept;
+    // poly legato: this new note takes over from old: no attack, the old one's swarm, its pitch (glide) or bent toward it
+    void connectFrom (Voice& old, bool bendStyle, float timeSec, float xfadeSec, float bendSemis, float relFade, float window) noexcept;
+    float glideFor() const noexcept { return legGlide; }
     void jumpPitch() noexcept { pitch = pitchTarget; }
 
     // one control block: adds m * os samples to outL / outR (at the internal rate)
-    void render (const BlockCtx& c, float* outL, float* outR) noexcept;
+    void render (const BlockCtx& c, float* outL, float* outR, float* farL = nullptr, float* farR = nullptr) noexcept;
+    float pulse() const noexcept { return pulseNow; }
+    float ageNow() const noexcept { return released ? std::max (0.f, age - relAge) : age; }    // how long it has been held
     void fillView (VoiceView& v) const noexcept;
     // every node's value of every per-node control (knob units), for the node lane
     void fillLaneValues (std::array<std::array<float, kMaxNodes>, kNodeTargets>& dst) const noexcept;
@@ -145,9 +160,15 @@ private:
     int lastFType = -1, lastFSub = -1;
     float hitGain = 1.6f;
     int cap = -1;
+    // poly legato: the new note's fade-in and glide; the old one's fade-out, its bend, its clocks
+    float legAttack = -1.f, legRelease = -1.f, legGlide = -1.f, legBendBack = 0.f;
+    float handedFor = -1.f, legDuck = 1.f, legDuckTarget = 1.f, legLetGo = -1.f, legWin = 0.06f;
+    float legFadeIn (const BlockCtx& c) const noexcept;
+    float pulseNow = 0.f;                            // rytmikon: this note's pulse (0..1)
+    float rytmPulse (const BlockCtx& c, float len) const noexcept;
     SwarmShape shapeNow;
     float impactPending = 0.f;
-    float noteOffset (int i, float spread, float w, float tune, const BlockCtx& c) const noexcept;
+    float noteOffset (int i, float up, float down, float w, float tune, const BlockCtx& c) const noexcept;
     float lfoValue (int l, float ph, int shape) noexcept;
     void setFormant (int i, float cut01, float res01, float ktMul, bool jumpNow, float invNS, float srInt) noexcept;
 };

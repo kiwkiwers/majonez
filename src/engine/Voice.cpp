@@ -53,7 +53,7 @@ void Voice::forEffects (float* g) const noexcept
     g[Src::Vel] = vel; g[Src::Lift] = lift;
     g[Src::Key] = clampf (((float) note - 60.f) / 48.f, -1.f, 1.f);
     g[Src::Press] = pressure; g[Src::Slide] = slideV; g[Src::Bend] = clampf (bendNorm, -1.f, 1.f);
-    g[Src::NoteRnd] = noteRnd;
+    g[Src::NoteRnd] = noteRnd; g[Src::Pulse] = pulseNow;
     const int N = juce::jlimit (0, kMaxNodes, nodesNow);
     const float sc = std::max (0.2f, shapeNow.scale);
     float w = 0.f, x = 0.f, y = 0.f;
@@ -111,6 +111,7 @@ struct Voice::Lanes
     alignas (16) float nz[kMaxLanes], dnz[kMaxLanes];
     alignas (16) float ex[kMaxLanes], dex[kMaxLanes];          // trigger: each hit's envelope, before the filter
     alignas (16) float outA[kMaxLanes], outB[kMaxLanes];
+    alignas (16) float fl[kMaxLanes], fr[kMaxLanes], dfl[kMaxLanes], dfr[kMaxLanes];     // sala: each node's far side
     // the formant filter: three band passes (TPT state variable) a lane, their settings moving across the block
     alignas (16) float fz1[3][kMaxLanes], fz2[3][kMaxLanes];
     alignas (16) float fa1[3][kMaxLanes], fa2[3][kMaxLanes], fa3[3][kMaxLanes], fgn[3][kMaxLanes];
@@ -118,7 +119,7 @@ struct Voice::Lanes
     alignas (16) uint32_t rng[kMaxLanes];
     alignas (16) float tsz[kMaxLanes];                          // samples per cycle of each lane's table level
     alignas (16) int32_t tmax[kMaxLanes];
-    alignas (16) float vL[kCtl * 2], vR[kCtl * 2];
+    alignas (16) float vL[kCtl * 2], vR[kCtl * 2], vFL[kCtl * 2], vFR[kCtl * 2];
     const float* ta[kMaxLanes];
     const float* tb[kMaxLanes];
     int nb[kMaxLanes];
@@ -191,6 +192,7 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
                 L->pm[i] = L->dpm[i] = L->net[i] = L->dnet[i] = 0.f;
                 L->fg[i] = 1.f; L->dfg[i] = 0.f; L->fmix[i] = L->dfmix[i] = 0.f;
                 L->gl[i] = L->gr[i] = L->dgl[i] = L->dgr[i] = 0.f;
+                L->fl[i] = L->fr[i] = L->dfl[i] = L->dfr[i] = 0.f;
                 L->x1[i] = 0.f; L->wf[i] = 0.f;
                 L->nz[i] = L->dnz[i] = 0.f;
                 L->ex[i] = 1.f; L->dex[i] = 0.f;
@@ -216,6 +218,8 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
     }
     amp.on(); env2.on(); env3.on();
     if (! s.legato || ! active) age = 0.f;
+    legAttack = legRelease = legGlide = -1.f; legBendBack = 0.f;
+    handedFor = -1.f; legDuck = legDuckTarget = 1.f; legLetGo = -1.f;
     relAge = 0.f;
     active = true; released = false;
     if (c.rain != nullptr && c.rain->inUse) cap = c.rain->begin (note, vel);
@@ -229,11 +233,86 @@ void Voice::retarget (int newNote, float v, int newId, bool retrigger) noexcept
     released = false;
 }
 
+// rytmikon: the note's pulse. Its rate is the lowest held note's (the beat) times their ratio: pure (the interval's
+// simple ratio) or real (as tuned), octaves folded or not. The phase comes from the beat itself, so every note's
+// pulses line up on the song's grid and meet again (pure) or drift apart and back (real)
+float Voice::rytmPulse (const BlockCtx& c, float len) const noexcept
+{
+    static constexpr float kJust[12] = { 1.f, 16.f / 15.f, 9.f / 8.f, 6.f / 5.f, 5.f / 4.f, 4.f / 3.f, 7.f / 5.f, 3.f / 2.f, 8.f / 5.f, 5.f / 3.f, 7.f / 4.f, 15.f / 8.f };
+    const float iv = pitchTarget - c.rytmRef;
+    const float a = std::abs (iv);
+    float r;
+    if (c.rytmPure)
+    {
+        const int st = (int) std::lround (a);
+        r = kJust[st % 12] * (c.rytmFold ? 1.f : (float) (1 << std::min (6, st / 12)));
+    }
+    else r = std::exp2 ((c.rytmFold ? std::fmod (a, 12.f) : a) / 12.f);
+    if (iv < 0.f) r = 1.f / r;
+    const double per = (double) c.rytmDiv / (double) r;            // beats per pulse
+    const double ph = c.beat / per - std::floor (c.beat / per);
+    const float secs = (float) (per * 60.0 / std::max (20.0, (double) c.bpm));
+    // a quick rise (3 ms, no click), then down over the pulse's length
+    const float l = std::clamp (len, 0.05f, 1.f);
+    const float x = (float) ph;
+    if (x >= l) return 0.f;
+    const float rise = std::min (1.f, x * secs / 0.003f);
+    const float fall = 1.f - x / l;
+    return rise * fall * std::sqrt (fall);
+}
+
 void Voice::release (float liftVel) noexcept
 {
     if (released) return;
     released = true; lift = liftVel;
+    // poly legato: taken over and let go within the window: it fades out over the crossfade
+    if (handedFor >= 0.f) legRelease = handedFor <= legWin + 1.0e-4f ? legLetGo : -1.f;
     amp.off(); env2.off(); env3.off();
+}
+
+bool Voice::connectable (float windowSec) const noexcept
+{
+    if (! active || handedFor >= 0.f || amp.stage == 0) return false;
+    if (age < 0.04f) return false;                     // played together with the new note: a chord
+    return ! released || relAge <= windowSec;
+}
+
+void Voice::connectFrom (Voice& old, bool bendStyle, float timeSec, float xfadeSec, float bendSemis, float relFade, float window) noexcept
+{
+    const float interval = (float) note - (float) old.note;
+    const float dir = interval > 0.f ? 1.f : (interval < 0.f ? -1.f : 0.f);
+    const float b = std::min (bendSemis, std::abs (interval));
+    // the new note: no attack of its own, from the old one's pitch (glide) or bent toward it (bend), in the old one's
+    // swarm (its nodes where they were, their oscillators in step), so the field carries on
+    legAttack = xfadeSec;
+    legGlide = timeSec;
+    pitch = bendStyle ? (float) note - dir * b : old.pitch;
+    sw = old.sw;
+    spinA = old.spinA;
+    hit = old.hit; hitAtt = old.hitAtt;
+    for (int i = 0; i < kMaxLanes; ++i) { L->phase[i] = old.L->phase[i]; L->mph[i] = old.L->mph[i]; }
+    // the old one: fades under the new one if it is let go within the window (or already was); bends toward it
+    old.handedFor = 0.f;
+    old.legWin = window;
+    old.legLetGo = xfadeSec * std::clamp (relFade, 0.05f, 1.f);
+    old.legDuckTarget = 0.f;
+    if (old.released) old.legRelease = old.legLetGo;
+    if (bendStyle && dir != 0.f)
+    {
+        old.legBendBack = dir * b;
+        old.pitchTarget += old.legBendBack;
+        old.legGlide = timeSec;
+    }
+}
+
+// the taken-over note's fade-in, in two parts (as SIPS: up to the fade-in level over part of the crossfade, then the rest)
+float Voice::legFadeIn (const BlockCtx& c) const noexcept
+{
+    if (legAttack <= 0.f) return 1.f;
+    const float x = clamp01 (age / legAttack);
+    const float a = std::clamp (c.legAtkFade, 0.1f, 1.f), nd = std::clamp (c.legNode, 0.1f, 0.9f);
+    if (a >= 0.999f) return x;
+    return x < a ? nd * x / a : nd + (1.f - nd) * (x - a) / (1.f - a);
 }
 
 void Voice::kill() noexcept
@@ -242,9 +321,11 @@ void Voice::kill() noexcept
 }
 
 // how far a node is from the note (semitones): the spread (by where it is) and its tune, on the snap
-float Voice::noteOffset (int i, float spread, float w, float tune, const BlockCtx& c) const noexcept
+float Voice::noteOffset (int i, float up, float down, float w, float tune, const BlockCtx& c) const noexcept
 {
-    float o = i >= 0 ? spread * 24.f * w * sw.n[(size_t) i].dir : 0.f;
+    // half the nodes go up, half down, each as far as its own range lets it (a range of 0: it stays on the note)
+    float o = 0.f;
+    if (i >= 0) { const float dir = sw.n[(size_t) i].dir; o = (dir > 0.f ? up : down) * 24.f * w * dir; }
     if (c.snap == 1)
     {
         static const float H[] = { 0.f, 12.f, 19.02f, 24.f };
@@ -307,8 +388,9 @@ float Voice::lfoValue (int l, float ph, int shape) noexcept
     }
 }
 
-void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
+void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, float* farR) noexcept
 {
+    const bool farOn = farL != nullptr && farR != nullptr;
     if (! active) return;
     const int N = juce::jlimit (1, kMaxNodes, c.nodes);
     const float* base = c.norm;
@@ -324,6 +406,9 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     vs[Src::Key] = clampf (((float) note - 60.f) / 48.f, -1.f, 1.f);
     vs[Src::Press] = pressure; vs[Src::Slide] = slideV; vs[Src::Bend] = clampf (bendNorm, -1.f, 1.f);
     vs[Src::NoteRnd] = noteRnd;
+    // rytmikon: the pulse, while it is on or something listens to it
+    if (c.rytmOn || ls.uses[Src::Pulse]) pulseNow = rytmPulse (c, real (P::RytmLen, base[P::RytmLen]));
+    vs[Src::Pulse] = pulseNow;
     for (int l = 0; l < kNumLFOs; ++l)
     {
         if (! c.lfoRetrig[(size_t) l]) continue;
@@ -366,15 +451,34 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     ampPrev = amp.v;
     // (the trigger: attack fades the whole note in as well; each hit has its own attack, the same up to 80 ms, and
     // its own decay; sustain is how much the nodes sound between hits)
-    if (c.trig) amp.step (dt, tAtt (V (P::Att)), 0.05f, 1.f, tRel (V (P::Rel)));
-    else amp.step (dt, tAtt (V (P::Att)), tDec (V (P::Dec)), V (P::Sus), tRel (V (P::Rel)));
+    // (poly legato: a note that took over fades in over the crossfade, with no attack of its own; one taken over and let
+    // go within the window fades out over it)
+    const float attNow = legAttack >= 0.f ? std::max (0.0005f, legAttack) : tAtt (V (P::Att));
+    const float relNow = legRelease >= 0.f && released ? std::max (0.001f, legRelease) : tRel (V (P::Rel));
+    if (c.trig) amp.step (dt, attNow, 0.05f, 1.f, relNow);
+    else amp.step (dt, attNow, tDec (V (P::Dec)), V (P::Sus), relNow);
     env2.step (dt, tAtt (V (P::E2A)), tDec (V (P::E2D)), V (P::E2S), tRel (V (P::E2R)));
     env3.step (dt, tAtt (V (P::E3A)), tDec (V (P::E3D)), V (P::E3S), tRel (V (P::E3R)));
     const bool ending = amp.stage == 0;
 
-    // glide
-    if (c.glide <= 0.0005f) pitch = pitchTarget;
-    else pitch += (pitchTarget - pitch) * (1.f - std::exp (-dt * 3.f / c.glide));
+    // poly legato's clocks: a note taken over but still held past the window stays (a chord), its bend undone
+    if (handedFor >= 0.f)
+    {
+        handedFor += dt;
+        if (! released && handedFor > legWin && legDuckTarget < 1.f)
+        {
+            if (legBendBack != 0.f) { pitchTarget -= legBendBack; legBendBack = 0.f; }
+            legDuckTarget = 1.f; legRelease = -1.f;
+        }
+        const float xf = std::max (0.001f, legLetGo);
+        const float step = dt / xf;
+        legDuck = legDuckTarget > legDuck ? std::min (legDuckTarget, legDuck + step) : std::max (legDuckTarget, legDuck - step);
+    }
+
+    // glide (poly legato's own time for a note that took over, or the one bending toward it)
+    const float glideT = legGlide >= 0.f ? legGlide : c.glide;
+    if (glideT <= 0.0005f) pitch = pitchTarget;
+    else pitch += (pitchTarget - pitch) * (1.f - std::exp (-dt * 3.f / glideT));
 
     // ---------------------------------------------------------------- the Boundary
     const float spin = V (P::Spin);
@@ -512,7 +616,12 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     // far between, and sound quieter than a held note at the same level); several at once share that
     const float hitT = 1.6f / std::sqrt (std::max (1.f, hitSq));
     hitGain += (hitT - hitGain) * (hitT < hitGain ? 0.6f : 0.08f);
-    const float voiceGain = (ending ? 0.f : amp.v) * velGain * 0.5f;
+    // (a note that took over: its fade-in in two parts, the attack being a straight line; one taken over: ducked under it)
+    float legGain = legDuck;
+    if (legAttack > 0.f && age < legAttack) { const float x = age / legAttack; legGain *= x > 1.0e-4f ? legFadeIn (c) / x : 1.f; }
+    // rytmikon: the pulses gate the note (as deep as pulse depth)
+    if (c.rytmOn) legGain *= 1.f - clamp01 (V (P::RytmDepth)) * (1.f - pulseNow);
+    const float voiceGain = (ending ? 0.f : amp.v) * velGain * 0.5f * legGain;
     const float sus = V (P::Sus);
     const float invNS = 1.f / (float) nS;
     const float nyq = 0.45f * c.srInt;
@@ -528,6 +637,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         if (i >= lanes)
         {
             L->inc[i] = L->minc[i] = 0.f; L->dgl[i] = -L->gl[i] * invNS; L->dgr[i] = -L->gr[i] * invNS;
+            L->dfl[i] = -L->fl[i] * invNS; L->dfr[i] = -L->fr[i] * invNS;
             L->dpm[i] = L->dnet[i] = L->dfg[i] = L->dfmix[i] = 0.f; L->dnz[i] = 0.f; L->dex[i] = 0.f;
             // (a spare lane still reads its table: never one that may go away, a table of your own)
             L->ta[i] = L->tb[i] = Wavetables::get()[0].frame (0, 0);
@@ -540,9 +650,10 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         const auto& nd = sw.n[(size_t) std::min (i, kMaxNodes - 1)];
         const float w = isAnchor ? 0.f : nd.w;
         // pitch: the note, fine, the spread and tune (on the snap), the node's own detune, the doppler
-        const float tune = real (P::Tune, node (NT::Tune));
+        float tune = real (P::Tune, node (NT::Tune));
+        if (c.tuneSteps) tune = std::round (tune);
         float semi = basePitch + real (P::Fine, node (NT::Fine)) * 0.01f;
-        const float offS = noteOffset (isAnchor ? -1 : i, isAnchor ? 0.f : node (NT::Spread), w, tune, c);
+        const float offS = noteOffset (isAnchor ? -1 : i, isAnchor ? 0.f : node (NT::Spread), isAnchor ? 0.f : node (NT::SpreadDn), w, tune, c);
         semi += offS;
         if (! isAnchor)
         {
@@ -555,7 +666,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         L->inc[i] = hz / c.srInt;
         const int mip = WaveTable::mipFor (hz, c.srInt);
         // position: through the table's frames, all the way left the first, right the last
-        const float fp = node (NT::Pos) * (float) (nFrames - 1);
+        const float fp = (c.posSteps ? stepPos (node (NT::Pos), nFrames) : node (NT::Pos)) * (float) (nFrames - 1);
         const int wa = std::min (std::max (0, nFrames - 2), (int) fp);
         L->wf[i] = nFrames > 1 ? fp - (float) wa : 0.f;
         L->ta[i] = wt.frame (wa, mip);
@@ -566,7 +677,8 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         const float pmT = fmA * fmA * 1.2f * std::min (1.f, 2500.f / hz);
         L->dpm[i] = jump ? 0.f : (pmT - L->pm[i]) * invNS;
         if (jump) L->pm[i] = pmT;
-        L->minc[i] = std::min (0.49f, hz * real (P::Ratio, node (NT::Ratio)) / c.srInt);
+        const float ratio = real (P::Ratio, node (NT::Ratio));
+        L->minc[i] = std::min (0.49f, hz * (c.ratioSteps ? stepRatio (ratio) : ratio) / c.srInt);
         const float netT = isAnchor ? 0.f : node (NT::Net);
         L->dnet[i] = jump ? 0.f : (netT - L->net[i]) * invNS;
         if (jump) L->net[i] = netT;
@@ -618,8 +730,17 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         const float px = clampf ((isAnchor ? 0.f : clampf (nd.sx / scl, -1.f, 1.f) * width) + pan, -1.f, 1.f);
         const float th = (px + 1.f) * (kPi * 0.25f);
         const float gT = lvl * voiceGain;
-        L->dgl[i] = (gT * std::cos (th) - L->gl[i]) * invNS;
-        L->dgr[i] = (gT * std::sin (th) - L->gr[i]) * invNS;
+        // sala: a node far from the Observer goes to the back of the room (its far side), one near it stays in front
+        float nearG = 1.f, farG = 0.f;
+        if (c.salaDepth > 0.f)
+        {
+            const float f = c.salaDepth * (isAnchor ? 0.f : 1.f - w);
+            nearG = std::cos (f * kPi * 0.5f); farG = std::sin (f * kPi * 0.5f);
+        }
+        L->dgl[i] = (gT * nearG * std::cos (th) - L->gl[i]) * invNS;
+        L->dgr[i] = (gT * nearG * std::sin (th) - L->gr[i]) * invNS;
+        L->dfl[i] = (gT * farG * std::cos (th) - L->fl[i]) * invNS;
+        L->dfr[i] = (gT * farG * std::sin (th) - L->fr[i]) * invNS;
     }
 
     // the spare lanes of the last group run too (four at a time): give their filters the settings of the last
@@ -659,7 +780,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     const __m128 nzScale = _mm_set1_ps (0.8f / 2147483648.f);
     for (int s = 0; s < nS; ++s)
     {
-        __m128 accL = _mm_setzero_ps(), accR = _mm_setzero_ps();
+        __m128 accL = _mm_setzero_ps(), accR = _mm_setzero_ps(), accFL = _mm_setzero_ps(), accFR = _mm_setzero_ps();
         for (int g = 0; g < groups; ++g)
         {
             const int b = g * 4;
@@ -776,6 +897,12 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
             const __m128 gl = _mm_load_ps (L->gl + b), gr = _mm_load_ps (L->gr + b);
             accL = _mm_add_ps (accL, _mm_mul_ps (y, gl));
             accR = _mm_add_ps (accR, _mm_mul_ps (y, gr));
+            {
+                const __m128 fl = _mm_load_ps (L->fl + b), fr = _mm_load_ps (L->fr + b);
+                if (farOn) { accFL = _mm_add_ps (accFL, _mm_mul_ps (y, fl)); accFR = _mm_add_ps (accFR, _mm_mul_ps (y, fr)); }
+                _mm_store_ps (L->fl + b, _mm_add_ps (fl, _mm_load_ps (L->dfl + b)));
+                _mm_store_ps (L->fr + b, _mm_add_ps (fr, _mm_load_ps (L->dfr + b)));
+            }
             _mm_store_ps (L->gl + b, _mm_add_ps (gl, _mm_load_ps (L->dgl + b)));
             _mm_store_ps (L->gr + b, _mm_add_ps (gr, _mm_load_ps (L->dgr + b)));
             _mm_store_ps (L->net + b, _mm_add_ps (net, _mm_load_ps (L->dnet + b)));
@@ -783,10 +910,13 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
         }
         vL[s] = hsum (accL);
         vR[s] = hsum (accR);
+        L->vFL[s] = hsum (accFL);
+        L->vFR[s] = hsum (accFR);
         std::swap (prev, cur);
     }
     if (prev != L->outA) std::memcpy (L->outA, prev, sizeof (float) * (size_t) (groups * 4));
     for (int s = 0; s < nS; ++s) { outL[s] += vL[s]; outR[s] += vR[s]; }
+    if (farOn) for (int s = 0; s < nS; ++s) { farL[s] += L->vFL[s]; farR[s] += L->vFR[s]; }
 
     // the rain hears every note on its own
     if (cap >= 0 && c.rain != nullptr)
@@ -806,7 +936,9 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR) noexcept
     ++block;
     age += dt;
     if (released) relAge += dt;
-    if (ending)
+    // poly legato: taken over, faded out and let go: done
+    const bool handedOut = handedFor >= 0.f && released && legDuck <= 1.0e-3f && legDuckTarget <= 0.f;
+    if (ending || handedOut)
     {
         active = false;
         if (cap >= 0 && c.rain != nullptr) { c.rain->end (cap); cap = -1; }

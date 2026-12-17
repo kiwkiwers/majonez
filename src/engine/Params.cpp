@@ -126,8 +126,10 @@ std::vector<ParamInfo> build()
          "position: where in the table each node reads (all the way left, the first frame; right, the last)");
     b.c ("snap", "snap", "pitch", { "free", "harmonic", "scale" }, 1,
          "snap: free lets the nodes drift anywhere; harmonic keeps them on octaves and fifths; scale keeps them on the scale");
-    b.f ("spread", "spread", "pitch", 0.f, 1.f, 0.32f, Scope::Node, pct,
-         "spread: how far nodes near the Observer drift from the note. the snap buttons keep them on harmonics or a scale");
+    b.f ("spread", "spread up", "pitch", 0.f, 1.f, 0.32f, Scope::Node, pct,
+         "spread up: how far above the note the nodes near the Observer drift (half the nodes go up, half down). snap keeps them on harmonics or a scale");
+    b.f ("spreadDn", "spread down", "pitch", 0.f, 1.f, 0.32f, Scope::Node, pct,
+         "spread down: how far below the note the nodes near the Observer drift. at 0 the nodes that would go down stay on the note, so the swarm only rises");
     b.i ("octave", "octave", "pitch", -3, 3, 0, [] (float v) { const int o = juce::roundToInt (v); return (o > 0 ? "+" : "") + juce::String (o); }, "octave").bipolar = true;
     b.f ("fine", "fine", "pitch", -100.f, 100.f, 0.f, Scope::Node,
          [] (float v) { const int c = juce::roundToInt (v); return (c > 0 ? "+" : "") + juce::String (c) + " ct"; }, "fine: tune in cents").bipolar = true;
@@ -235,13 +237,45 @@ std::vector<ParamInfo> build()
         p.help = "macro " + juce::String (m + 1) + ": a knob of your own. link it to anything, and automate it from your DAW";
     }
     b.i ("voices", "voices", "play", 1, kMaxVoices, 8, [] (float v) { return juce::String (juce::roundToInt (v)); }, "voices: how many notes can sound at once").automatable = false;
-    b.c ("mode", "mode", "play", { "poly", "mono", "legato" }, 0,
-         "mode: poly plays chords; mono one note at a time; legato one note that slides without starting over").automatable = false;
+    b.c ("mode", "mode", "play", { "poly", "mono", "legato", "poly legato" }, 0,
+         "mode: poly plays chords; mono one note at a time; legato one note that slides without starting over; poly legato plays chords, and each new note takes over from the nearest note held (or just let go), without a new attack").automatable = false;
     b.f ("glide", "glide", "play", 0.f, 1.f, 0.f, Scope::None, [] (float v) { return v < 0.01f ? juce::String ("off") : timeText (glideSec (v)); },
          "glide: notes slide into each other");
     b.i ("bendRange", "bend range", "play", 0, 24, 2, [] (float v) { return juce::String (juce::roundToInt (v)) + " st"; }, "bend range: how far the pitch wheel bends").automatable = false;
     b.b ("mpe", "mpe", "play", false, "mpe: every note on its own channel, with its own bend, pressure and slide (MPE controllers)").automatable = false;
     b.b ("seedLock", "seed lock", "play", false, "seed lock: every note starts its swarm the same way, so a part plays back alike every time");
+    b.b ("tuneSteps", "tune steps", "pitch", false, "tune steps: tune (the knob, its links and the lane) lands on whole semitones");
+    b.b ("ratioSteps", "ratio steps", "fm", false, "ratio steps: the fm ratio lands on whole numbers and simple ratios (1, 1.5, 2, 3...), so the fm stays harmonic");
+    b.b ("posSteps", "position steps", "timbre", false, "position steps: each node reads a whole frame of the table, never one between two");
+    b.b ("glideFinger", "glide when overlapping", "play", false, "glide only between notes that overlap (fingered portamento): a note played on its own starts clean on its pitch");
+    auto ms = [] (float v) { return v < 1.f ? juce::String (juce::roundToInt (v * 1000.f)) + " ms" : juce::String (v, 2) + " s"; };
+    b.c ("legStyle", "legato style", "legato", { "glide", "bend" }, 0,
+         "legato style: glide starts the new note at the old one's pitch and slides it to its own; bend starts it near its own pitch while the old one bends toward it (as the SIPS legato script does)");
+    b.f ("legTime", "legato time", "legato", 0.005f, 2.f, 0.12f, Scope::None, ms, "legato time: how long the glide (or the bend) takes");
+    b.f ("legXfade", "crossfade", "legato", 0.002f, 0.5f, 0.05f, Scope::None, ms, "crossfade: how long the old note fades out while the new one fades in");
+    b.f ("legBend", "bend", "legato", 0.f, 100.f, 25.f, Scope::None, [] (float v) { return juce::String (juce::roundToInt (v)) + " ct"; },
+         "bend: how far the two notes bend toward each other for a semitone (more for wider intervals, see octave bend)");
+    b.f ("legSlope", "octave bend", "legato", 1.f, 5.f, 3.f, Scope::None, [] (float v) { return juce::String (v, 1) + juce::String (juce::CharPointer_UTF8 ("\xc3\x97")); },
+         "octave bend: how much more an octave bends than a semitone (1x: every interval alike)");
+    b.f ("legWindow", "window", "legato", 0.f, 0.3f, 0.06f, Scope::None, ms,
+         "window: a note let go this long before the next one comes (or while it comes) still connects to it. held longer than this after the new note, it stays: a chord");
+    b.i ("legRange", "range", "legato", 1, 24, 12, [] (float v) { return juce::String (juce::roundToInt (v)) + " st"; },
+         "range: the widest interval that connects; wider, the new note starts on its own");
+    b.f ("legRelFade", "release fade", "legato", 0.05f, 1.f, 1.f, Scope::None, pct,
+         "release fade: how quickly the old note fades under the new one, as a share of the crossfade (less: it gets out of the way sooner)");
+    b.f ("legAtkFade", "fade-in time", "legato", 0.1f, 1.f, 1.f, Scope::None, pct,
+         "fade-in time: the new note fades in in two parts; how much of the crossfade the first part takes (100%: one straight fade)");
+    b.f ("legNode", "fade-in level", "legato", 0.1f, 0.9f, 0.5f, Scope::None, pct,
+         "fade-in level: how loud the new note is where the first part of its fade-in ends (fast to high, then slow, fills the dip of a crossfade)");
+    b.b ("rytmOn", "rytmikon", "rytmikon", false,
+         "rytmikon: every note pulses at its own rate, the chord's pitch ratios as rhythm (a fifth: three against two; a major chord: four, five and six). the lowest note you hold keeps the beat");
+    b.c ("rytmDiv", "beat", "rytmikon", { "1/1", "1/2", "1/4", "1/8", "1/16" }, 2, "beat: how often the lowest note pulses, on the song's tempo; the others faster by their ratio to it");
+    b.c ("rytmTuning", "ratios", "rytmikon", { "pure", "real" }, 0,
+         "ratios: pure takes each interval's simple ratio (5:4, 3:2), so the patterns meet again on the beat; real takes the tuning as it is, so they drift slowly apart and back");
+    b.b ("rytmFold", "fold octaves", "rytmikon", true, "fold octaves: a note an octave up pulses like the one below it (off: twice as fast, as in the harmonic series)");
+    b.f ("rytmLen", "pulse length", "rytmikon", 0.05f, 1.f, 0.45f, Scope::Voice, pct, "pulse length: how much of each note's own beat a pulse lasts");
+    b.f ("rytmDepth", "pulse depth", "rytmikon", 0.f, 1.f, 1.f, Scope::Voice, pct,
+         "pulse depth: how much the pulses gate the sound (0: the notes hold, and the pulse source still moves what you link it to)");
 
     b.f ("sendA", "send A", "out", 0.f, 1.f, 0.32f, Scope::Global, pct, "send A: how much of the main chain goes to send A");
     b.f ("retA", "return A", "out", 0.f, 1.f, 0.8f, Scope::Global, pct, "return: how loud send A comes back");
@@ -298,11 +332,11 @@ namespace
 {
 const char* kSrcIds[] = { "field", "nodex", "nodey", "noderand", "hit", "drift", "nodeseq",
                           "env2", "env3", "lfo1", "lfo2", "lfo3", "seq", "follow",
-                          "vel", "lift", "key", "press", "slide", "bend", "noterand",
+                          "vel", "lift", "key", "press", "slide", "bend", "noterand", "pulse",
                           "wheel", "at", "expr", "cca", "ccb", "mac1", "mac2", "mac3", "mac4" };
 const char* kSrcLabels[] = { "field", "node x", "node y", "node random", "hit", "drift", "node seq",
                              "env 2", "env 3", "lfo 1", "lfo 2", "lfo 3", "sequencer", "follower",
-                             "velocity", "lift", "key", "pressure", "slide", "bend", "note random",
+                             "velocity", "lift", "key", "pressure", "slide", "bend", "note random", "pulse",
                              "mod wheel", "aftertouch", "expression", "cc A", "cc B", "macro 1", "macro 2", "macro 3", "macro 4" };
 static_assert (sizeof (kSrcIds) / sizeof (kSrcIds[0]) == Src::Count, "one id per source");
 }

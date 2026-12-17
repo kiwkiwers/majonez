@@ -319,6 +319,20 @@ void buildFactoryFXRows (std::vector<FactoryFXRow>& rows)
 
     //------------------------------------------------------------------ rain (majonez, after deszcz)
     const char* mz = "majonez";
+    //------------------------------------------------------------------ sala (majonez): the room the swarm flies through
+    add (FXSala, mz, "the swarm's hall", "a hall the swarm flies through: near nodes in front, far ones at the back; held notes open into it",
+         "mix=0.35 size=0.6 decay=2.8 damp=0.4 depth=0.65 air=0.5 bloom=0.4 bloomtime=2 early=0.4 width=1 out=0");
+    add (FXSala, mz, "kwiat", "only bloom: quick notes stay dry and clear, held ones open slowly into a big room",
+         "mix=0.5 size=0.75 decay=5 damp=0.35 depth=0 air=0.3 bloom=1 bloomtime=3 early=0.25 width=1 out=0");
+    add (FXSala, mz, "far field", "deep and airy: nodes away from the Observer far off, dark and late",
+         "mix=0.3 size=0.7 decay=3.5 damp=0.5 depth=1 air=0.85 bloom=0.2 bloomtime=2 early=0.2 width=1 out=0");
+    add (FXSala, mz, "small room", "a close room with hard walls: depth without a long tail",
+         "mix=0.25 size=0.22 decay=0.8 damp=0.3 depth=0.5 air=0.35 bloom=0.2 bloomtime=1 early=0.75 width=0.8 out=0");
+    add (FXSala, mz, "cathedral bloom", "a long stone space that held chords fill slowly",
+         "mix=0.45 size=0.95 decay=9 damp=0.45 depth=0.5 air=0.5 bloom=0.8 bloomtime=4 early=0.3 width=1 out=-1");
+    add (FXSala, mz, "close and clear", "a touch of room and a little depth, nothing in the way",
+         "mix=0.15 size=0.4 decay=1.4 damp=0.4 depth=0.3 air=0.3 bloom=0.25 bloomtime=1.5 early=0.45 width=0.9 out=0");
+
     add (FXRain, mz, "summer shower", "drops of every size on the notes you hold, and a little on the octaves",
          "weather=0 intensity=0.55 follow=1 size=0.5 variation=0.35 mix=0.45 length=0.12 gutter=4 octaves=1 grid=0 same=0 hold=0");
     add (FXRain, mz, "hail on tin", "short, hard, bright: hail",

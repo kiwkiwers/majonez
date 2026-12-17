@@ -7,6 +7,7 @@
 
 namespace mz
 {
+struct SalaHub;
 class WaveTable;
 struct SynthIn
 {
@@ -14,6 +15,7 @@ struct SynthIn
     const float* real = nullptr;          // real values [kNumParams]
     const LinkSet* links = nullptr;
     RainHub* rain = nullptr;
+    SalaHub* sala = nullptr;
     double bpm = 120.0, ppq = 0.0;
     bool playing = false;
     long long clock = 0;                  // the engine's sample clock at the block start
@@ -62,6 +64,9 @@ public:
     float newestHz() const noexcept { return newestNoteHz; }
     const float* globalSources() const noexcept { return gsrc.data(); }
     float voiceLevel (int i) const noexcept { return voices[(size_t) i].isActive() ? voices[(size_t) i].level() : 0.f; }   // (tests, on the audio thread)
+    float voicePitch (int i) const noexcept { return voices[(size_t) i].pitchNow(); }               // (for the tests)
+    float voicePulse (int i) const noexcept { return voices[(size_t) i].pulse(); }
+    int voiceNote (int i) const noexcept { return voices[(size_t) i].isActive() ? voices[(size_t) i].noteNumber() : -1; }
 
     // the editor
     Shared<SynthView> view;
@@ -87,7 +92,10 @@ private:
     std::array<int, kMaxVoices> playing {};
     int nPlaying = 0;
     std::array<std::vector<float>, kMaxVoices> voiceL, voiceR;
-    std::vector<float> mixL, mixR;
+    std::array<std::vector<float>, kMaxVoices> voiceFL, voiceFR;     // sala: each voice's far side
+    std::vector<float> mixL, mixR, mixFL, mixFR, mixBL, mixBR;        // ... all voices' far side, and the bloom send
+    bool salaSplit = false, salaAny = false;
+    float rytmRef = 60.f;                 // rytmikon: the lowest note held (the beat's)
     Workers* workers = nullptr;
     static void renderJob (void* self, int i) noexcept;
     void renderVoice (int i) noexcept;
@@ -111,7 +119,7 @@ private:
     // decimation (2x): a half-band FIR, per channel
     static constexpr int kHB = 31;
     std::array<float, kHB> hbTaps {};
-    std::array<std::array<float, 64>, 2> hbHist {};
+    std::array<std::array<float, 64>, 6> hbHist {};       // main, sala's far side, sala's bloom send (left, right)
     int hbPos = 0;
     float dcL = 0.f, dcR = 0.f, dcXL = 0.f, dcXR = 0.f;
     // mono / legato

@@ -1,4 +1,5 @@
 #include "Synth.h"
+#include "Sala.h"
 #include "Params.h"
 #include "Wavetable.h"
 #include "sst/filters/FilterConfiguration.h"
@@ -60,8 +61,9 @@ Synth::~Synth() { mpe.removeListener (this); }
 void Synth::prepare (double sampleRate, int maxBlock)
 {
     sr = sampleRate;
-    mixL.assign ((size_t) kMaxStretch * 2, 0.f); mixR.assign ((size_t) kMaxStretch * 2, 0.f);
-    for (int v = 0; v < kMaxVoices; ++v) { voiceL[(size_t) v].assign ((size_t) kMaxStretch * 2, 0.f); voiceR[(size_t) v].assign ((size_t) kMaxStretch * 2, 0.f); }
+    for (auto* b : { &mixL, &mixR, &mixFL, &mixFR, &mixBL, &mixBR }) b->assign ((size_t) kMaxStretch * 2, 0.f);
+    for (int v = 0; v < kMaxVoices; ++v)
+        for (auto* b : { &voiceL[(size_t) v], &voiceR[(size_t) v], &voiceFL[(size_t) v], &voiceFR[(size_t) v] }) b->assign ((size_t) kMaxStretch * 2, 0.f);
     gateBuf.assign ((size_t) std::max (maxBlock, 4096) + 64, 0);
     for (auto& v : voices) v.prepare ((float) (sr * os));
     for (auto& h : hbHist) h.fill (0.f);
@@ -136,10 +138,48 @@ void Synth::noteAdded (juce::MPENote n)
     // the key's last note may still be ringing out with the same id: it lets go of the id, or the key's next release
     // (and its pressure and bends) would go to that tail and leave this note sounding for ever
     for (auto& v : voices) if (v.isActive() && v.id() == n.noteID) v.forgetId();
-    if (mode == 0)
+    // fingered portamento: glide only from a note still held
+    const bool finger = in != nullptr && in->real[P::GlideFinger] > 0.5f;
+    if (mode == 0 || mode == 3)
     {
+        const bool overlap = heldVoices() > 0;
+        // poly legato: the nearest note held (or let go within the window), within the range, not taken over yet
+        Voice* from = nullptr;
+        if (mode == 3 && in != nullptr)
+        {
+            const float window = in->real[P::LegWindow], range = in->real[P::LegRange];
+            float best = 1.0e9f;
+            for (int i = 0; i < maxVoices; ++i)
+            {
+                auto& o = voices[(size_t) i];
+                if (! o.connectable (window)) continue;
+                const float d = std::abs ((float) o.noteNumber() - (float) n.initialNote);
+                if (d < 0.5f || d > range + 0.01f) continue;          // (the same note again: a new note)
+                if (d < best) { best = d; from = &o; }
+            }
+        }
         Voice* v = freeVoice();
-        startVoice (*v, n, false, glideOn && lastPitch >= 0.f ? lastPitch : -1.f);
+        if (from != nullptr && v != from)
+        {
+            startVoice (*v, n, false, -1.f);
+            const auto& r = in->real;
+            const bool bend = (int) r[P::LegStyle] == 1;
+            // the bend: the cents for a semitone, octave-bend times as many at an octave, in a line in between (SIPS)
+            const float interval = std::abs ((float) n.initialNote - (float) from->noteNumber());
+            const float slope = std::clamp (r[P::LegSlope], 1.f, 5.f);
+            const float bendSemis = bend ? r[P::LegBend] * 0.01f * (1.f + (slope - 1.f) * (std::max (1.f, interval) - 1.f) / 11.f) : 0.f;
+            v->connectFrom (*from, bend, r[P::LegTime], r[P::LegXfade], bendSemis, r[P::LegRelFade], r[P::LegWindow]);
+        }
+        else if (from != nullptr)
+        {
+            // the note it would take over from is the one to give up (every voice busy): it carries on as legato
+            startVoice (*v, n, true, (int) in->real[P::LegStyle] == 0 ? v->pitchNow() : -1.f);
+        }
+        else
+        {
+            const bool glideNow = glideOn && lastPitch >= 0.f && (! finger || overlap);
+            startVoice (*v, n, false, glideNow ? lastPitch : -1.f);
+        }
     }
     else
     {
@@ -151,7 +191,7 @@ void Synth::noteAdded (juce::MPENote n)
             if (! glideOn) v.jumpPitch();
             expressionOf (n, v);
         }
-        else startVoice (v, n, v.isActive(), glideOn && v.isActive() ? v.pitchNow() : -1.f);
+        else startVoice (v, n, v.isActive(), glideOn && v.isActive() && ! finger ? v.pitchNow() : -1.f);
     }
     lastPitch = (float) n.initialNote;
     newestNoteHz = midiHz ((float) n.initialNote);
@@ -162,7 +202,7 @@ void Synth::noteReleased (juce::MPENote n)
 {
     if (in != nullptr && in->rain != nullptr) in->rain->note (in->clock + segOffset, n.initialNote, 0.f, false);
     const float lift = n.noteOffVelocity.asUnsignedFloat();
-    if (mode == 0)
+    if (mode == 0 || mode == 3)
     {
         if (auto* v = voiceFor (n.noteID)) v->release (lift);
         return;
@@ -222,13 +262,16 @@ void Synth::renderVoice (int i) noexcept
     Voice& v = voices[(size_t) vi];
     float* bl = voiceL[(size_t) vi].data();
     float* br = voiceR[(size_t) vi].data();
+    float* fl = voiceFL[(size_t) vi].data();
+    float* fr = voiceFR[(size_t) vi].data();
     std::fill (bl, bl + stretchLen * os, 0.f);
     std::fill (br, br + stretchLen * os, 0.f);
+    if (salaSplit) { std::fill (fl, fl + stretchLen * os, 0.f); std::fill (fr, fr + stretchLen * os, 0.f); }
     for (int k = 0; k < planCount; ++k)
     {
         const auto& pl = plan[(size_t) k];
         v.setExpression (exprPlan[(size_t) vi][(size_t) k]);
-        v.render (pl.ctx, bl + pl.start * os, br + pl.start * os);
+        v.render (pl.ctx, bl + pl.start * os, br + pl.start * os, salaSplit ? fl + pl.start * os : nullptr, salaSplit ? fr + pl.start * os : nullptr);
     }
 }
 
@@ -328,6 +371,24 @@ void Synth::fillCtx (int m) noexcept
     ctx.nodes = std::min (nodeCap, (int) rv[P::Nodes]);
     ctx.snap = (int) rv[P::Snap]; ctx.root = (int) rv[P::Root]; ctx.scaleMask = scaleMask ((int) rv[P::ScaleType]);
     ctx.netMode = (int) rv[P::NetMode]; ctx.octave = (int) rv[P::Octave];
+    ctx.salaDepth = salaSplit ? in->sala->depth : 0.f;
+    ctx.bpm = (float) std::max (20.0, in->bpm);
+    ctx.beat = in->playing ? in->ppq + (double) segOffset / sr * in->bpm / 60.0 : time * in->bpm / 60.0;
+    ctx.rytmOn = rv[P::RytmOn] > 0.5f; ctx.rytmPure = (int) rv[P::RytmTuning] == 0; ctx.rytmFold = rv[P::RytmFold] > 0.5f;
+    {
+        static constexpr float kDiv[] = { 4.f, 2.f, 1.f, 0.5f, 0.25f };
+        ctx.rytmDiv = kDiv[juce::jlimit (0, 4, (int) rv[P::RytmDiv])];
+    }
+    {
+        // the beat's note: the lowest held (if none is held, the last one)
+        int lo = 999;
+        for (int i = 0; i < maxVoices; ++i) { const auto& v = voices[(size_t) i]; if (v.isActive() && ! v.isReleased()) lo = std::min (lo, v.noteNumber()); }
+        if (lo < 999) rytmRef = (float) lo;
+        ctx.rytmRef = rytmRef;
+    }
+    ctx.tuneSteps = rv[P::TuneSteps] > 0.5f; ctx.ratioSteps = rv[P::RatioSteps] > 0.5f; ctx.posSteps = rv[P::PosSteps] > 0.5f;
+    ctx.legXfade = rv[P::LegXfade]; ctx.legRelFade = rv[P::LegRelFade]; ctx.legAtkFade = rv[P::LegAtkFade]; ctx.legNode = rv[P::LegNode];
+    ctx.legWindow = rv[P::LegWindow];
     filterOf ((int) rv[P::FMode], (int) rv[P::FModel], ctx.fType, ctx.fSub);
     ctx.fMode = (int) rv[P::FMode]; ctx.fQuant = (int) rv[P::FQuant];
     {
@@ -359,11 +420,15 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
 {
     in = &input;
     const float* rv = input.real;
+    // sala: the voices split near / far while one is on in the main chain; the bloom send while there is one anywhere
+    salaAny = input.sala != nullptr && input.sala->any && (int) input.sala->fL.size() >= n;
+    salaSplit = salaAny && input.sala->split;
+    if (input.sala != nullptr) input.sala->n = salaAny ? n : 0;
     // settings that change how notes are dealt
     const int newMode = (int) rv[P::Mode];
     maxVoices = juce::jlimit (1, kMaxVoices, (int) rv[P::Voices]);
     if (newMode != mode) { for (auto& v : voices) if (v.isActive()) v.release (0.f); stack.clear(); mode = newMode; }
-    if (mode != 0) maxVoices = 1;
+    if (mode == 1 || mode == 2) maxVoices = 1;
     for (int i = maxVoices; i < kMaxVoices; ++i) if (voices[(size_t) i].isActive() && ! voices[(size_t) i].isReleased()) voices[(size_t) i].release (0.f);
     const bool wantMpe = rv[P::Mpe] > 0.5f;
     const int br = (int) rv[P::BendRange];
@@ -452,16 +517,40 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
         const int nS = stretchLen * os;
         std::fill (mixL.begin(), mixL.begin() + nS, 0.f);
         std::fill (mixR.begin(), mixR.begin() + nS, 0.f);
+        if (salaAny) for (auto* b : { &mixFL, &mixFR, &mixBL, &mixBR }) std::fill (b->begin(), b->begin() + nS, 0.f);
+        const float bloomT = in->sala != nullptr ? std::max (0.05f, in->sala->bloomTime) : 1.f;
         for (int i = 0; i < nPlaying; ++i)
         {
-            const auto& vl = voiceL[(size_t) playing[(size_t) i]];
-            const auto& vr = voiceR[(size_t) playing[(size_t) i]];
+            const int vi = playing[(size_t) i];
+            const auto& vl = voiceL[(size_t) vi];
+            const auto& vr = voiceR[(size_t) vi];
             juce::FloatVectorOperations::add (mixL.data(), vl.data(), nS);
             juce::FloatVectorOperations::add (mixR.data(), vr.data(), nS);
+            if (! salaAny) continue;
+            // sala: the far side; and the bloom send, each note into the room as far as it has opened (held longer, more)
+            float x = std::min (1.f, voices[(size_t) vi].ageNow() / bloomT);
+            const float bloom = x * x * (3.f - 2.f * x);
+            if (salaSplit)
+            {
+                juce::FloatVectorOperations::add (mixFL.data(), voiceFL[(size_t) vi].data(), nS);
+                juce::FloatVectorOperations::add (mixFR.data(), voiceFR[(size_t) vi].data(), nS);
+                juce::FloatVectorOperations::addWithMultiply (mixBL.data(), voiceFL[(size_t) vi].data(), bloom, nS);
+                juce::FloatVectorOperations::addWithMultiply (mixBR.data(), voiceFR[(size_t) vi].data(), bloom, nS);
+            }
+            juce::FloatVectorOperations::addWithMultiply (mixBL.data(), vl.data(), bloom, nS);
+            juce::FloatVectorOperations::addWithMultiply (mixBR.data(), vr.data(), bloom, nS);
         }
-        // back to the host's rate
+        // back to the host's rate (sala's buses with the rest)
         const int m = stretchLen;
-        if (os == 1) { std::copy (mixL.begin(), mixL.begin() + m, L + pos); std::copy (mixR.begin(), mixR.begin() + m, R + pos); }
+        const int nCh = salaAny ? 6 : 2;
+        float* outs[6] = { L + pos, R + pos, nullptr, nullptr, nullptr, nullptr };
+        const std::vector<float>* ins[6] = { &mixL, &mixR, &mixFL, &mixFR, &mixBL, &mixBR };
+        if (salaAny)
+        {
+            auto& h = *in->sala;
+            outs[2] = h.fL.data() + pos; outs[3] = h.fR.data() + pos; outs[4] = h.bL.data() + pos; outs[5] = h.bR.data() + pos;
+        }
+        if (os == 1) { for (int c = 0; c < nCh; ++c) std::copy (ins[c]->begin(), ins[c]->begin() + m, outs[c]); }
         else
         {
             for (int s = 0; s < m; ++s)
@@ -469,17 +558,14 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
                 for (int k = 0; k < 2; ++k)
                 {
                     hbPos = (hbPos + 1) & 63;
-                    hbHist[0][(size_t) hbPos] = mixL[(size_t) (s * 2 + k)];
-                    hbHist[1][(size_t) hbPos] = mixR[(size_t) (s * 2 + k)];
+                    for (int c = 0; c < nCh; ++c) hbHist[(size_t) c][(size_t) hbPos] = (*ins[c])[(size_t) (s * 2 + k)];
                 }
-                float yl = 0.f, yr = 0.f;
-                for (int t = 0; t < kHB; ++t)
+                for (int c = 0; c < nCh; ++c)
                 {
-                    const int idx = (hbPos - t) & 63;
-                    yl += hbTaps[(size_t) t] * hbHist[0][(size_t) idx];
-                    yr += hbTaps[(size_t) t] * hbHist[1][(size_t) idx];
+                    float y = 0.f;
+                    for (int t = 0; t < kHB; ++t) y += hbTaps[(size_t) t] * hbHist[(size_t) c][(size_t) ((hbPos - t) & 63)];
+                    outs[c][s] = y;
                 }
-                L[pos + s] = yl; R[pos + s] = yr;
             }
         }
         // no DC (fold and ring can leave some)

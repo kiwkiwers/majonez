@@ -185,7 +185,7 @@ LaneEditor::LaneEditor (UiHost& h, bool w) : host (h), wide (w)
             auto& pr = host.proc();
             m.addSectionHeader ("which control the lane draws");
             // in the order of the panels: motion, timbre, pitch, mix, filter
-            const int order[] = { NT::Tune, NT::Detune, NT::Doppler, NT::Spread, NT::Fine, NT::Level, NT::Pan, NT::Pos, NT::Fm, NT::Ratio,
+            const int order[] = { NT::Tune, NT::Detune, NT::Doppler, NT::Spread, NT::SpreadDn, NT::Fine, NT::Level, NT::Pan, NT::Pos, NT::Fm, NT::Ratio,
                                   NT::Net, NT::Fold, NT::Cut, NT::Res, NT::Noise, NT::Speed, NT::Chaos };
             for (int t : order)
             {
@@ -233,6 +233,9 @@ LaneEditor::LaneEditor (UiHost& h, bool w) : host (h), wide (w)
     tool ("reset", "reset: back to flat (every node the knob's own value, all of the modulation)", [this] {
         apply ([this] (int, int, float& v) { v = layer == 1 ? 1.f : 0.f; });
     });
+    sizeP.reset (new Pill (h, "bigger", [this] { if (onSize) onSize(); }));
+    sizeP->setHelp ("a bigger lane, in the keyboard's row, for setting each node exactly (smaller: back)");
+    addAndMakeVisible (*sizeP);
 }
 
 void LaneEditor::setTarget (int t)
@@ -257,12 +260,14 @@ void LaneEditor::resized()
         offsetP->setFontSize (10.f); depthP->setFontSize (10.f);
         offsetP->setBounds (x, 0, offsetP->idealWidth(), hh); x += offsetP->idealWidth() + 3;
         depthP->setBounds (x, 0, depthP->idealWidth(), hh);
-        int tw = chordMenu->idealWidth() + 3;
+        sizeP->setFontSize (10.f);
+        int tw = chordMenu->idealWidth() + 3 + sizeP->idealWidth() + 8;
         for (auto* t : tools) { t->setFontSize (10.f); tw += t->idealWidth() + 3; }
         int tx = getWidth() - tw;
         chordMenu->setFontSize (10.f);
         chordMenu->setBounds (tx, 0, chordMenu->idealWidth(), hh); tx += chordMenu->idealWidth() + 3;
         for (auto* t : tools) { t->setBounds (tx, 0, t->idealWidth(), hh); tx += t->idealWidth() + 3; }
+        sizeP->setBounds (getWidth() - sizeP->idealWidth(), 0, sizeP->idealWidth(), hh);
         plot = juce::Rectangle<float> (0.f, 24.f, (float) getWidth(), (float) getHeight() - 24.f);
         chordMenu->setVisible (isTune() && layer == 0);
         return;
@@ -274,13 +279,14 @@ void LaneEditor::resized()
     offsetP->setBounds (x, top, offsetP->idealWidth(), 22); x += offsetP->idealWidth() + 3;
     depthP->setBounds (x, top, depthP->idealWidth(), 22); x += depthP->idealWidth() + 10;
     // the tools: on the same row when there is room, else along the bottom
-    int tw = chordMenu->idealWidth() + 3;
+    int tw = chordMenu->idealWidth() + 3 + sizeP->idealWidth() + 10;
     for (auto* t : tools) tw += t->idealWidth() + 3;
     const bool oneRow = x + tw < getWidth() - 4;
     int tx = oneRow ? getWidth() - tw : 0;
     const int ty = oneRow ? top : getHeight() - 22;
     chordMenu->setBounds (tx, ty, chordMenu->idealWidth(), 22); tx += chordMenu->idealWidth() + 3;
     for (auto* t : tools) { t->setBounds (tx, ty, t->idealWidth(), 22); tx += t->idealWidth() + 3; }
+    sizeP->setBounds (getWidth() - sizeP->idealWidth(), ty, sizeP->idealWidth(), 22);
     plot = juce::Rectangle<float> (0.f, 30.f, (float) getWidth(), (float) getHeight() - 30.f - (oneRow ? 0.f : 28.f));
     chordMenu->setVisible (isTune() && layer == 0);
 }
@@ -426,6 +432,7 @@ void LaneEditor::paintSlim (juce::Graphics& g)
         }
     }
     juce::ignoreUnused (t);
+    paintReadout (g);
 }
 
 void LaneEditor::paint (juce::Graphics& g)
@@ -491,7 +498,7 @@ void LaneEditor::paint (juce::Graphics& g)
     g.setFont (sans (10.f, 500)); g.setColour (hoverNode >= 0 ? Pl.text : Pl.lab);
     const juce::String info = hoverNode >= 0 ? readout (hoverNode)
                             : (layer == 1 ? juce::String ("depth: how much of the knob's links reach each node")
-                                          : juce::String (juce::CharPointer_UTF8 ("draw across the nodes \xc2\xb7 double-click resets one, or the lane's name all of them")));
+                                          : juce::String (juce::CharPointer_UTF8 ("draw across the nodes \xc2\xb7 shift-drag: one node, finely \xc2\xb7 double-click resets one, or the lane's name all of them")));
     const bool toolsOnTop = tools.getFirst() != nullptr && tools.getFirst()->getY() < 4;
     if (! toolsOnTop)
     {
@@ -503,13 +510,14 @@ void LaneEditor::paint (juce::Graphics& g)
         g.setColour (withA (hoverNode >= 0 ? Pl.text : Pl.lab, 0.9f));
         g.drawText (info, plot.reduced (8.f, 4.f).withHeight (14.f), juce::Justification::topRight, true);
     }
+    paintReadout (g);
 }
 
 void LaneEditor::mouseMove (const juce::MouseEvent& e)
 {
     const int i = plot.contains (e.position) ? nodeAt (e.position.x) : -1;
     if (i != hoverNode) { hoverNode = i; repaint(); }
-    if (i >= 0) host.showHelp (juce::String ("node lane, ") + targetLabel (tgt) + (layer == 1 ? " depth" : "") + ": " + readout (i) + ". drag to draw (shift: in-between values); double-click resets it");
+    if (i >= 0) host.showHelp (juce::String ("node lane, ") + targetLabel (tgt) + (layer == 1 ? " depth" : "") + ": " + readout (i) + ". drag to draw; shift-drag sets just this node, finely; double-click resets it");
     else if (e.position.y < plot.getY() && e.position.x < (slim ? 32.f : 120.f)) host.showHelp ("the node lane: double-click here to make it flat again");
 }
 
@@ -526,22 +534,61 @@ void LaneEditor::mouseDown (const juce::MouseEvent& e)
         changed();
         return;
     }
+    if (e.mods.isShiftDown())
+    {
+        // fine: this node only, five times slower, between the steps
+        fine = true; fineNode = i; fineY0 = e.position.y; fineYv = nodeShownY (i); hoverNode = i;
+        host.showHelp (readout (i));
+        repaint();
+        return;
+    }
     drawing = true;
     last = e.position;
-    setNode (i, vOf (e.position.y), ! e.mods.isShiftDown());
+    setNode (i, vOf (e.position.y), true);
+    host.showHelp (readout (i));
     changed();
+}
+
+float LaneEditor::nodeShownY (int i) const
+{
+    const auto& ln = host.proc().lanes[(size_t) tgt];
+    return yOf (layer == 1 ? ln.depth[(size_t) i] : clamp01 (host.proc().norm (param()) + ln.offset[(size_t) i]));
+}
+
+void LaneEditor::paintReadout (juce::Graphics& g)
+{
+    // while you set a node: its value over its bar
+    if (! (drawing || fine) || hoverNode < 0) return;
+    const auto t = readout (hoverNode).fromFirstOccurrenceOf (": ", false, false);
+    g.setFont (mono (10.f, 500));
+    const float w = juce::GlyphArrangement::getStringWidth (mono (10.f, 500), t) + 10.f;
+    const float x = juce::jlimit (plot.getX(), plot.getRight() - w, nodeX (hoverNode) - w * 0.5f);
+    const float y = juce::jlimit (plot.getY(), plot.getBottom() - 16.f, nodeShownY (hoverNode) - 22.f);
+    const juce::Rectangle<float> r (x, y, w, 15.f);
+    g.setColour (withA (C::win, 0.92f)); g.fillRoundedRectangle (r, 4.f);
+    g.setColour (withA (fine ? C::cream : C::gold, 0.8f)); g.drawRoundedRectangle (r, 4.f, 1.f);
+    g.setColour (C::cream); g.drawText (t, r, juce::Justification::centred, false);
 }
 
 void LaneEditor::mouseDrag (const juce::MouseEvent& e)
 {
+    if (fine)
+    {
+        setNode (fineNode, vOf (fineYv + (e.position.y - fineY0) * 0.2f), false);
+        hoverNode = fineNode;
+        host.showHelp (readout (fineNode));
+        changed();
+        return;
+    }
     if (! drawing) return;
     auto p = e.position;
     p.x = juce::jlimit (plot.getX(), plot.getRight() - 1.f, p.x);
-    drawTo (p, ! e.mods.isShiftDown());
+    drawTo (p, true);
     hoverNode = nodeAt (p.x);
+    host.showHelp (readout (hoverNode));
 }
 
-void LaneEditor::mouseUp (const juce::MouseEvent&) { drawing = false; }
+void LaneEditor::mouseUp (const juce::MouseEvent&) { drawing = false; fine = false; repaint(); }
 
 void LaneEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {

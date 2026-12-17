@@ -13,8 +13,8 @@ float c01 (double x) { return (float) juce::jlimit (0.0, 1.0, x); }
 FramesView::FramesView (UiHost& h)
     : Canvas (h, "the wavetable: its frames from first (front) to last (back). the bright one is the position you set; each dot under it is a node, where it reads")
 {
-    load = std::make_unique<Pill> (h, juce::String (juce::CharPointer_UTF8 ("load\xe2\x80\xa6")), [this] { if (onLoad) onLoad(); });
-    load->setHelp ("load a wavetable of your own: a Serum table, a single cycle, or any sound (majonez finds its cycles). or drop the file anywhere on the window. it is kept with the sound");
+    load = std::make_unique<Pill> (h, juce::String (juce::CharPointer_UTF8 ("tables\xe2\x80\xa6")), [this] { if (onLoad) onLoad(); });
+    load->setHelp ("the tables: majonez's own and your library (Documents/majonez/Tables), by what they sound like, with a picture of each. or drop a file anywhere on the window");
     load->setFontSize (10.f);
     addAndMakeVisible (*load);
 }
@@ -226,13 +226,13 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
     trigger = std::make_unique<TriggerView> (h, field);
     struct Def { int id; std::vector<int> params; Canvas* viz; const char* glyph; };
     const Def defs[] = {
-        { SVoices, { P::Nodes, P::Spread, P::Snap, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
+        { SVoices, { P::Nodes, P::Snap, P::Spread, P::SpreadDn, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
         { STimbre, { P::Table, P::Position, P::Fm, P::Ratio, P::Net, P::NetMode, P::Fold, P::Anchor }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
         { SFilter, { P::FMode, P::FModel, P::Cutoff, P::Res, P::KeyTrack, P::Noise, P::FQuant }, filter.get(), "M2 6H30Q38 6 42 3Q46 12 54 14" },
         { SEnvelope, { P::Att, P::Dec, P::Sus, P::Rel, P::VelSens, P::Level }, amp.get(), "M2 14L8 2L18 8H40L54 14" },
         { SField, { P::ObsX, P::ObsY, P::Reach, P::Focus, P::Shape, P::Scale, P::Spin, P::Warp, P::SeedLock }, reach.get(), "" },
         { SMotion, { P::Speed, P::Chaos, P::Impact, P::Path, P::Orbit, P::Scatter, P::Gravity, P::Repel, P::Strobe }, motion.get(), "M4 8C12 -2 20 18 28 8S44 -2 52 8" },
-        { STrigger, { P::Trig, P::Ring, P::TrigSync }, trigger.get(), "M4 14V8M11 14V12M18 14V4M25 14V12M32 14V8M39 14V12M46 14V4M53 14V12" } };
+        { STrigger, { P::Trig, P::Ring, P::TrigSync, P::RytmOn, P::RytmDiv, P::RytmTuning, P::RytmFold, P::RytmLen, P::RytmDepth }, trigger.get(), "M4 14V8M11 14V12M18 14V4M25 14V12M32 14V8M39 14V12M46 14V4M53 14V12" } };
     for (int k = 0; k < 7; ++k)
     {
         auto s = std::make_unique<Sec>();
@@ -251,11 +251,14 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
             kn->setBar (hue);
             if (p == P::Speed || p == P::Spin) kn->setHelp (synthParam (p).help + ". right-click to lock it to the song's tempo");
             if (p == P::Table) kn->onLoad = [this] { if (onLoadTable) onLoadTable(); };
+            if (p == P::SpreadDn) kn->setLabel ("down");          // it sits right beside "spread up"
             kn->onTouch = [this] (int prm) { if (onTouch) onTouch (prm); };
             s->holder.addAndMakeVisible (*kn);
             s->bars.push_back (std::move (kn));
         }
-        const int rows = ((int) s->params.size() + 1) / 2;
+        int cells = 0;
+        for (int p : s->params) if (p != P::Spread) ++cells;       // spread up and down share a cell
+        const int rows = (cells + 1) / 2;
         s->contentH = kViz + 6 + rows * Knob::kBarH + 4;
         addChildComponent (s->holder);
         secs[(size_t) k] = std::move (s);
@@ -294,10 +297,17 @@ void Sections::resized()
         s.holder.setVisible (hgt > 0);
         s.holder.setBounds (0, (int) y, W, std::max (0, hgt));
         s.viz->setBounds (0, 0, W, kViz);
+        // spread up and down share one cell, half each
+        int cell = 0;
         for (size_t j = 0; j < s.bars.size(); ++j)
         {
-            const int col = (int) j % 2, row = (int) j / 2;
-            s.bars[j]->setBounds (col * (colW + 8), kViz + 6 + row * Knob::kBarH, colW, Knob::kBarH);
+            const int col = cell % 2, row = cell / 2;
+            const int x = col * (colW + 8), yy = kViz + 6 + row * Knob::kBarH;
+            const int p = s.params[j];
+            if (p == P::Spread) { s.bars[j]->setBounds (x, yy, (colW - 4) / 2, Knob::kBarH); continue; }
+            if (p == P::SpreadDn) { s.bars[j]->setBounds (x + (colW + 4) / 2, yy, colW - (colW + 4) / 2, Knob::kBarH); ++cell; continue; }
+            s.bars[j]->setBounds (x, yy, colW, Knob::kBarH);
+            ++cell;
         }
         y += shownH[(size_t) k];
     }
@@ -363,7 +373,13 @@ juce::String Sections::mainValue (int k) const
         case SEnvelope: return fmt (P::Att) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::Rel);
         case SField: return "reach " + fmt (P::Reach);
         case SMotion: return "speed " + (pr.value (P::SpeedSync) > 0.5f ? syncNames()[(int) pr.value (P::SpeedSync) - 1] : fmt (P::Speed));
-        case STrigger: return pr.value (P::Trig) > 0.5f ? "on" + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::TrigSync) : juce::String ("off");
+        case STrigger:
+        {
+            juce::StringArray on;
+            if (pr.value (P::Trig) > 0.5f) on.add ("trigger " + fmt (P::TrigSync));
+            if (pr.value (P::RytmOn) > 0.5f) on.add ("rytmikon " + fmt (P::RytmDiv));
+            return on.isEmpty() ? juce::String ("off") : on.joinIntoString (juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")));
+        }
         default: return {};
     }
 }
@@ -419,7 +435,7 @@ void Sections::mouseMove (const juce::MouseEvent& e)
             static const char* what[] = { "how many nodes, and how each is tuned", "the wavetable, fm, the network and the fold",
                                           "the filter on every node: its mode, character and steps", "how each note starts and ends",
                                           "the Observer and the Boundary", "how the nodes move, and the forces on them",
-                                          "nodes sound as they cross the ring, in time with the song if you like" };
+                                          "the trigger (nodes sound as they cross the ring) and rytmikon (each note pulses, the chord's ratios as rhythm)" };
             host.showHelpIn (sectionName (id) + ": " + what[id] + ". every control of the " + sectionName (id) + " wears this colour, wherever you meet it", sectionHue (id));
         }
         repaint();

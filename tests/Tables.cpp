@@ -155,10 +155,11 @@ bool wavetableTests()
         std::vector<float> x (8 * 2048);
         for (int f = 0; f < 8; ++f) for (int i = 0; i < 2048; ++i) x[(size_t) (f * 2048 + i)] = (float) std::sin (2.0 * juce::MathConstants<double>::pi * (f + 1) * i / 2048.0);
         auto t = WaveTable::fromAudio ("eight", x.data(), (int) x.size());
-        expect (t != nullptr && t->frames() == 8 && harm (t->frame (4, 0), 2048, 5) > 0.95, "2048-sample frames: 8 frames, the fifth is harmonic 5");
+        // (a few key frames get the frames in between morphed: 64, each key frame where it was, 9 apart)
+        expect (t != nullptr && t->frames() == 64 && harm (t->frame (36, 0), 2048, 5) > 0.95, "2048-sample frames: 8 key frames morphed into 64, the fifth still harmonic 5");
         // Serum frames of another length
         auto s = WaveTable::fromAudio ("serum", x.data(), (int) x.size(), 1024);
-        expect (s != nullptr && s->frames() == 16, "frames of 1024 (a Serum table says so): 16 frames");
+        expect (s != nullptr && s->frames() == 64, "frames of 1024 (a Serum table says so): 16 key frames, morphed into 64");
         // one cycle
         std::vector<float> one (600);
         for (int i = 0; i < 600; ++i) one[(size_t) i] = (float) (i / 300.0 - 1.0);
@@ -238,11 +239,12 @@ bool wavetableTests()
         for (int f = 0; f < 8; ++f) for (int i = 0; i < 256; ++i) frames[(size_t) (f * 256 + i)] = (float) std::sin (2.0 * juce::MathConstants<double>::pi * i / 256.0) * (i < 128 ? 1.f : 0.2f + 0.1f * (float) f);
         auto sf = writeWav ("majonez-test-serum.wav", frames, 256);
         const bool sl = p->loadTable (sf, err);
-        expect (sl && p->tableNow().frames() == 8, "a Serum table (frames of 256): 8 frames" + (sl ? juce::String() : " (" + err + ")"));
+        expect (sl && p->tableNow().frames() == 64, "a Serum table (frames of 256): 8 key frames, morphed into 64" + (sl ? juce::String() : " (" + err + ")"));
         sf.deleteFile();
         auto bad = writeWav ("majonez-test-bad.wav", {});
         bad.replaceWithText ("not a sound");
-        expect (! p->loadTable (bad, err) && err.isNotEmpty() && p->tableNow().frames() == 8, "a file that is no sound changes nothing (\"" + err + "\")");
+        const bool badLoaded = p->loadTable (bad, err);
+        expect (! badLoaded && err.isNotEmpty() && p->tableNow().frames() == 64, "a file that is no sound changes nothing (\"" + err + "\")");
         bad.deleteFile();
     }
     // ---- every table plays, at both ends and the middle

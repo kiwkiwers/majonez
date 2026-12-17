@@ -10,6 +10,7 @@
 #include "ui/FxViews.h"
 #include "ui/NodeViews.h"
 #include "ui/Sections.h"
+#include "ui/TableBrowser.h"
 #include "UserSettings.h"
 
 namespace mz
@@ -103,7 +104,20 @@ private:
     // the sound
     juce::Component soundPage, fxPageComp;
     std::unique_ptr<ui::FieldView> field;
-    std::unique_ptr<ui::LaneEditor> lane;
+    std::unique_ptr<ui::TableBrowser> tableBrowser;
+public:
+    void openTableBrowser();
+    void closeTableBrowser();
+    ui::TableBrowser* tableBrowserForTests() noexcept { return tableBrowser.get(); }
+private:
+    std::unique_ptr<ui::LaneEditor> lane, bigLane;     // the slim lane under the field; the bigger one in the keyboard's row
+    bool bigLaneOpen = false;
+public:
+    void setBigLane (bool open);
+    bool bigLaneOpenForTests() const noexcept { return bigLaneOpen; }
+    ui::LaneEditor* bigLaneForTests() noexcept { return bigLane.get(); }
+private:
+    void placeBigLane();
     std::unique_ptr<ui::Sections> sections;
     std::unique_ptr<ui::ModStrip> modStrip;
     std::unique_ptr<ui::ModEditor> modEditor;
@@ -136,6 +150,10 @@ private:
     void closePopovers();
     void openPresets();
     void openSettings();
+public:
+    void openLegato();
+    void closePopoversForTests() { closePopovers(); }
+private:
     void openAdd (int chain, juce::Rectangle<int> anchor, int replaceSlot = -1);
     void loadTableFile();
     void tableLoaded (const juce::File& f);

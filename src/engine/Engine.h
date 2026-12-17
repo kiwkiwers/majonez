@@ -3,6 +3,7 @@
 #include "Synth.h"
 #include "Rack.h"
 #include "Rain.h"
+#include "Sala.h"
 
 namespace mz
 {
@@ -28,6 +29,7 @@ public:
     Workers workers;                                                // declared before the synth, which uses them
     Synth synth;
     RainHub rain;
+    SalaHub sala;
     Rack rack;
     double sampleRate() const noexcept { return sr; }
     int maxBlockSize() const noexcept { return maxBlock; }

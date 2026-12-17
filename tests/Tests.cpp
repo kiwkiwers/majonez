@@ -21,6 +21,7 @@ bool newFeatures();
 bool wavetableTests();
 bool envelopeTests();
 bool fixTests();
+bool batch3Tests();
 
 namespace
 {
@@ -119,6 +120,7 @@ int main (int argc, char** argv)
         if (only == "tables") return wavetableTests() ? 0 : 1;
         if (only == "envelope") return envelopeTests() ? 0 : 1;
         if (only == "fixes") return fixTests() ? 0 : 1;
+        if (only == "batch3") return batch3Tests() ? 0 : 1;
         if (only.startsWith ("shots")) goto window;
         if (only.startsWith ("swarm"))
         {
@@ -261,6 +263,7 @@ int main (int argc, char** argv)
     if (! newFeatures()) ++fails;
     if (! wavetableTests()) ++fails;
     if (! fixTests()) ++fails;
+    if (! batch3Tests()) ++fails;
     // ---- rough handling: two threads at once, random settings, every sample rate, one core and many
     {
         const bool longRun = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_LONG", {}).isNotEmpty();
@@ -424,6 +427,61 @@ window:
                 e->selectSource (-1);
                 e->setKeyboardForTests (true);
                 drive (0.3, {});
+            }
+            // the bigger lane (tune, a chord drawn), and steps on the tune and ratio bars
+            {
+                p.loadPreset (1);
+                for (int i = 0; i < kMaxNodes; ++i) p.lanes[(size_t) NT::Tune].offset[(size_t) i] = (float) ((i % 4) * 4 - 4) / 48.f;
+                p.setValue (P::TuneSteps, 1.f); p.setValue (P::RatioSteps, 1.f); p.setValue (P::Ratio, 2.3f);
+                p.linksChanged();
+                e->setBigLane (true);
+                drive (0.6, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0); });
+                shot (*e, out.getChildFile ("25 bigger lane.png"));
+                check (e->bigLaneOpenForTests() && e->bigLaneForTests()->isVisible(), "the bigger lane opens in the keyboard's row");
+                e->selectSource (Src::Lfo1);
+                check (! e->bigLaneOpenForTests(), "opening a source puts the bigger lane away");
+                e->selectSource (-1);
+                e->setBigLane (true);
+                e->setKeyboardForTests (false);
+                drive (0.3, {});
+                shot (*e, out.getChildFile ("26 bigger lane, keyboard hidden.png"));
+                e->setBigLane (false);
+                e->setKeyboardForTests (true);
+                p.setValue (P::TuneSteps, 0.f); p.setValue (P::RatioSteps, 0.f);
+                drive (0.3, {});
+            }
+            // the table browser (on the Echo Sound Works tables when they are here, else a few made up), poly legato, sala
+            {
+                juce::SharedResourcePointer<UserSettings> st;
+                const juce::File esw ("/home/claude/esw");
+                st->setLibraryFolder (esw.isDirectory() ? esw.getFullPathName() : juce::String());
+                e->openTableBrowser();
+                if (auto* b = e->tableBrowserForTests())
+                {
+                    b->selectCategoryForTests ("voices & choirs");
+                    if (b->rowCountForTests() > 2) b->chooseRowForTests (2);
+                    b->picturesNowForTests();
+                }
+                drive (1.2, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                shot (*e, out.getChildFile ("27 tables.png"));
+                if (auto* b = e->tableBrowserForTests()) { b->searchForTests ("saw"); b->picturesNowForTests(); }
+                drive (0.8, {});
+                shot (*e, out.getChildFile ("28 tables, a search.png"));
+                e->closeTableBrowser();
+                st->setLibraryFolder ({});
+                e->openLegato();
+                drive (0.3, {});
+                shot (*e, out.getChildFile ("29 poly legato.png"));
+                e->closePopoversForTests();
+                for (int s = 0; s < kNumSlots; ++s) p.clearSlot (s);
+                p.setSlotType (0, chimera::FXSala);
+                p.applyFXPreset (0, chimera::factoryFXPresets (chimera::FXSala).front());
+                e->showPageForTests (true, 0);
+                drive (0.4, {});
+                shot (*e, out.getChildFile ("30 sala.png"));
+                e->showPageForTests (false, 0);
+                p.clearSlot (0);
+                drive (0.2, {});
             }
             check (true, "window drawn (see the PNG files)");
         }

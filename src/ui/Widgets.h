@@ -51,6 +51,9 @@ public:
     int cellHeight() const noexcept { return (int) sz + (showText ? 30 : 0); }
     void setShowText (bool b) { showText = b; }
     void setLabel (const juce::String& s) { label = s; repaint(); }
+    int stepsParam() const noexcept;           // the steps switch of this control (-1: none)
+    bool stepsOn() const noexcept;
+    float stepNorm (float n) const noexcept;
     void setAccent (juce::Colour c) { accent = c; hasAccent = true; repaint(); }
     // the calm look: a value bar in its section's colour (label and value above, the sources' bands on it, a
     // tick per node under it). Every way of using a knob still works; drag sideways (or up and down)

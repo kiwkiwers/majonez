@@ -34,4 +34,11 @@ int UserSettings::colourBy() const { return props != nullptr ? juce::jlimit (0, 
 void UserSettings::setColourBy (int m) { if (props != nullptr) { props->setValue ("colourBy", juce::jlimit (0, 2, m)); changed(); } }
 juce::String UserSettings::tableFolder() const { return props != nullptr ? props->getValue ("tableFolder", {}) : juce::String(); }
 void UserSettings::setTableFolder (const juce::String& f) { if (props != nullptr) { props->setValue ("tableFolder", f); changed(); } }
+juce::String UserSettings::libraryFolder() const { return props != nullptr ? props->getValue ("libraryFolder", {}) : juce::String(); }
+void UserSettings::setLibraryFolder (const juce::String& f) { if (props != nullptr) { props->setValue ("libraryFolder", f); changed(); } }
+juce::StringArray UserSettings::tableFavourites() const
+{
+    return props != nullptr ? juce::StringArray::fromTokens (props->getValue ("tableFavourites", {}), "|", "") : juce::StringArray();
+}
+void UserSettings::setTableFavourites (const juce::StringArray& ids) { if (props != nullptr) { props->setValue ("tableFavourites", ids.joinIntoString ("|")); changed(); } }
 } // namespace mz

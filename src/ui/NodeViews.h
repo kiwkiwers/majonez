@@ -83,9 +83,18 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
     int hoverNode = -1;                      // the field rings this node
     // the slim lane under the field: one line of controls, the bars in their nodes' colours
-    void setSlim (bool b) { slim = b; resized(); repaint(); }
+    void setSlim (bool b) { slim = b; sizeP->setText (slim ? "bigger" : "smaller"); resized(); repaint(); }
+    std::function<void()> onSize;            // the bigger / smaller button
+    int layerNow() const noexcept { return layer; }
+    void setLayer (int l) { layer = juce::jlimit (0, 1, l); changed(); }
 private:
     bool slim = false;
+    std::unique_ptr<Pill> sizeP;
+    bool fine = false;                       // shift-drag: one node, slowly
+    int fineNode = -1;
+    float fineY0 = 0.f, fineYv = 0.f;
+    float nodeShownY (int i) const;
+    void paintReadout (juce::Graphics&);
     void paintSlim (juce::Graphics&);
     UiHost& host;
     bool wide;

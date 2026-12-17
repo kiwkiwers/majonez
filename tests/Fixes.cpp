@@ -17,7 +17,7 @@ void expect (bool ok, const juce::String& what)
 }
 const int kOffered[] = { chimera::FXRain, chimera::FXAmbient, chimera::FXSpring, chimera::FXTape, chimera::FXChorus, chimera::FXStereo, chimera::FXIR,
                          chimera::FXComp, chimera::FXDrive, chimera::FXDelay, chimera::FXSwamp, chimera::FXOver, chimera::FXJurand, chimera::FXGon,
-                         chimera::FXKorale, chimera::FXEq, chimera::FXLoFi, chimera::FXRing, chimera::FXGlitch, chimera::FXWymiar };
+                         chimera::FXKorale, chimera::FXEq, chimera::FXLoFi, chimera::FXRing, chimera::FXGlitch, chimera::FXWymiar, chimera::FXSala };
 std::unique_ptr<MajonezProcessor> fresh()
 {
     auto p = std::make_unique<MajonezProcessor>();
@@ -208,7 +208,7 @@ bool fixTests()
         expect (r.second && e2max > 0.3f && fieldMax > 0.f && std::abs (velNow - 100.f / 127.f) < 0.02f && g[Src::Env2] < 1e-3f,
                 juce::String::formatted ("on an effect: env 2 the most open note's (%.2f, then 0 when it ends), the field the swarm's (%.2f), velocity the newest note's", e2max, fieldMax));
         // hits, with the trigger on
-        p->setValue (P::Trig, 1.f);
+        p->setValue (P::Trig, 1.f); p->setValue (P::Nodes, 32.f);       // (the plain init has one node: a swarm to hit)
         float hits = 0.f;
         play (*p, 1.5, 60, [&] (int) { hits = std::max (hits, p->engine.synth.globalSources()[Src::Hit]); });
         expect (hits > 0.05f, juce::String::formatted ("hit on an effect: how much hitting there is (up to %.2f)", hits));

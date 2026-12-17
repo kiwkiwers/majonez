@@ -1,13 +1,20 @@
 #include "Rack.h"
 #include "Rain.h"
+#include "Sala.h"
 #include "../fx/FXTypes.h"
 
 namespace mz
 {
 using chimera::FXUnit;
 
-std::unique_ptr<FXUnit> Rack::make (int type, RainHub* h)
+std::unique_ptr<FXUnit> Rack::make (int type, RainHub* h, SalaHub* sh)
 {
+    if (type == chimera::FXSala)
+    {
+        auto u = std::make_unique<SalaFX> (sh);
+        u->type = type;
+        return u;
+    }
     if (type == chimera::FXRain)
     {
         auto u = std::make_unique<RainFX> (h);
@@ -46,7 +53,7 @@ void Rack::sync (const int* types, double sr, int maxBlock)
     {
         const int type = juce::jlimit (0, chimera::NumFXTypes - 1, types[s]);
         if (type == shadowType[(size_t) s]) continue;
-        auto u = make (type, hub);
+        auto u = make (type, hub, salaHub);
         if (u) u->prepareFor (sr, juce::jmin (2048, juce::jmax (64, maxBlock)));
         Cmd c; c.kind = 0; c.slot = s; c.unit = u.get(); c.type = type;
         if (! push (c)) break;
@@ -71,7 +78,7 @@ void Rack::rebuild (const int* types, double sr, int maxBlock)
     {
         delete active[(size_t) s];
         const int type = juce::jlimit (0, chimera::NumFXTypes - 1, types[s]);
-        auto u = make (type, hub);
+        auto u = make (type, hub, salaHub);
         if (u) u->prepareFor (sr, juce::jmin (2048, juce::jmax (64, maxBlock)));
         active[(size_t) s] = u.release();
         activeType[(size_t) s] = type;

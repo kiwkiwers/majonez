@@ -18,6 +18,7 @@ enum FXType { FXEmpty = 0, FXDrive, FXChorus, FXPhaser, FXEq, FXComp, FXDelay, F
               FXLoFi,                         // 2.11, classic
               FXGlitch, FXDistance,           // 2.12, classic (after Airwindows GlitchShifter and Distance3)
               FXRain,                         // majonez: drops of your notes (after deszcz)
+              FXSala,                         // majonez: the room the swarm flies through
               NumFXTypes };
 enum FXCategory { FXCatClassic = 0, FXCatGear, NumFXCategories };
 
