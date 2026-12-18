@@ -24,6 +24,7 @@ struct SynthIn
     uint32_t intervals = kHarmonicIntervals;   // snap = intervals: which
     uint16_t customScale = kMajorMask;          // scale = custom: which notes
     const RhythmLanes* rhythm = nullptr;        // the rhythm lanes
+    const ObsPath* obsPath = nullptr;           // the Observer's own path
     std::array<float*, 4> place {};             // sends by place: send A, B (left, right) as the voices make them (n samples; nullptr: off)
 };
 
@@ -110,6 +111,7 @@ private:
     // the Observer's own movement: where it is (on top of the knobs), how it heads, whom it hunts
     float obsPh = 0.f, obsDX = 0.f, obsDY = 0.f, obsVX = 0.f, obsVY = 0.f, obsHead = -kPi * 0.5f;
     int huntVoice = -1, huntNode = -1;
+    long long seeAt = std::numeric_limits<long long>::min();   // sees: the step the Observer last took in
     long long huntRound = std::numeric_limits<long long>::min();
     float huntSince = 0.f;
     juce::Random obsDice { 11 };

@@ -20,7 +20,7 @@ FramesView::FramesView (UiHost& h)
 }
 
 TriggerView::TriggerView (UiHost& h, FieldView& f)
-    : Canvas (h, "the hits: every dot is a node being hit (by the ring, the walls or the lanes), in its colour. newest on the right"), field (f)
+    : Canvas (h, "the hits: every dot is a node being hit (by the walls or the lanes), in its colour. newest on the right"), field (f)
 {
     lanes = std::make_unique<Pill> (h, juce::String (juce::CharPointer_UTF8 ("lanes\xe2\x80\xa6")), [this] { if (onLanes) onLanes(); });
     lanes->setHelp ("the rhythm lanes: four rows of steps that hit bands of the swarm in time with the song (hits: lanes)");
@@ -31,6 +31,87 @@ TriggerView::TriggerView (UiHost& h, FieldView& f)
 void TriggerView::resized()
 {
     lanes->setBounds (getWidth() - lanes->idealWidth() - 2, getHeight() - 20, lanes->idealWidth(), 18);
+}
+
+// ---------------------------------------------------------------- play
+PlayView::PlayView (UiHost& h)
+    : Canvas (h, "how notes play: the lines are notes in time, left to right. poly stacks them; mono and legato keep one; glide slides between")
+{
+    legato = std::make_unique<Pill> (h, juce::String (juce::CharPointer_UTF8 ("legato\xe2\x80\xa6")), [this] { if (onLegato) onLegato(); });
+    legato->setHelp ("poly legato: its 24 presets and its finer controls (the bend, the fades, the range)");
+    legato->setFontSize (10.f);
+    addChildComponent (*legato);
+}
+void PlayView::resized() { legato->setBounds (getWidth() - legato->idealWidth() - 2, getHeight() - 20, legato->idealWidth(), 18); }
+void PlayView::tick()
+{
+    legato->setVisible ((int) host.proc().value (P::Mode) == 3);
+    repaint();
+}
+void PlayView::paint (juce::Graphics& g)
+{
+    auto& pr = host.proc();
+    const int mode = (int) pr.value (P::Mode);
+    const float w = (float) getWidth(), h = (float) getHeight();
+    const float glide = juce::jlimit (0.f, 1.f, pr.norm (P::Glide));
+    const bool finger = pr.value (P::GlideFinger) > 0.5f;
+    // three notes, one after another, the second over the first (overlapping) and the third after a gap
+    const float x0 = 6.f, x1 = w * 0.62f, top = 8.f, bot = h - 8.f;
+    struct N { float a, b, y; };
+    const N notes[] = { { 0.f, 0.42f, 0.75f }, { 0.3f, 0.7f, 0.3f }, { 0.78f, 1.f, 0.55f } };
+    auto X = [&] (float u) { return x0 + u * (x1 - x0); };
+    auto Y = [&] (float v) { return top + v * (bot - top); };
+    const float slide = 0.02f + glide * 0.2f;
+    g.setFont (sans (9.5f, 400));
+    if (mode == 0 || mode == 3)
+    {
+        // poly: each note its own line; poly legato: the new note takes over the nearest one (slides from it)
+        for (int k = 0; k < 3; ++k)
+        {
+            const auto& n = notes[k];
+            juce::Path p;
+            float start = n.a;
+            if (mode == 3 && k == 1)
+            {
+                p.startNewSubPath (X (n.a), Y (notes[0].y));
+                p.quadraticTo (X (n.a + slide * 0.5f), Y (n.y), X (n.a + slide), Y (n.y));
+                start = n.a + slide;
+            }
+            else p.startNewSubPath (X (start), Y (n.y));
+            p.lineTo (X (mode == 3 && k == 0 ? notes[1].a + 0.04f : n.b), Y (n.y));
+            g.setColour (withA (accent, 0.85f)); g.strokePath (p, juce::PathStrokeType (2.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+    }
+    else
+    {
+        // mono and legato: one line from note to note; the glide slides it (legato: only between notes that overlap
+        // when overlap only is on; mono: always when glide is up)
+        juce::Path p;
+        p.startNewSubPath (X (0.f), Y (notes[0].y));
+        for (int k = 1; k < 3; ++k)
+        {
+            const auto& n = notes[k];
+            const bool overlaps = notes[k - 1].b > n.a;
+            const bool slides = glide > 0.01f && (! finger || overlaps);
+            p.lineTo (X (n.a), Y (notes[k - 1].y));
+            if (! overlaps && k == 2) { p.startNewSubPath (X (n.a), Y (slides ? notes[k - 1].y : n.y)); }
+            if (slides) p.quadraticTo (X (n.a + slide * 0.5f), Y (n.y), X (n.a + slide), Y (n.y));
+            else p.lineTo (X (n.a), Y (n.y));
+        }
+        p.lineTo (X (1.f), Y (notes[2].y));
+        g.setColour (withA (accent, 0.85f)); g.strokePath (p, juce::PathStrokeType (2.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    // the voices: one dot each, lit for a note sounding (in its colour)
+    const auto& v = host.view();
+    const int nv = mode == 0 || mode == 3 ? (int) pr.value (P::Voices) : 1;
+    float x = x1 + 22.f, y = top + 4.f;
+    int k = 0;
+    for (const auto& vv : v.voices)
+        if (vv.note >= 0 && k < nv) { g.setColour (host.keyColour (vv.note)); g.fillEllipse (x + (float) (k % 8) * 12.f, y + (float) (k / 8) * 12.f, 7.f, 7.f); ++k; }
+    for (; k < nv; ++k) { g.setColour (withA (accent, 0.3f)); g.drawEllipse (x + (float) (k % 8) * 12.f, y + (float) (k / 8) * 12.f, 7.f, 7.f, 1.f); }
+    g.setColour (C::quiet);
+    g.drawText (juce::String (nv) + (nv == 1 ? " voice" : " voices") + (pr.value (P::SwarmMode) > 0.5f ? juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 one swarm")) : juce::String()),
+                juce::Rectangle<float> (x, y + 26.f, w - x, 12.f), juce::Justification::centredLeft, false);
 }
 
 void FramesView::resized()
@@ -204,7 +285,7 @@ void TriggerView::paint (juce::Graphics& g)
     if (! on)
     {
         g.setFont (sans (10.5f, 400)); g.setColour (C::quiet);
-        g.drawFittedText ("hits off: every node sounds all the time. ring, walls or lanes: a node sounds only when it is hit, so the swarm plays itself",
+        g.drawFittedText ("hits off: every node sounds all the time. walls or lanes: a node sounds only when it is hit, so the swarm plays itself",
                           juce::Rectangle<int> (8, 4, (int) W - 16, (int) H - 16), juce::Justification::centredLeft, 2);
         return;
     }
@@ -246,16 +327,20 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
     motion = std::make_unique<MotionView> (h, "the path the nodes take, at their speed. chaos shakes them; strobe holds them still between frames");
     trigger = std::make_unique<TriggerView> (h, field);
     trigger->onLanes = [this] { if (onLanes) onLanes(); };
+    play = std::make_unique<PlayView> (h);
+    play->onLegato = [this] { if (onLegato) onLegato(); };
     struct Def { int id; std::vector<int> params; Canvas* viz; const char* glyph; };
     const Def defs[] = {
         { SVoices, { P::Nodes, P::Snap, P::Spread, P::SpreadDn, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
         { STimbre, { P::Table, P::Position, P::Fm, P::Ratio, P::Net, P::NetMode, P::Fold, P::Anchor }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
         { SFilter, { P::FMode, P::FModel, P::Cutoff, P::Res, P::KeyTrack, P::Noise, P::FQuant }, filter.get(), "M2 6H30Q38 6 42 3Q46 12 54 14" },
-        { SEnvelope, { P::Att, P::Dec, P::Sus, P::Rel, P::VelSens, P::Level }, amp.get(), "M2 14L8 2L18 8H40L54 14" },
-        { SField, { P::ObsX, P::ObsY, P::Reach, P::Focus, P::ObsMove, P::ObsPace, P::Beam, P::BeamSweep, P::Shape, P::Scale, P::Spin }, reach.get(), "" },
+        { SEnvelope, { P::Att, P::Dec, P::Sus, P::Rel, P::NodeAtt, P::NodeRel, P::VelSens, P::Level }, amp.get(), "M2 14L8 2L18 8H40L54 14" },
+        { SField, { P::ObsX, P::ObsY, P::Reach, P::Focus, P::ObsMove, P::ObsPace, P::Beam, P::BeamSweep, P::Bound, P::Shape, P::Scale, P::Spin }, reach.get(), "" },
         { SMotion, { P::Speed, P::Chaos, P::Impact, P::Path, P::Orbit, P::Scatter, P::Gravity, P::Repel, P::Strobe }, motion.get(), "M4 8C12 -2 20 18 28 8S44 -2 52 8" },
-        { STrigger, { P::Trig, P::Ring, P::RytmOn, P::RytmDiv, P::RytmTuning, P::RytmFold, P::RytmLen, P::RytmDepth }, trigger.get(), "M4 14V8M11 14V12M18 14V4M25 14V12M32 14V8M39 14V12M46 14V4M53 14V12" } };
-    for (int k = 0; k < 7; ++k)
+        { STrigger, { P::Trig, P::Sees, P::RytmOn, P::RytmDiv, P::RytmTuning, P::RytmFold, P::RytmLen, P::RytmDepth }, trigger.get(), "M4 14V8M11 14V12M18 14V4M25 14V12M32 14V8M39 14V12M46 14V4M53 14V12" },
+        { SPlay, { P::Mode, P::Voices, P::Glide, P::GlideFinger, P::SwarmMode, P::SeedLock, P::LegStyle, P::LegTime, P::LegXfade, P::LegWindow }, play.get(),
+          "M4 12H16C24 12 26 4 34 4H52" } };
+    for (int k = 0; k < (int) secs.size(); ++k)
     {
         auto s = std::make_unique<Sec>();
         s->id = defs[k].id;
@@ -277,20 +362,44 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
             if (p == P::ObsX) kn->setLabel ("x");                  // x and y share a cell
             if (p == P::ObsY) kn->setLabel ("y");
             if (p == P::ObsPace) kn->setHelp (synthParam (p).help + ". in time (the top bar), a round takes a step of the song's grid");
+            if (p == P::GlideFinger) kn->setLabel ("overlap only");
+            if (p == P::Bound) kn->setLabel ("boundary");
             kn->onTouch = [this] (int prm) { if (onTouch) onTouch (prm); };
             s->holder.addAndMakeVisible (*kn);
             s->bars.push_back (std::move (kn));
         }
-        int cells = 0;
-        for (int p : s->params) if (! pairFirst (p)) ++cells;      // a pair shares a cell
-        const int rows = (cells + 1) / 2;
-        s->contentH = kViz + 6 + rows * Knob::kBarH + 4;
+        s->contentH = heightOf (*s);
         addChildComponent (s->holder);
         secs[(size_t) k] = std::move (s);
     }
     shownH.fill (0.f);
     shownH[(size_t) openK] = (float) secs[(size_t) openK]->contentH;
+    shownSig = shownNow();
     openAt = -9.0;
+}
+
+// a bar that does nothing in the present setting is not shown
+bool Sections::shown (int p) const
+{
+    auto& pr = host.proc();
+    const int mode = (int) pr.value (P::Mode);
+    if (p == P::Shape || p == P::Scale || p == P::Spin) return pr.value (P::Bound) > 0.5f;       // (no Boundary: nothing to shape)
+    if (p == P::Voices) return mode == 0 || mode == 3;                                           // (mono and legato: one voice)
+    if (p == P::LegStyle || p == P::LegTime || p == P::LegXfade || p == P::LegWindow) return mode == 3;
+    return true;
+}
+juce::String Sections::shownNow() const
+{
+    juce::String sig;
+    for (const auto& s : secs) for (int p : s->params) sig << (shown (p) ? "1" : "0");
+    return sig;
+}
+int Sections::heightOf (const Sec& s) const
+{
+    int cells = 0;
+    for (int p : s.params) if (! pairFirst (p) && shown (p)) ++cells;     // a pair shares a cell
+    const int rows = (cells + 1) / 2;
+    return kViz + 6 + rows * Knob::kBarH + 4;
 }
 
 std::vector<Knob*> Sections::allBars() const
@@ -302,10 +411,19 @@ std::vector<Knob*> Sections::allBars() const
 
 void Sections::open (int k)
 {
-    k = juce::jlimit (0, 6, k);
+    k = juce::jlimit (0, (int) secs.size() - 1, k);
     if (k == openK) return;
     closingK = openK; closeAt = host.now();
     openK = k; openAt = host.now();
+    resized();
+}
+
+// a click on the open one's header closes it (all of them can be shut)
+void Sections::toggle (int k)
+{
+    if (k != openK) { open (k); return; }
+    closingK = openK; closeAt = host.now();
+    openK = -1;
     resized();
 }
 
@@ -314,7 +432,7 @@ void Sections::resized()
     const int W = getWidth();
     float y = 0.f;
     const int colW = (W - 8) / 2;
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < (int) secs.size(); ++k)
     {
         auto& s = *secs[(size_t) k];
         y += (float) kHead;
@@ -329,6 +447,8 @@ void Sections::resized()
             const int col = cell % 2, row = cell / 2;
             const int x = col * (colW + 8), yy = kViz + 6 + row * Knob::kBarH;
             const int p = s.params[j];
+            s.bars[j]->setVisible (shown (p));
+            if (! shown (p)) continue;
             if (pairFirst (p)) { s.bars[j]->setBounds (x, yy, (colW - 4) / 2, Knob::kBarH); continue; }
             if (pairSecond (p)) { s.bars[j]->setBounds (x + (colW + 4) / 2, yy, colW - (colW + 4) / 2, Knob::kBarH); ++cell; continue; }
             s.bars[j]->setBounds (x, yy, colW, Knob::kBarH);
@@ -342,7 +462,7 @@ void Sections::tick()
 {
     const double t = host.now();
     bool moved = false;
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < (int) secs.size(); ++k)
     {
         auto& s = *secs[(size_t) k];
         float age = 0.f;
@@ -358,6 +478,16 @@ void Sections::tick()
         }
     }
     if (closingK >= 0 && t - closeAt > 0.2) closingK = -1;
+    // bars come and go with the setting (no Boundary, the poly legato controls): the sections take their new heights
+    {
+        const auto sig = shownNow();
+        if (sig != shownSig)
+        {
+            shownSig = sig;
+            for (auto& sc : secs) sc->contentH = heightOf (*sc);
+            moved = true;
+        }
+    }
     // the envelope with the trigger on: what each control does then
     {
         const bool trig = host.proc().value (P::Trig) > 0.5f;
@@ -367,17 +497,20 @@ void Sections::tick()
             for (auto& b : secs[(size_t) SEnvelope]->bars)
             {
                 const int p = b->getParam();
-                if (p == P::Att) { b->setLabel ("attack"); b->setHelp (trig ? "attack: how the note fades in, and each hit's own attack (up to 80 ms)" : synthParam (p).help); }
-                if (p == P::Dec) { b->setLabel (trig ? "hit decay" : "decay"); b->setHelp (trig ? "hit decay: how quickly each hit falls back (the trigger is on)" : synthParam (p).help); }
+                if (p == P::NodeAtt) b->setHelp (trig ? "node attack: how each hit rises (hits are on)" : synthParam (p).help);
+                if (p == P::NodeRel) b->setHelp (trig ? "node release: how long each hit rings (hits are on)" : synthParam (p).help);
                 if (p == P::Sus) { b->setLabel (trig ? "between hits" : "sustain"); b->setHelp (trig ? "between hits: how much the nodes sound when they are not hitting (the trigger is on). none: only the hits" : synthParam (p).help); }
             }
         }
     }
     if (moved) { resized(); repaint(); }
     // the open one is alive
-    auto& s = *secs[(size_t) openK];
-    s.viz->tick();
-    for (auto& b : s.bars) b->tick();
+    if (openK >= 0)
+    {
+        auto& s = *secs[(size_t) openK];
+        s.viz->tick();
+        for (auto& b : s.bars) b->tick();
+    }
     repaint (0, 0, getWidth(), getHeight());
 }
 
@@ -404,8 +537,18 @@ juce::String Sections::mainValue (int k) const
         {
             juce::StringArray on;
             if (pr.value (P::Trig) > 0.5f) on.add ("hits: " + fmt (P::Trig));
+            if (pr.value (P::Sees) > 0.5f) on.add ("sees " + fmt (P::Sees));
             if (pr.value (P::RytmOn) > 0.5f) on.add ("rytmikon " + fmt (P::RytmDiv));
             return on.isEmpty() ? juce::String ("off") : on.joinIntoString (juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")));
+        }
+        case SPlay:
+        {
+            const int mode = (int) pr.value (P::Mode);
+            auto t = fmt (P::Mode);
+            if (mode == 0 || mode == 3) t << juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) << (int) pr.value (P::Voices) << " voices";
+            if (pr.value (P::Glide) > 0.01f) t << juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 glide ")) << fmt (P::Glide);
+            if (pr.value (P::SwarmMode) > 0.5f) t << juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 shared"));
+            return t;
         }
         default: return {};
     }
@@ -414,7 +557,7 @@ juce::String Sections::mainValue (int k) const
 int Sections::headAt (float yy) const
 {
     float y = 0.f;
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < (int) secs.size(); ++k)
     {
         if (yy >= y && yy < y + (float) kHead) return k;
         y += (float) kHead + shownH[(size_t) k];
@@ -426,7 +569,7 @@ void Sections::paint (juce::Graphics& g)
 {
     const float W = (float) getWidth();
     float y = 0.f;
-    for (int k = 0; k < 7; ++k)
+    for (int k = 0; k < (int) secs.size(); ++k)
     {
         const auto& s = *secs[(size_t) k];
         const auto hue = sectionHue (s.id);
@@ -462,7 +605,8 @@ void Sections::mouseMove (const juce::MouseEvent& e)
             static const char* what[] = { "how many nodes, and how each is tuned", "the wavetable, fm, the network and the fold",
                                           "the filter on every node: its mode, character and steps", "how each note starts and ends",
                                           "the Observer and the Boundary", "how the nodes move, and the forces on them",
-                                          "the trigger (nodes sound as they cross the ring) and rytmikon (each note pulses, the chord's ratios as rhythm)" };
+                                          "hits (from the walls or the rhythm lanes), what the Observer sees, and rytmikon (each note pulses, the chord's ratios as rhythm)",
+                                          "how notes play: many at once or one, gliding or not, taking over from each other (poly legato), one swarm each or one for all" };
             host.showHelpIn (sectionName (id) + ": " + what[id] + ". every control of the " + sectionName (id) + " wears this colour, wherever you meet it", sectionHue (id));
         }
         repaint();
@@ -474,6 +618,6 @@ void Sections::mouseExit (const juce::MouseEvent&) { hoverK = -1; repaint(); }
 void Sections::mouseDown (const juce::MouseEvent& e)
 {
     const int k = headAt (e.position.y);
-    if (k >= 0) open (k);
+    if (k >= 0) toggle (k);
 }
 } // namespace mz::ui

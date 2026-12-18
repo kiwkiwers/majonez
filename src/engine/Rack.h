@@ -11,6 +11,23 @@ namespace mz
 class RainHub;
 struct SalaHub;
 
+// what the open effect's picture hears: its input and its output (while the effects page shows it), and how loud each
+// was over the last few seconds. Written by the audio thread, read by the editor
+struct FxTap
+{
+    static constexpr int N = 4096, kEnv = 512, kEnvHop = 256;
+    std::atomic<int> slot { -1 };                          // the slot listened to (-1: none)
+    std::array<std::atomic<float>, N> inL {}, inR {}, outL {}, outR {};
+    std::atomic<int> write { 0 };
+    std::array<std::atomic<float>, kEnv> envIn {}, envOut {};   // RMS every kEnvHop samples
+    std::atomic<int> envWrite { 0 };
+    std::atomic<float> sr { 48000.f };
+    void push (const float* il, const float* ir, const float* ol, const float* orr, int n, float rate) noexcept;
+private:
+    double accIn = 0.0, accOut = 0.0;
+    int accN = 0;
+};
+
 class Rack
 {
 public:
@@ -35,6 +52,13 @@ public:
     // for the tests: the last effect that turned numbers into not-numbers
     std::atomic<int> badType { -1 };
     static std::unique_ptr<chimera::FXUnit> make (int type, RainHub* hub, SalaHub* sala = nullptr);
+    FxTap tap;
+    // the editor: a look at the effect in a slot (its meters and traces), safely (not while it is being replaced)
+    template <typename F> void withUnit (int slot, int type, F&& f)
+    {
+        const juce::ScopedLock sl (syncLock);
+        if (slot >= 0 && slot < kNumSlots && shadow[(size_t) slot] != nullptr && shadowType[(size_t) slot] == type) f (*shadow[(size_t) slot]);
+    }
 private:
     RainHub* hub = nullptr;
     SalaHub* salaHub = nullptr;
@@ -53,7 +77,7 @@ private:
     std::array<int, kNumSlots> shadowType {};
     std::array<chimera::FXUnit*, 64> overflow {};
     int overflowCount = 0;
-    std::vector<float> dryL, dryR;
+    std::vector<float> dryL, dryR, tapL, tapR;
     juce::CriticalSection syncLock;
     void retire (chimera::FXUnit* u) noexcept;
     bool push (const Cmd& c) noexcept;

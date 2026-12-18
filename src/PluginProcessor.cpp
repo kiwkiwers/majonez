@@ -765,6 +765,7 @@ juce::ValueTree MajonezProcessor::captureSound (bool withData) const
     t.setProperty ("intervals", (int) engine.intervals.load(), nullptr);
     t.setProperty ("customScale", (int) engine.customScale.load(), nullptr);
     t.appendChild (engine.rhythmNow().toTree(), nullptr);
+    t.setProperty ("obsPath", engine.obsPathNow().toString(), nullptr);
     juce::ValueTree p ("params");
     for (int i = 0; i < kNumParams; ++i) p.setProperty (paramId (i), value (i), nullptr);
     t.appendChild (p, nullptr);
@@ -821,6 +822,7 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
     setIntervals ((uint32_t) (int) t.getProperty ("intervals", (int) kHarmonicIntervals));
     setCustomScale ((uint16_t) (int) t.getProperty ("customScale", (int) kMajorMask));
     engine.setRhythm (RhythmLanes::fromTree (t.getChildWithName ("rhythm")));
+    engine.setObsPath (ObsPath::fromString (t.getProperty ("obsPath").toString()));
     auto stored = [&] (int i, float def) { const float v = p.hasProperty (paramId (i)) ? (float) p.getProperty (paramId (i)) : def; return std::isfinite (v) ? v : def; };
     for (int i = 0; i < kNumParams; ++i)
     {
@@ -835,7 +837,7 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
         {
             // sounds from before version 2: the detune each node had came from chaos; trigger hits were quieter
             if (i == P::Detune) v = (1.5f + 8.f * juce::jlimit (0.f, 1.f, stored (P::Chaos, 0.26f))) / 60.f;
-            if (i == P::Master && stored (P::Trig, 0.f) > 0.5f)
+            if (i == P::Master && (p.hasProperty ("trig") ? (float) p.getProperty ("trig") : stored (P::Trig, 0.f)) > 0.5f)
             {
                 const float n = juce::jlimit (1.f, 48.f, stored (P::Nodes, 32.f)), sus = juce::jlimit (0.f, 1.f, stored (P::Sus, 0.68f));
                 v -= juce::jlimit (0.f, 12.f, 20.f * std::log10 (0.65f * std::sqrt (n))) * (1.f - sus);
@@ -903,8 +905,27 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
         }
     }
     linksFromTree (t.getChildWithName ("links"));
-    if (! p.hasProperty ("inTime")) gridFromOld (p);
+    soundFromOld (p);
     engine.syncSlots();
+}
+
+// a sound from before: the ring hits are gone (a sound that had them takes the walls), each node's attack and release
+// come in (a sound with hits keeps the shape its hits took from the envelope; without, nodes come and go at once as
+// they did), and the syncs become the one grid
+void MajonezProcessor::soundFromOld (const juce::ValueTree& p)
+{
+    if (! p.hasProperty (paramId (P::Trig)))
+    {
+        const int t = (int) (float) p.getProperty ("trig", 0.f);
+        setValue (P::Trig, t <= 0 ? 0.f : (t >= 3 ? 2.f : 1.f));
+    }
+    if (! p.hasProperty (paramId (P::NodeAtt)))
+    {
+        const bool hits = value (P::Trig) > 0.5f;
+        setValue (P::NodeAtt, hits ? vNodeAtt (std::min (tAtt (value (P::Att)), 0.08f)) : 0.f);
+        setValue (P::NodeRel, hits ? vNodeRel (tDec (value (P::Dec))) : 0.f);
+    }
+    if (! p.hasProperty ("inTime")) gridFromOld (p);
 }
 
 // a sound from before the one grid: motion, spin, hits, the LFOs and the sequencer each had a sync of their own.

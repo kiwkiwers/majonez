@@ -195,7 +195,13 @@ bool readFXPreset (const juce::File& f, FXPreset& out)
     p.file = f;
     for (auto* e : x->getChildWithTagNameIterator ("P"))
     {
-        const auto id = e->getStringAttribute ("id");
+        auto id = e->getStringAttribute ("id");
+        if (type == FXRain && id == "octaves")
+        {
+            // (from before the octaves were picked one by one: none, +-1, +-2)
+            id = "octs";
+            e->setAttribute ("v", (double) (juce::jlimit (0, 2, (int) std::lround (e->getDoubleAttribute ("v"))) * 16));
+        }
         const int k = indexOfId (type, id);
         if (k < 0 || ! isPresetParam (type, fxTypeParams (type)[(size_t) k])) continue;     // a newer or older version's: skip
         if (! p.has (id)) p.values.emplace_back (id, (float) e->getDoubleAttribute ("v"));

@@ -566,8 +566,16 @@ std::vector<std::vector<FXParamDef>> buildAll()
              "up to the middle your playing stays full and the rain comes up under it; past the middle your playing fades out");
         t.f ("length", "length", 0.02f, 2.f, 0.1f, "s", 0.15f, "length", "how long each drop lasts");
         t.f ("gutter", "gutter", 0.f, 15.f, 4.5f, "s", 3.f, "gutter", "after you let go, drops keep dripping for this long");
-        t.c ("octaves", "octaves", { "none", u8 ("\xc2\xb1" "1"), u8 ("\xc2\xb1" "2") }, 1, "octaves",
-             "drops also fall an octave or two away from the notes you hold");
+        juce::StringArray octs;
+        for (int i = 0; i < kRainOctChoices; ++i)
+        {
+            juce::StringArray on;
+            static const char* nm[] = { "-2", "-1", "note", "+1", "+2" };
+            for (int b = 0; b < 5; ++b) if ((rainOctMask (i) >> b) & 1) on.add (nm[b]);
+            octs.add (on.joinIntoString (" "));
+        }
+        t.c ("octs", "octaves", octs, 16, "octaves",
+             "octaves: which octaves the drops fall on: two down, one down, the note itself, one up, two up (any of them)");
         t.c ("grid", "grid", { "off", "1/4", "1/8", "1/8T", "1/16", "1/32" }, 0, "grid", "drops land on the song's tempo grid");
         t.c ("same", "same rain", { "off", "1 bar", "2 bars", "4 bars" }, 0, "same",
              "while the song plays, every bar (or 2, or 4) rains exactly the same way");
@@ -636,6 +644,29 @@ juce::String fxShortName (int type)
         case FXGlitch: return "glitch";
         default:       return fxDisplayName (type);
     }
+}
+
+int rainOctMask (int index) noexcept
+{
+    static const auto table = [] {
+        std::array<int, kRainOctChoices> t {};
+        t[0] = 0b00100; t[16] = 0b01110; t[32] = 0b11111;
+        int m = 1;
+        for (int i = 0; i < kRainOctChoices; ++i)
+        {
+            if (i == 0 || i == 16 || i == 32) continue;
+            while (m == 0b00100 || m == 0b01110 || m == 0b11111) ++m;
+            t[(size_t) i] = m <= 31 ? m : 0b00100;
+            ++m;
+        }
+        return t;
+    }();
+    return table[(size_t) juce::jlimit (0, kRainOctChoices - 1, index)];
+}
+int rainOctIndex (int mask) noexcept
+{
+    for (int i = 0; i < kRainOctChoices; ++i) if (rainOctMask (i) == mask) return i;
+    return 0;
 }
 
 juce::String fxDisplayName (int type)

@@ -450,6 +450,10 @@ void Synth::moveObserver (float dt) noexcept
             rate = 7.f / period;
             break;
         }
+        case 7:
+            // your path: once round a lap (around where the knobs put its middle)
+            if (in->obsPath != nullptr) { const auto q = in->obsPath->at (obsPh); tx = q.x; ty = q.y; rate = 14.f; }
+            break;
         default: break;
     }
     if (mv != 6) huntVoice = -1;
@@ -559,6 +563,19 @@ void Synth::fillCtx (int m) noexcept
     ctx.path = (int) rv[P::Path];
     ctx.trig = rv[P::Trig] > 0.5f;
     ctx.hitsFrom = (int) rv[P::Trig];
+    // sees: the Observer takes in the swarm afresh on each step of the grid (with its feel and swing), or all the time
+    {
+        const int sv = (int) rv[P::Sees];
+        if (sv <= 0) { ctx.seeStep = true; seeAt = std::numeric_limits<long long>::min(); }
+        else if (m == 0) ctx.seeStep = false;
+        else
+        {
+            const double d = seesBeats (sv) * (rv[P::Feel] > 1.5f ? 1.5 : (rv[P::Feel] > 0.5f ? 2.0 / 3.0 : 1.0));
+            const auto n = (long long) std::floor (swingWarp (ctx.beat / d, 0.5 * (double) rv[P::Swing]) + 1e-9);
+            ctx.seeStep = n != seeAt;
+            seeAt = n;
+        }
+    }
     // rhythm lanes: a step (or a ratchet's next hit) starting in this block, on the beat
     ctx.laneHit.fill (0.f);
     // (m 0: the look before a block starts; the block itself plays its step)
@@ -569,7 +586,7 @@ void Synth::fillCtx (int m) noexcept
         {
             const auto& ln = in->rhythm->lane[(size_t) l];
             ctx.laneBand[(size_t) l] = ln.band;
-            if (! ln.on || ctx.hitsFrom != 3) { laneAt[(size_t) l] = -1; uiLaneStep[(size_t) l].store (ln.on ? -1 : -2); continue; }
+            if (! ln.on || ctx.hitsFrom != 2) { laneAt[(size_t) l] = -1; uiLaneStep[(size_t) l].store (ln.on ? -1 : -2); continue; }
             const double d = std::max (1.0e-3, syncBeats (ln.rate));
             const double w = swingWarp (b / d, 0.5 * (double) rv[P::Swing]);      // swing: every other step late
             const long long n = (long long) std::floor (w);

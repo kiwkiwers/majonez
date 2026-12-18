@@ -17,7 +17,6 @@ struct Node
     float od = -1.f, vr = 0.f;                                        // its distance from the Observer, and how fast that grows
     float w = 0.f;                                                    // the field: how close to the Observer (0..1)
     float rnd = 0.f, det = 0.f, phase0 = 0.f;                         // its own random values (-1..1), start phase (0..1)
-    bool crossed = false;                                             // it crossed the trigger ring this step
     bool wall = false;                                                // it bounced off the Boundary this step
     float wallGap = 0.f;                                              // (no second wall hit for a moment)
     float corner = -1.f;                                              // which of the Boundary's corners it is past (turning)
@@ -28,13 +27,17 @@ struct Node
 struct SwarmShape
 {
     float shape = 0.55f, scale = 0.86f, spinA = 0.f, warp = 0.24f, t = 0.f;
+    bool open = false;                                                 // no Boundary: the whole field (its edges the walls)
     float radius (float th) const noexcept;                            // the Boundary at angle th
+    float halfX() const noexcept { return open ? kFieldW * 0.5f * kOpenEdge : std::max (0.2f, scale); }   // how far out a node can be
+    float halfY() const noexcept { return open ? kFieldH * 0.5f * kOpenEdge : std::max (0.2f, scale); }
+    static constexpr float kOpenEdge = 0.94f;
 };
 
 struct SwarmStep
 {
     SwarmShape b;
-    float obsX = 0.64f, obsY = 0.4f, reach = 0.42f, ring = 0.56f;      // knob values (0..1)
+    float obsX = 0.64f, obsY = 0.4f, reach = 0.42f;                   // knob values (0..1)
     float beamHalf = kPi, beamDir = 0.f;                              // the Observer's beam (half width; pi: round)
     const float* speed = nullptr;                                     // per node, 0..1 (knob units)
     const float* chaos = nullptr;

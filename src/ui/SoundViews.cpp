@@ -96,9 +96,21 @@ void FieldView::mouseDown (const juce::MouseEvent& e)
         pr.param (px)->beginChangeGesture(); pr.param (py)->beginChangeGesture();
         return;
     }
+    // your path: drag anywhere to draw a new loop (its middle, the ring, moves the whole of it)
+    if ((int) pr.value (P::ObsMove) == 7 && ! onPathMiddle (e.position))
+    {
+        drawing = true;
+        stroke.assign (1, { e.position.x / (float) getWidth(), e.position.y / (float) getHeight() });
+        return;
+    }
     pr.param (P::ObsX)->beginChangeGesture(); pr.param (P::ObsY)->beginChangeGesture();
     grabbing = true;
     setObserver (e.position);
+}
+bool FieldView::onPathMiddle (juce::Point<float> p) const
+{
+    auto& pr = host.proc();
+    return juce::Point<float> (pr.norm (P::ObsX) * (float) getWidth(), pr.norm (P::ObsY) * (float) getHeight()).getDistanceFrom (p) < 14.f;
 }
 int FieldView::markAt (juce::Point<float> p) const
 {
@@ -121,10 +133,40 @@ void FieldView::mouseDrag (const juce::MouseEvent& e)
         pr.param (dragMark == 0 ? P::MarkAY : P::MarkBY)->setValueNotifyingHost (clamp01 (e.position.y / (float) getHeight()));
         return;
     }
+    if (drawing)
+    {
+        const juce::Point<float> q (e.position.x / (float) getWidth(), e.position.y / (float) getHeight());
+        const auto last = stroke.back();
+        if (std::hypot ((q.x - last.x) * (float) getWidth(), (q.y - last.y) * (float) getHeight()) > 3.f) stroke.push_back ({ clamp01 (q.x), clamp01 (q.y) });
+        repaint();
+        return;
+    }
     if (grabbing) setObserver (e.position);
 }
-void FieldView::mouseUp (const juce::MouseEvent&)
+void FieldView::mouseUp (const juce::MouseEvent& e)
 {
+    if (drawing)
+    {
+        drawing = false;
+        auto& pr = host.proc();
+        float len = 0.f;
+        for (size_t i = 1; i < stroke.size(); ++i) len += std::hypot ((stroke[i].x - stroke[i - 1].x) * (float) getWidth(), (stroke[i].y - stroke[i - 1].y) * (float) getHeight());
+        pr.param (P::ObsX)->beginChangeGesture(); pr.param (P::ObsY)->beginChangeGesture();
+        if (stroke.size() >= 6 && len > 40.f)
+        {
+            // a loop: the Observer goes round it, its middle where the knobs are
+            juce::Point<float> middle;
+            pr.engine.setObsPath (ObsPath::fromStroke (stroke, middle));
+            pr.param (P::ObsX)->setValueNotifyingHost (clamp01 (middle.x));
+            pr.param (P::ObsY)->setValueNotifyingHost (clamp01 (middle.y));
+            host.showHelp ("the Observer goes round your path, at its pace (in time: a lap a step of the grid). draw again to change it");
+        }
+        else setObserver (e.position);       // (a click: the path's middle goes there)
+        pr.param (P::ObsX)->endChangeGesture(); pr.param (P::ObsY)->endChangeGesture();
+        stroke.clear();
+        repaint();
+        return;
+    }
     if (dragMark >= 0)
     {
         auto& pr = host.proc();
@@ -142,6 +184,12 @@ void FieldView::mouseMove (const juce::MouseEvent& e)
 {
     mouse = e.position;
     const int mk = markAt (e.position);
+    if (mk < 0 && (int) host.proc().value (P::ObsMove) == 7)
+    {
+        host.showHelpIn (onPathMiddle (e.position) ? juce::String ("the middle of your path: drag it to move the whole loop")
+                                                   : juce::String ("your path: drag anywhere to draw a loop for the Observer to go round"), C::gold);
+        return;
+    }
     if (mk >= 0) { host.showHelpIn (juce::String ("send ") + (mk == 0 ? "A" : "B") + "'s marker: the send hears the nodes near it, each as much as it is close. drag it", pal().cyan); return; }
     for (int k = 0; k < 3; ++k)
         if (modeBox[(size_t) k].contains (e.position)) { host.showHelpIn ("colour the nodes by the note they play, the voice (key) they belong to, or how loud they are", C::cream); return; }
@@ -203,12 +251,12 @@ void FieldView::tick()
         std::array<float, kMaxNodes> sp, ch;
         sp.fill (pr.norm (P::Speed)); ch.fill (pr.norm (P::Chaos));
         SwarmStep st;
-        st.b.shape = pr.value (P::Shape); st.b.scale = pr.value (P::Scale); st.b.warp = 0.f;
+        st.b.shape = pr.value (P::Shape); st.b.scale = pr.value (P::Scale); st.b.warp = 0.f; st.b.open = pr.value (P::Bound) < 0.5f;
         st.b.spinA = pr.engine.synth.spinAngle(); st.b.t = idleTime;
         const bool mv = (int) pr.value (P::ObsMove) != 0;
         st.obsX = clamp01 (pr.norm (P::ObsX) + (mv ? pr.engine.synth.uiObsDX.load() : 0.f));
         st.obsY = clamp01 (pr.norm (P::ObsY) + (mv ? pr.engine.synth.uiObsDY.load() : 0.f));
-        st.reach = pr.value (P::Reach); st.ring = pr.value (P::Ring);
+        st.reach = pr.value (P::Reach);
         st.beamHalf = pr.value (P::Beam) > 0.005f ? pr.engine.synth.uiBeamHalf.load() : kPi; st.beamDir = pr.engine.synth.uiBeamDir.load();
         st.speed = sp.data(); st.chaos = ch.data(); st.dt = dt; st.time = idleTime;
         st.path = (int) pr.value (P::Path); st.orbit = pr.value (P::Orbit); st.scatter = pr.value (P::Scatter);
@@ -219,7 +267,7 @@ void FieldView::tick()
         st.dt = dt / (float) sub;
         for (int k = 0; k < sub; ++k) { idle.step (st, (int) pr.value (P::Nodes)); st.time += st.dt; }
     }
-    // ripples where nodes cross the ring (a hit flashes white, then rings out in the node's colour), when hits
+    // ripples where nodes are hit (a hit flashes white, then rings out in the node's colour), when hits
     // do something: the trigger is on, or the hit source moves something; trails
     bool hitsShow = pr.value (P::Trig) > 0.5f;
     for (const auto& l : pr.links) hitsShow = hitsShow || (l.src == Src::Hit && ! l.bypass);
@@ -303,18 +351,41 @@ void FieldView::paint (juce::Graphics& g)
     }
     if (moving)
     {
-        // where the knobs put it: what it wanders round, orbits, keeps away from
+        // where the knobs put it: what it wanders round, orbits, keeps away from (the middle of your path)
         g.setColour (withA (C::gold, 0.4f));
         g.drawEllipse (bxp - 4.5f, byp - 4.5f, 9.f, 9.f, 1.f);
+    }
+    if ((int) pr.value (P::ObsMove) == 7)
+    {
+        // your path, round its middle; a new one as you draw it
+        const auto path = pr.engine.obsPathNow();
+        juce::Path lp;
+        for (int i = 0; i <= ObsPath::kPoints; ++i)
+        {
+            const int k = i % ObsPath::kPoints;
+            const float x = bxp + path.x[(size_t) k] * w, y = byp + path.y[(size_t) k] * h;
+            if (i == 0) lp.startNewSubPath (x, y); else lp.lineTo (x, y);
+        }
+        const float dash[] = { 3.f, 5.f };
+        juce::Path dashed;
+        juce::PathStrokeType (1.2f).createDashedStroke (dashed, lp, dash, 2);
+        g.setColour (withA (C::gold, drawing ? 0.15f : 0.45f)); g.fillPath (dashed);
+        if (drawing && stroke.size() > 1)
+        {
+            juce::Path sp;
+            sp.startNewSubPath (stroke[0].x * w, stroke[0].y * h);
+            for (size_t i = 1; i < stroke.size(); ++i) sp.lineTo (stroke[i].x * w, stroke[i].y * h);
+            g.setColour (withA (C::cream, 0.85f)); g.strokePath (sp, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
     }
     // the Boundary (as the newest voice sees it, or as the knobs say)
     SwarmShape b;
     if (v.newest >= 0)
     {
         const auto& vv = v.voices[(size_t) v.newest];
-        b.shape = vv.shape; b.scale = vv.scale; b.warp = vv.warp; b.spinA = vv.spinA; b.t = vv.warpT;
+        b.shape = vv.shape; b.scale = vv.scale; b.warp = vv.warp; b.spinA = vv.spinA; b.t = vv.warpT; b.open = vv.open;
     }
-    else { b.shape = pr.value (P::Shape); b.scale = pr.value (P::Scale); b.warp = 0.f; b.spinA = pr.engine.synth.spinAngle(); b.t = idleTime; }
+    else { b.shape = pr.value (P::Shape); b.scale = pr.value (P::Scale); b.warp = 0.f; b.spinA = pr.engine.synth.spinAngle(); b.t = idleTime; b.open = pr.value (P::Bound) < 0.5f; }
     juce::Path bp;
     for (int i = 0; i <= 160; ++i)
     {
@@ -323,11 +394,15 @@ void FieldView::paint (juce::Graphics& g)
         if (i == 0) bp.startNewSubPath (x, y); else bp.lineTo (x, y);
     }
     bp.closeSubPath();
-    g.setColour (withA (C::gold, 0.025f)); g.fillPath (bp);
-    g.setColour (withA (C::gold, 0.75f)); g.strokePath (bp, juce::PathStrokeType (1.4f));
+    if (! b.open)
+    {
+        g.setColour (withA (C::gold, 0.025f)); g.fillPath (bp);
+        g.setColour (withA (C::gold, 0.75f)); g.strokePath (bp, juce::PathStrokeType (1.4f));
+    }
 
     const int hitsFrom = (int) pr.value (P::Trig);
-    if (hitsFrom == 3)
+    const bool trig = hitsFrom > 0;
+    if (hitsFrom == 2)
     {
         // the rhythm lanes: a ring each around the Observer (its band: nearest inside, farthest outside), a dot per
         // step, the one playing bright
@@ -351,13 +426,6 @@ void FieldView::paint (juce::Graphics& g)
                 g.fillEllipse (x - d * 0.5f, y - d * 0.5f, d, d);
             }
         }
-    }
-    const bool trig = hitsFrom == 1;
-    if (trig)
-    {
-        const float pulse = (float) std::pow (1.0 - std::fmod (t * 2.0, 1.0), 3.0);
-        g.setColour (withA (C::sub, 0.22f + 0.25f * pulse));
-        dashedCircle (g, { cx, cy }, real (P::Ring, liveNorm (P::Ring)) * R * b.scale, 2.f, 5.f, 1.f + pulse * 0.6f);
     }
     // gravity: rings drawn in towards the Observer (or pushed out from it)
     {
@@ -622,6 +690,61 @@ void FieldView::paint (juce::Graphics& g)
 }
 
 // ---------------------------------------------------------------- pitch
+namespace
+{
+constexpr bool isBlackKey (int pc) noexcept { return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10; }
+}
+// the keys of the picker: scale (one octave, C to B) or intervals (two octaves up from the note you play)
+std::vector<PitchView::Key> PitchView::keys() const
+{
+    auto& pr = host.proc();
+    const auto& v = host.view();
+    const bool iv = (int) pr.value (P::Snap) == 1;
+    const int first = iv ? (v.newest >= 0 ? v.voices[(size_t) v.newest].note : 60) : 60;
+    const int count = iv ? 25 : 12;
+    // white keys spread evenly; a range that starts on a black key gets the white one below it, drawn faint
+    int lo = first, hi = first + count - 1;
+    if (isBlackKey (((lo % 12) + 12) % 12)) --lo;
+    if (isBlackKey (((hi % 12) + 12) % 12)) ++hi;
+    int whites = 0;
+    for (int m = lo; m <= hi; ++m) if (! isBlackKey (((m % 12) + 12) % 12)) ++whites;
+    const auto area = getLocalBounds().toFloat().withTrimmedTop (15.f).reduced (4.f, 2.f);
+    const float ww = area.getWidth() / (float) std::max (1, whites);
+    std::vector<Key> out;
+    float x = area.getX();
+    for (int m = lo; m <= hi; ++m)
+    {
+        const int pc = ((m % 12) + 12) % 12;
+        if (isBlackKey (pc)) continue;
+        out.push_back ({ m - first, m, false, m >= first && m <= first + count - 1, juce::Rectangle<float> (x, area.getY(), ww, area.getHeight()).reduced (1.f, 0.f) });
+        x += ww;
+    }
+    x = area.getX();
+    for (int m = lo; m <= hi; ++m)
+    {
+        const int pc = ((m % 12) + 12) % 12;
+        if (isBlackKey (pc)) { out.push_back ({ m - first, m, true, m >= first && m <= first + count - 1, juce::Rectangle<float> (x - ww * 0.28f, area.getY(), ww * 0.56f, area.getHeight() * 0.58f) }); continue; }
+        x += ww;
+    }
+    return out;
+}
+int PitchView::keyAt (juce::Point<float> p) const
+{
+    const auto ks = keys();
+    for (const auto& k : ks) if (k.black && k.inRange && k.r.contains (p)) return k.step;     // (black keys lie on top)
+    for (const auto& k : ks) if (! k.black && k.inRange && k.r.contains (p)) return k.step;
+    return -100;
+}
+bool PitchView::lit (int step) const
+{
+    auto& pr = host.proc();
+    if ((int) pr.value (P::Snap) == 1) return step == 0 || ((pr.intervalsNow() >> std::abs (step)) & 1u);
+    const int st = (int) pr.value (P::ScaleType);
+    const uint16_t mask = st == kCustomScale ? pr.customScaleNow() : scaleMask (st);
+    const int pc = (((60 + step - (int) pr.value (P::Root)) % 12) + 12) % 12;
+    return (mask >> pc) & 1;
+}
+
 void PitchView::paint (juce::Graphics& g)
 {
     const auto& Pl = pal();
@@ -629,95 +752,145 @@ void PitchView::paint (juce::Graphics& g)
     const auto& v = host.view();
     const float w = (float) getWidth(), h = (float) getHeight();
     if (! bare) surface (g, getLocalBounds().toFloat());
-    auto X = [w] (float o) { return w * 0.5f + o / 26.f * (w * 0.5f - 6.f); };
     const int snap = (int) pr.value (P::Snap);
-    const bool custom = snap == 2 && (int) pr.value (P::ScaleType) == kCustomScale;
-    // the notes the nodes can land on (for intervals and a custom scale, click a place to switch it on or off;
-    // a faint tick shows each one that can be)
-    if (snap == 1 || custom)
-        for (int o = -24; o <= 24; ++o) if (o != 0) { g.setColour (mute (o == hoverStep ? 0.22f : 0.06f)); g.fillRect (X ((float) o) - 0.5f, h - 6.f, 1.f, 3.f); }
-    if (hoverStep != 0 && (snap == 1 || custom)) { g.setColour (withA (accent, 0.18f)); g.fillRect (X ((float) hoverStep) - 2.f, 4.f, 4.f, h - 8.f); }
-    g.setColour (mute (0.16f));
-    if (snap == 1)
+    if (snap == 0)
     {
-        const uint32_t m = pr.intervalsNow();
-        for (int o = -24; o <= 24; ++o) if (o != 0 && ((m >> std::abs (o)) & 1u)) g.fillRect (X ((float) o) - 0.5f, 4.f, 1.f, h - 8.f);
+        // free: where each node's pitch is, around the note you play
+        auto X = [w] (float o) { return w * 0.5f + o / 26.f * (w * 0.5f - 6.f); };
+        g.setColour (accent); g.fillRect (X (0.f) - 1.f, 3.f, 2.f, h - 6.f);
+        if (v.newest >= 0)
+        {
+            const auto& vv = v.voices[(size_t) v.newest];
+            for (int i = 0; i < vv.nodes; ++i)
+            {
+                const float y = 6.f + ((float) i / (float) std::max (1, vv.nodes - 1)) * (h - 12.f);
+                g.setColour (withA (host.nodeColour (v.newest, i), 0.45f + 0.55f * vv.w[(size_t) i]));
+                g.fillEllipse (X (vv.pitch[(size_t) i]) - 2.2f, y - 2.2f, 4.4f, 4.4f);
+            }
+        }
+        return;
     }
-    else if (snap == 2)
-    {
-        const uint16_t mask = custom ? pr.customScaleNow() : scaleMask ((int) pr.value (P::ScaleType));
-        const int root = (int) pr.value (P::Root);
-        const int note = v.newest >= 0 ? v.voices[(size_t) v.newest].note : 60;
-        for (int o = -24; o <= 24; ++o) { const int pc = ((note + o - root) % 12 + 12) % 12; if (o != 0 && ((mask >> pc) & 1)) g.fillRect (X ((float) o) - 0.5f, 4.f, 1.f, h - 8.f); }
-    }
-    g.setColour (accent); g.fillRect (X (0.f) - 1.f, 3.f, 2.f, h - 6.f);
+    // a keyboard: the keys the nodes can land on lit; click one to switch it (a named scale becomes your own)
+    static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const auto ks = keys();
+    const int root = (int) pr.value (P::Root);
+    // where the nodes are: a dot on the key each sounds (folded into the octave for a scale)
+    std::array<int, 64> onKey {};
+    std::array<float, 64> heardOn {};
     if (v.newest >= 0)
     {
         const auto& vv = v.voices[(size_t) v.newest];
         for (int i = 0; i < vv.nodes; ++i)
         {
-            const float y = 6.f + ((float) i / (float) std::max (1, vv.nodes - 1)) * (h - 12.f);
-            g.setColour (withA (host.nodeColour (v.newest, i), 0.45f + 0.55f * vv.w[(size_t) i]));
-            g.fillEllipse (X (vv.pitch[(size_t) i]) - 2.2f, y - 2.2f, 4.4f, 4.4f);
+            int st = juce::roundToInt (vv.pitch[(size_t) i]);
+            if (snap == 2) st = (((vv.note + st - 60) % 12) + 12) % 12;
+            else st = std::abs (st);
+            if (st >= 0 && st < 64) { ++onKey[(size_t) st]; heardOn[(size_t) st] = std::max (heardOn[(size_t) st], vv.w[(size_t) i]); }
         }
     }
-    if (snap == 1)
-    {
-        g.setFont (sans (9.f, 500)); g.setColour (withA (Pl.text, 0.8f));
-        g.drawText (juce::String (juce::CharPointer_UTF8 ("intervals â¾")), juce::Rectangle<float> (4.f, 2.f, w - 8.f, 11.f), juce::Justification::centredLeft, false);
-    }
-    if (snap == 2)
-    {
-        static const char* roots[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-        g.setFont (sans (9.f, 500)); g.setColour (withA (Pl.text, 0.8f));
-        g.drawText (juce::String (roots[(int) pr.value (P::Root) % 12]) + " " + scaleNames()[(int) pr.value (P::ScaleType)] + juce::String (juce::CharPointer_UTF8 (" \xe2\x96\xbe")),
-                    juce::Rectangle<float> (4.f, 2.f, w - 8.f, 11.f), juce::Justification::centredLeft, false);
-    }
+    for (int pass = 0; pass < 2; ++pass)
+        for (const auto& k : ks)
+        {
+            if (k.black != (pass == 1)) continue;
+            const bool on = k.inRange && lit (k.step), hot = k.inRange && k.step == hoverStep && hovering;
+            const auto r = k.r;
+            // white keys pale, black keys dark (like keys); the ones the nodes can land on in the section's colour
+            if (k.black)
+            {
+                g.setColour (on ? accent : juce::Colour (0xff0B0C14)); g.fillRoundedRectangle (r, 2.f);
+                if (hot) { g.setColour (on ? C::cream : accent); g.drawRoundedRectangle (r, 2.f, 1.4f); }
+            }
+            else
+            {
+                g.setColour (on ? withA (accent, 0.8f) : withA (C::body, k.inRange ? 0.22f : 0.07f)); g.fillRoundedRectangle (r, 3.f);
+                if (hot) { g.setColour (on ? C::cream : accent); g.drawRoundedRectangle (r, 3.f, 1.4f); }
+            }
+            if (! k.inRange) continue;
+            // the root (a scale) or the note you play (intervals): a small ring at the foot of its key
+            const bool home = snap == 2 ? ((k.midi % 12) == root) : k.step == 0;
+            const float fy = r.getBottom() - 6.f;
+            if (home) { g.setColour (on || ! k.black ? C::win : C::cream); g.drawEllipse (r.getCentreX() - 3.f, fy - 3.f, 6.f, 6.f, 1.4f); }
+            else if (snap == 2 && ! k.black && ks.size() <= 14)
+            {
+                g.setFont (sans (9.f, 500)); g.setColour (on ? C::win : withA (C::win, 0.75f));
+                g.drawText (names[k.midi % 12], juce::Rectangle<float> (r.getX(), fy - 6.f, r.getWidth(), 11.f), juce::Justification::centred, false);
+            }
+            // the nodes sounding on it
+            const int idx = snap == 2 ? k.midi % 12 : k.step;
+            if (idx >= 0 && idx < 64 && onKey[(size_t) idx] > 0)
+            {
+                const int n = std::min (4, onKey[(size_t) idx]);
+                for (int d = 0; d < n; ++d)
+                {
+                    g.setColour (withA (on ? C::win : C::cream, 0.45f + 0.55f * heardOn[(size_t) idx]));
+                    const float dy = k.black ? r.getY() + 4.f : r.getBottom() - (home || (snap == 2 && ks.size() <= 14) ? 17.f : 9.f);   // (below the black keys)
+                    g.fillEllipse (r.getCentreX() - 2.f + ((float) d - (float) (n - 1) * 0.5f) * 5.f, dy, 4.f, 4.f);
+                }
+            }
+        }
+    // the header: what is picked (a menu)
+    g.setFont (sans (9.f, 500)); g.setColour (withA (Pl.text, 0.8f));
+    const juce::String arrow (juce::CharPointer_UTF8 (" \xe2\x96\xbe"));
+    const juce::String head = snap == 1 ? "intervals" + arrow
+                                        : juce::String (names[root % 12]) + " " + scaleNames()[(int) pr.value (P::ScaleType)] + arrow;
+    g.drawText (head, juce::Rectangle<float> (4.f, 1.f, w * 0.5f, 12.f), juce::Justification::centredLeft, false);
+    g.setColour (C::quiet);
+    g.drawText (snap == 1 ? juce::String ("two octaves up from your note (and as far down)") : juce::String ("click the keys for your own scale"),
+                juce::Rectangle<float> (w * 0.4f, 1.f, w * 0.6f - 4.f, 12.f), juce::Justification::centredRight, false);
 }
 
-int PitchView::stepAt (float x) const
-{
-    const float w = (float) getWidth();
-    const int o = juce::roundToInt ((x - w * 0.5f) / (w * 0.5f - 6.f) * 26.f);
-    return std::abs (o) <= 24 ? o : 0;
-}
+int PitchView::stepAt (float x) const { return keyAt ({ x, (float) getHeight() - 4.f }); }
 
 void PitchView::mouseMove (const juce::MouseEvent& e)
 {
     auto& pr = host.proc();
     const int snap = (int) pr.value (P::Snap);
-    const bool picks = snap == 1 || (snap == 2 && (int) pr.value (P::ScaleType) == kCustomScale);
-    const int s = picks && e.position.y > 16.f ? stepAt (e.position.x) : 0;
-    if (s != hoverStep) { hoverStep = s; repaint(); }
-    if (picks && e.position.y > 16.f)
+    const int s = snap > 0 && e.position.y > 14.f ? keyAt (e.position) : -100;
+    const bool was = hovering;
+    hovering = s > -100;
+    if (s != hoverStep || was != hovering) { hoverStep = s; repaint(); }
+    if (! hovering) return;
+    static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    static const char* iv[] = { "unison", "minor 2nd", "2nd", "minor 3rd", "3rd", "4th", "tritone", "5th", "minor 6th", "6th", "minor 7th", "7th", "octave" };
+    if (snap == 1)
     {
-        static const char* iv[] = { "unison", "minor 2nd", "2nd", "minor 3rd", "3rd", "4th", "tritone", "5th", "minor 6th", "6th", "minor 7th", "7th", "octave" };
         const int a = std::abs (s);
         const juce::String name = a <= 12 ? iv[a] : juce::String (iv[a - 12]) + " + octave";
         host.showHelp (s == 0 ? juce::String ("the note you play: always there")
-                              : (snap == 1 ? "click: " + name + (s > 0 ? " up" : " down") + " on or off (up and down together)"
-                                           : juce::String ("click: this note of the custom scale on or off (in every octave)")));
+                              : name + (lit (s) ? ": on" : ": off") + " (click to switch it; up and down together)");
+    }
+    else
+    {
+        const bool own = (int) pr.value (P::ScaleType) == kCustomScale;
+        host.showHelp (juce::String (names[(60 + s) % 12]) + (lit (s) ? ": in the scale" : ": not in the scale")
+                       + (own ? " (click to switch it)" : " (click to switch it: the scale becomes your own, starting from this one)"));
     }
 }
 
-void PitchView::mouseExit (const juce::MouseEvent&) { if (hoverStep != 0) { hoverStep = 0; repaint(); } }
+void PitchView::mouseExit (const juce::MouseEvent&) { if (hovering) { hovering = false; repaint(); } }
 
 void PitchView::mouseUp (const juce::MouseEvent& e)
 {
     auto& pr = host.proc();
     const int snap = (int) pr.value (P::Snap);
-    if (e.position.y > 16.f)
+    if (e.position.y > 14.f && snap > 0)
     {
-        // the picker: intervals (up and down together), or the custom scale's notes (in every octave)
-        const int s = stepAt (e.position.x);
-        if (s == 0) return;
-        if (snap == 1) pr.setIntervals (pr.intervalsNow() ^ (1u << std::abs (s)));
-        else if (snap == 2 && (int) pr.value (P::ScaleType) == kCustomScale)
+        // the picker: intervals (up and down together), or a note of the scale (in every octave). A named scale
+        // becomes your own, starting from its notes
+        const int s = keyAt (e.position);
+        if (s <= -100) return;
+        if (snap == 1) { if (s != 0) pr.setIntervals (pr.intervalsNow() ^ (1u << std::abs (s))); }
+        else
         {
-            const auto& v = host.view();
-            const int note = v.newest >= 0 ? v.voices[(size_t) v.newest].note : 60;
-            const int pc = ((note + s - (int) pr.value (P::Root)) % 12 + 12) % 12;
-            pr.setCustomScale ((uint16_t) (pr.customScaleNow() ^ (1u << pc)));
+            const int st = (int) pr.value (P::ScaleType);
+            const uint16_t mask = st == kCustomScale ? pr.customScaleNow() : scaleMask (st);
+            const int pc = (((60 + s - (int) pr.value (P::Root)) % 12) + 12) % 12;
+            const auto next = (uint16_t) (mask ^ (1u << pc));
+            if (next != 0)
+            {
+                pr.setCustomScale (next);
+                if (st != kCustomScale) pr.setValue (P::ScaleType, (float) kCustomScale);
+            }
         }
         repaint();
         return;
@@ -839,11 +1012,12 @@ void AmpView::paint (juce::Graphics& g)
     auto sc = [] (float x) { return std::log (1.f + x * 8.f) / std::log (1.f + 40.f * 8.f); };
     if (trig)
     {
-        // the note fades in (attack) to the level between hits (sustain); each hit rises out of it (its attack, up to
-        // 80 ms) and falls back (decay); release at the end
+        // the note fades in (attack) to the level between hits (sustain); each hit rises out of it (node attack) and
+        // falls back (node release); release at the end
         const float x0 = 5.f, y0 = h - 5.f, top = 6.f, yS = y0 - S * (y0 - top);
         const float wa = 6.f + sc (A) * (w * 0.3f), wr = sc (R) * (w * 0.3f), ws = w - 10.f - wa - wr;
-        const float ha = std::max (2.f, sc (std::min (A, 0.08f)) * ws * 0.3f), hd = 4.f + sc (D) * ws * 0.35f;
+        const float ha = std::max (2.f, sc (tNodeAtt (liveNorm (P::NodeAtt))) * ws * 0.3f), hd = 4.f + sc (tNodeRel (liveNorm (P::NodeRel))) * ws * 0.35f;
+        juce::ignoreUnused (D);
         juce::Path p;
         p.startNewSubPath (x0, y0);
         p.lineTo (x0 + wa, yS);

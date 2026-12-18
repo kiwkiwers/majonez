@@ -87,6 +87,8 @@ std::vector<ParamInfo> build()
     b.f ("scale", "size", "boundary", 0.2f, 1.f, 0.86f, Scope::Voice, pct, "size: how far the swarm roams, and so how wide it sounds (and how much of it the Observer can reach)");
     b.f ("spin", "spin", "boundary", -1.f, 1.f, 0.12f, Scope::Voice, bip, "spin: turns the Boundary, left or right").bipolar = true;
     b.f ("warp", "warp", "boundary", 0.f, 1.f, 0.24f, Scope::Voice, pct, "warp: no longer used (the Boundary keeps its shape)").automatable = false;
+    b.b ("bound", "boundary", "boundary", true,
+         "boundary: on, the swarm keeps inside the Boundary (its shape, size and spin); off, there is none: the nodes roam the whole field and bounce off its edges");
     b.f ("speed", "speed", "motion", 0.f, 1.f, 0.34f, Scope::Node, pct, "speed: how fast the nodes travel");
     b.f ("chaos", "chaos", "motion", 0.f, 1.f, 0.26f, Scope::Node, pct, "chaos: from tidy geometric orbits to scattered wandering");
     b.i ("nodes", "nodes", "motion", 1, kMaxNodes, 32, [] (float v) { return juce::String (juce::roundToInt (v)); },
@@ -114,8 +116,8 @@ std::vector<ParamInfo> build()
          "reach: how far the Observer reaches. nodes inside its glow get more of every control linked to the field");
     b.f ("focus", "focus", "observer", 0.f, 1.f, 0.3f, Scope::Voice, pct,
          "focus: how much louder the nodes near the Observer are. all the way up, only the nodes in its glow sound");
-    b.c ("obsMove", "moves", "observer", { "still", "wander", "orbit", "follow the swarm", "keep away", "follow your playing", "hunt" }, 0,
-         "moves: the Observer travels on its own. wander drifts about; orbit circles where you put it; follow the swarm goes to its middle; keep away flees it; follow your playing goes right for high notes and up for hard ones; hunt chases one node after another");
+    b.c ("obsMove", "moves", "observer", { "still", "wander", "orbit", "follow the swarm", "keep away", "follow your playing", "hunt", "your path" }, 0,
+         "moves: the Observer travels on its own. wander drifts about; orbit circles where you put it; follow the swarm goes to its middle; keep away flees it; follow your playing goes right for high notes and up for hard ones; hunt chases one node after another; your path goes round a loop you draw in the field");
     b.f ("obsPace", "pace", "observer", 0.f, 1.f, 0.35f, Scope::None, [] (float v) { return timeText (obsPeriod (v)); },
          "pace: how long the Observer takes for a round (orbit, wander) or to reach where it is going");
     b.c ("obsGrid", "pace", "observer", gridNames(), 2, "pace, in time: one round (or one hunt) takes this long on the song\xe2\x80\x99s grid");
@@ -132,9 +134,10 @@ std::vector<ParamInfo> build()
     b.f ("markAY", "marker A y", "sends", 0.f, 1.f, 0.35f, Scope::None, pct, "marker A: where send A listens, top to bottom");
     b.f ("markBX", "marker B x", "sends", 0.f, 1.f, 0.7f, Scope::None, pct, "marker B: where send B listens, left to right");
     b.f ("markBY", "marker B y", "sends", 0.f, 1.f, 0.65f, Scope::None, pct, "marker B: where send B listens, top to bottom");
-    b.c ("trig", "hits", "trigger", { "off", "ring", "walls", "lanes" }, 0,
-         "hits: nodes sound only when they are hit, each with its own short envelope (attack and decay from the amp). ring: as they cross the ring; walls: as they bounce off the Boundary (a spinning triangle knocks the swarm 3 times a turn, a square 4, a star 5); lanes: on the rhythm lanes' steps");
-    b.f ("ring", "ring", "trigger", 0.1f, 0.95f, 0.56f, Scope::Voice, pct, "ring: where the trigger ring sits. a node sounds as it crosses it");
+    b.c ("hits", "hits", "trigger", { "off", "walls", "lanes" }, 0,
+         "hits: off, every node sounds all the time (as the Observer hears it); walls, a node sounds as it bounces off the Boundary; lanes, the rhythm lanes strike the swarm on their steps");
+    b.c ("sees", "sees", "trigger", { "all the time", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32" }, 0,
+         "sees: all the time, or the Observer takes in the swarm once a step and holds it till the next, so the nodes come and go on the beat (each fading in and out by its node attack and release)");
     b.c ("hitsGrid", "hits land on", "trigger", gridNames(), 7,
          "hits land on: in time, a node that is hit waits for the next step of this length, so the swarm plays in time");
     b.b ("inTime", "in time", "grid", false,
@@ -205,6 +208,10 @@ std::vector<ParamInfo> build()
     b.f ("dec", "decay", "amp", 0.f, 1.f, 0.42f, Scope::Voice, [] (float v) { return timeText (tDec (v)); }, "decay: how quickly it falls to the sustain level");
     b.f ("sus", "sustain", "amp", 0.f, 1.f, 0.68f, Scope::Voice, pct, "sustain: the level while you hold the key");
     b.f ("rel", "release", "amp", 0.f, 1.f, 0.48f, Scope::Voice, [] (float v) { return timeText (tRel (v)); }, "release: how long it rings after you let go");
+    b.f ("nodeAtt", "node attack", "amp", 0.f, 1.f, 0.303f, Scope::Voice, [] (float v) { return v < 0.002f ? juce::String ("at once") : timeText (tNodeAtt (v)); },
+         "node attack: how each node fades in as the Observer comes to hear it (with hits: each hit's attack)");
+    b.f ("nodeRel", "node release", "amp", 0.f, 1.f, 0.552f, Scope::Voice, [] (float v) { return v < 0.002f ? juce::String ("at once") : timeText (tNodeRel (v)); },
+         "node release: how each node fades out as it leaves the Observer's hearing (with hits: how long each hit rings)");
     b.f ("velsens", "velocity", "amp", 0.f, 1.f, 0.7f, Scope::None, pct, "velocity: how much louder playing harder makes it");
     const char* envName[] = { "env 2", "env 3" };
     const char* eid[2][4] = { { "e2a", "e2d", "e2s", "e2r" }, { "e3a", "e3d", "e3s", "e3r" } };

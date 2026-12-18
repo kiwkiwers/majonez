@@ -10,15 +10,17 @@ namespace
 struct Builder
 {
     MajonezProcessor& p;
-    juce::ValueTree legacy { "params" };                  // the syncs from before the one grid (gridFromOld reads them)
+    juce::ValueTree legacy { "params" };                  // what the preset says, in the words of its time (soundFromOld reads it)
     void set (const char* id, float v)
     {
         const int i = paramIndex (id);
-        if (i < 0 && juce::StringArray { "speedSync", "spinSync", "trigSync", "seqSync", "seqDiv" }.contains (id)) { legacy.setProperty (id, v, nullptr); return; }
+        legacy.setProperty (id, v, nullptr);
+        if (i < 0 && juce::StringArray { "speedSync", "spinSync", "trigSync", "seqSync", "seqDiv", "trig", "ring" }.contains (id)) return;
         jassert (i >= 0);
         if (i >= 0) p.setValue (i, v);
         if (i == P::Spread) p.setValue (P::SpreadDn, v);      // both ways alike, unless the preset says otherwise after
     }
+    void lanes (const std::function<void (RhythmLanes&)>& f) { RhythmLanes r; f (r); p.engine.setRhythm (r); }
     void fx (int slot, int type, std::initializer_list<std::pair<const char*, float>> vals = {})
     {
         p.setSlotType (slot, type);
@@ -114,7 +116,7 @@ const Factory kFactory[] = {
     { "ring runner", "sequence", [] (Builder& b) {
         b.set ("shape", 2.f); b.set ("scale", 0.92f); b.set ("spin", 0.32f); b.set ("warp", 0.1f); b.set ("speed", 0.62f); b.set ("chaos", 0.08f);
         b.set ("nodes", 16); b.set ("ring", 0.6f); b.set ("position", 5.2f); b.set ("spread", 0.5f); b.set ("att", 0.f); b.set ("dec", 0.2f);
-        b.set ("sus", 0.f); b.set ("rel", 0.3f); b.set ("fold", 0.25f); b.set ("trig", 1); b.set ("trigSync", 14); b.set ("snap", 2); b.set ("speedSync", 9);
+        b.set ("sus", 0.f); b.set ("rel", 0.3f); b.set ("fold", 0.25f); b.set ("trig", 1); b.set ("trigSync", 14); b.set ("snap", 2); b.set ("speedSync", 4);
         b.link (Src::Hit, "cutoff", 0.f, 0.25f);
         b.fx (A0, chimera::FXDelay, { { "mode", 1.f }, { "fb", 0.5f } });
         b.fx (B0, chimera::FXSpring, { { "mix", 1.f } });
@@ -473,7 +475,9 @@ const Factory kFactory[] = {
         b.set ("sendA", 0.3f);
         b.set ("master", -0.9f); } },
     { "string swarm", "pluck", [] (Builder& b) {        // every hit is a breath of noise into a comb tuned to the node: plucked strings
-        b.set ("nodes", 16); b.set ("trig", 1); b.set ("trigSync", 14); b.set ("ring", 0.52f); b.set ("shape", 0.4f); b.set ("speed", 0.6f);
+        // (hits from the lanes: the nearest and the near quarter of the swarm, each on its own euclidean pattern)
+        b.set ("nodes", 16); b.set ("hits", 2); b.set ("shape", 0.4f); b.set ("speed", 0.6f);
+        b.lanes ([] (RhythmLanes& r) { r.lane[0].on = false; r.lane[1].on = true; r.lane[2].on = true; });
         b.set ("chaos", 0.32f); b.set ("snap", 2); b.set ("scaleType", 7); b.set ("spread", 0.55f); b.set ("position", 0.f);
         b.set ("noise", 1.f); b.set ("fmode", 4); b.set ("fmodel", 2); b.set ("keytrack", 1.f); b.set ("fquant", 1);
         b.set ("cutoff", std::log (261.63f / 20.f) / std::log (1000.f)); b.set ("res", 0.95f);
@@ -695,6 +699,7 @@ void MajonezProcessor::initSound()
     setIntervals (kHarmonicIntervals);
     setCustomScale (kMajorMask);
     engine.setRhythm (RhythmLanes());
+    engine.setObsPath (ObsPath());
     setUserTable (nullptr);
     for (auto& ln : lanes) ln = NodeLane();
     seqSteps = defaultSeq();
@@ -718,7 +723,7 @@ void MajonezProcessor::loadPreset (int index)
         initSound();
         Builder b { *this };
         kFactory[pi.factoryIndex].build (b);
-        gridFromOld (b.legacy);
+        soundFromOld (b.legacy);
     }
     else
     {

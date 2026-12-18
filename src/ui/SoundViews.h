@@ -54,6 +54,9 @@ private:
     float idleTime = 0.f;
     bool grabbing = false, dropHot = false;
     int dragMark = -1;                                   // sends by place: the marker being dragged (0 A, 1 B)
+    bool drawing = false;                                // moves: your path, a new loop being drawn
+    std::vector<juce::Point<float>> stroke;              // ... as drawn (knob units)
+    bool onPathMiddle (juce::Point<float> p) const;
     int markAt (juce::Point<float> p) const;
     struct Ripple { float x, y; double t; juce::Colour c; };
     std::vector<Ripple> ripples;
@@ -81,8 +84,13 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
 private:
-    int hoverStep = 0;
+    int hoverStep = -100;
+    bool hovering = false;
     int stepAt (float x) const;
+    struct Key { int step, midi; bool black, inRange; juce::Rectangle<float> r; };
+    std::vector<Key> keys() const;                // the picker's keys (scale: C to B; intervals: two octaves up from the note)
+    int keyAt (juce::Point<float> p) const;       // its step (-100: none)
+    bool lit (int step) const;                    // a note the nodes can land on
 };
 class FilterView : public Canvas { public: using Canvas::Canvas; void paint (juce::Graphics&) override; };
 class AmpView : public Canvas { public: using Canvas::Canvas; void paint (juce::Graphics&) override; };

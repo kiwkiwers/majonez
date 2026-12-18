@@ -37,7 +37,8 @@ struct BlockCtx
     int nodes = 32, snap = 1, root = 0, netMode = 0, octave = 0;
     uint32_t intervals = kHarmonicIntervals;
     bool tuneSteps = false, ratioSteps = false, posSteps = false;
-    int hitsFrom = 0;                     // 1 the ring, 2 the walls, 3 the rhythm lanes
+    int hitsFrom = 0;                     // 1 the walls, 2 the rhythm lanes
+    bool seeStep = true;                  // sees: the Observer takes in the swarm afresh (all the time: every block)
     std::array<float, 4> laneHit {};      // rhythm lanes: a step falls in this block (its strength: 0.7 a hit, 1 an accent)
     std::array<int, 4> laneBand {};
     float salaDepth = 0.f;                // sala: how far back the nodes away from the Observer go (0: no split)
@@ -77,6 +78,7 @@ struct VoiceView
     bool released = false;
     std::array<float, kMaxNodes> x {}, y {}, w {}, hit {}, pos {}, pitch {}, cut {}, level {}, drift {}, nseq {};
     float spinA = 0.f, shape = 0.f, scale = 1.f, warp = 0.f, warpT = 0.f;
+    bool open = false;                    // no Boundary: the whole field
 };
 
 struct Env
@@ -155,6 +157,7 @@ private:
     Env amp, env2, env3;
     std::array<float, kNumLFOs> lfoPh {}, lfoHold {}, lfoPrev {};
     std::array<float, kMaxNodes> hit {}, hitAtt {}, hitTop {};
+    std::array<float, kMaxNodes> held {}, heard {};   // what the Observer took in (sees), and as each node fades in and out of it
     std::array<float, kMaxNodes> spd {}, chs {};
     std::array<bool, kMaxNodes> pending {};          // crossed the ring, waiting for the grid (trigger sync)
     std::array<float, kMaxNodes> driftV {}, nseqV {};

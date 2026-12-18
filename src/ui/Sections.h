@@ -1,5 +1,6 @@
-// majonez: the seven sections (voices, timbre, filter, envelope, field, motion, trigger), one line each with its
-// main value; one open at a time, with its picture and its values as bars in the section's colour.
+// majonez: the eight sections (voices, timbre, filter, envelope, field, motion, rhythm, play), one line each with its
+// main value; one open at a time (or none), with its picture and its values as bars in the section's colour. A bar that
+// does nothing in the present setting is not shown (shape, size and spin with no Boundary; the poly legato controls).
 #pragma once
 #include "SoundViews.h"
 
@@ -46,13 +47,27 @@ private:
     std::unique_ptr<Pill> lanes;
 };
 
+// how notes play: one at a time or many, gliding or not, each taking over from the last (poly legato)
+class PlayView : public Canvas
+{
+public:
+    explicit PlayView (UiHost& h);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void tick() override;
+    std::function<void()> onLegato;
+private:
+    std::unique_ptr<Pill> legato;
+};
+
 class Sections : public juce::Component
 {
 public:
     Sections (UiHost& h, FieldView& field);
     void tick();
     void open (int k);
-    int openIndex() const noexcept { return openK; }
+    int openIndex() const noexcept { return openK; }     // -1: all shut
+    void toggle (int k);
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -61,8 +76,10 @@ public:
     std::function<void (int)> onTouch;              // a value grabbed (the lane follows the node controls)
     std::function<void()> onLoadTable;
     std::function<void()> onLanes;               // the rhythm lanes' editor
+    std::function<void()> onLegato;              // the poly legato pop-up (its presets and finer controls)
     std::vector<Knob*> allBars() const;
-    static constexpr int kHead = 36, kViz = 52;
+    static constexpr int kHead = 32, kViz = 52;
+    static constexpr int kNum = 8;
 private:
     UiHost& host;
     struct Sec
@@ -75,7 +92,7 @@ private:
         juce::Path glyph;
         int contentH = 0;
     };
-    std::array<std::unique_ptr<Sec>, 7> secs;
+    std::array<std::unique_ptr<Sec>, kNum> secs;
     std::unique_ptr<PitchView> pitch;
     std::unique_ptr<FramesView> frames;
     std::unique_ptr<FilterView> filter;
@@ -83,10 +100,15 @@ private:
     std::unique_ptr<ReachView> reach;
     std::unique_ptr<MotionView> motion;
     std::unique_ptr<TriggerView> trigger;
+    std::unique_ptr<PlayView> play;
     int openK = 1, closingK = -1, hoverK = -1;
     bool envTrig = false;
     double openAt = -9.0, closeAt = -9.0;
-    std::array<float, 7> shownH {};
+    std::array<float, kNum> shownH {};
+    juce::String shownSig;                       // which bars are shown (they come and go with the setting)
+    bool shown (int p) const;
+    juce::String shownNow() const;
+    int heightOf (const Sec& s) const;
     juce::String mainValue (int k) const;
     int headAt (float y) const;
 };

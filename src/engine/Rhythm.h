@@ -20,6 +20,20 @@ struct RhythmLane
     uint8_t at (int i) const noexcept;
 };
 
+// the Observer's own path (moves: your path): a closed loop drawn in the field, kept as points around its middle (knob
+// units, evenly spaced along it); the Observer goes round it once a lap, the x and y knobs where its middle sits
+struct ObsPath
+{
+    static constexpr int kPoints = 64;
+    std::array<float, kPoints> x {}, y {};
+    ObsPath();                            // a figure eight
+    // from points as drawn (knob units): their middle (out), and the loop, evenly spaced
+    static ObsPath fromStroke (const std::vector<juce::Point<float>>& pts, juce::Point<float>& middle);
+    juce::Point<float> at (float lap) const noexcept;    // where on it, a lap in 0..1
+    juce::String toString() const;
+    static ObsPath fromString (const juce::String& s);
+};
+
 struct RhythmLanes
 {
     std::array<RhythmLane, 4> lane;

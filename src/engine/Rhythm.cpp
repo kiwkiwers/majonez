@@ -1,4 +1,5 @@
 #include "Rhythm.h"
+#include "Swarm.h"
 
 namespace mz
 {
@@ -73,5 +74,72 @@ RhythmLanes RhythmLanes::fromTree (const juce::ValueTree& t)
         }
     }
     return r;
+}
+// ---------------------------------------------------------------- the Observer's path
+ObsPath::ObsPath()
+{
+    // a figure eight, about as wide as the Observer's orbit, as tall
+    for (int i = 0; i < kPoints; ++i)
+    {
+        const float t = kTwoPi * (float) i / (float) kPoints;
+        x[(size_t) i] = 0.2f * std::sin (t);
+        y[(size_t) i] = 0.2f * (kFieldW / kFieldH) * std::sin (t) * std::cos (t);
+    }
+}
+ObsPath ObsPath::fromStroke (const std::vector<juce::Point<float>>& pts, juce::Point<float>& middle)
+{
+    ObsPath p;
+    if (pts.size() < 3) { middle = pts.empty() ? juce::Point<float> (0.5f, 0.5f) : pts.front(); return p; }
+    // its middle (the average of the points)
+    juce::Point<float> m;
+    for (auto q : pts) m += q;
+    m /= (float) pts.size();
+    middle = m;
+    // along it (and back to the start: a loop), in the field's own proportions
+    std::vector<juce::Point<float>> loop (pts);
+    loop.push_back (pts.front());
+    std::vector<float> at (loop.size(), 0.f);
+    for (size_t i = 1; i < loop.size(); ++i)
+        at[i] = at[i - 1] + std::hypot ((loop[i].x - loop[i - 1].x) * kFieldW, (loop[i].y - loop[i - 1].y) * kFieldH);
+    const float len = at.back();
+    if (len < 1.0e-4f) return p;
+    size_t j = 1;
+    for (int k = 0; k < kPoints; ++k)
+    {
+        const float want = len * (float) k / (float) kPoints;
+        while (j < loop.size() - 1 && at[j] < want) ++j;
+        const float seg = std::max (1.0e-6f, at[j] - at[j - 1]), f = juce::jlimit (0.f, 1.f, (want - at[j - 1]) / seg);
+        const auto q = loop[j - 1] + (loop[j] - loop[j - 1]) * f;
+        p.x[(size_t) k] = q.x - m.x; p.y[(size_t) k] = q.y - m.y;
+    }
+    return p;
+}
+juce::Point<float> ObsPath::at (float lap) const noexcept
+{
+    float u = (lap - std::floor (lap)) * (float) kPoints;
+    const int a = std::min (kPoints - 1, (int) u), b = (a + 1) % kPoints;
+    u -= (float) a;
+    return { x[(size_t) a] + (x[(size_t) b] - x[(size_t) a]) * u, y[(size_t) a] + (y[(size_t) b] - y[(size_t) a]) * u };
+}
+juce::String ObsPath::toString() const
+{
+    juce::String s;
+    for (int i = 0; i < kPoints; ++i) s << juce::String (x[(size_t) i], 4) << "," << juce::String (y[(size_t) i], 4) << (i + 1 < kPoints ? " " : "");
+    return s;
+}
+ObsPath ObsPath::fromString (const juce::String& s)
+{
+    ObsPath p;
+    juce::StringArray pts;
+    pts.addTokens (s, " ", "");
+    pts.removeEmptyStrings();
+    if (pts.size() != kPoints) return p;
+    for (int i = 0; i < kPoints; ++i)
+    {
+        const float a = pts[i].upToFirstOccurrenceOf (",", false, false).getFloatValue(), b = pts[i].fromFirstOccurrenceOf (",", false, false).getFloatValue();
+        p.x[(size_t) i] = std::isfinite (a) ? juce::jlimit (-1.f, 1.f, a) : 0.f;
+        p.y[(size_t) i] = std::isfinite (b) ? juce::jlimit (-1.f, 1.f, b) : 0.f;
+    }
+    return p;
 }
 } // namespace mz

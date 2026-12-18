@@ -99,6 +99,11 @@ namespace IrP { enum : int { Ir, Mix, Predelay, Start, Length, Size, Reverse, Lo
                              Count }; }
 // rain (majonez, after deszcz): drops cut from the notes you play fall again on the notes you hold
 namespace RainP { enum : int { Weather, Intensity, Follow, Size, Variation, Mix, Length, Gutter, Octaves, Grid, Same, Hold, Count }; }
+// rain's octaves: which of -2, -1, the note, +1, +2 the drops fall on (bits 0..4). The choice keeps the old ones in
+// their place (none: 0, +-1: 16, +-2: 32 of 33), so a sound or preset from before falls the same
+int rainOctMask (int index) noexcept;
+int rainOctIndex (int mask) noexcept;
+constexpr int kRainOctChoices = 33;
 // glitch shifter (classic, 2.12), after Airwindows GlitchShifter: a pitch shifter that splices at zero crossings, no fades
 namespace GlsP { enum : int { Note, Fine, Tight, Fb, Mix, Out, Count }; }
 // distance (classic, 2.12), after Airwindows Distance3: air between you and the sound, three stages of it

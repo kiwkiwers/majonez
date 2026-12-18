@@ -132,7 +132,7 @@ int main (int argc, char** argv)
             p.setRateAndBufferSizeDetails (48000.0, 256);
             p.prepareToPlay (48000.0, 256);
             p.loadPreset (c);
-            std::printf ("%s: ring %.2f\n", p.presetName.toRawUTF8(), p.value (P::Ring) * p.value (P::Scale));
+            std::printf ("%s: size %.2f\n", p.presetName.toRawUTF8(), p.value (P::Scale));
             juce::AudioBuffer<float> buf (2, 256);
             std::array<float, kMaxNodes> lastH {};
             int rises = 0;
@@ -303,6 +303,11 @@ window:
                     e->tickForTests();
                 }
             };
+            // a note held from the first frame on (the int the notes get is the position within each frame's run)
+            // (the player takes the callback by value, each frame: what it remembers lives outside it)
+            auto hold = [] (int note) { auto done = std::make_shared<bool> (false);
+                return std::function<void (juce::MidiBuffer&, int)> ([note, done] (juce::MidiBuffer& m, int) {
+                    if (! *done) { *done = true; m.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 100), 0); } }); };
             drive (0.5, {});
             shot (*e, out.getChildFile ("01 sound idle.png"));
             bool started = false;
@@ -438,7 +443,7 @@ window:
                 p.setValue (P::TuneSteps, 1.f); p.setValue (P::RatioSteps, 1.f); p.setValue (P::Ratio, 2.3f);
                 p.linksChanged();
                 e->setBigLane (true);
-                drive (0.6, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0); });
+                drive (0.6, hold (60));
                 shot (*e, out.getChildFile ("25 bigger lane.png"));
                 check (e->bigLaneOpenForTests() && e->bigLaneForTests()->isVisible(), "the bigger lane opens in the keyboard's row");
                 e->selectSource (Src::Lfo1);
@@ -465,7 +470,7 @@ window:
                     if (b->rowCountForTests() > 2) b->chooseRowForTests (2);
                     b->picturesNowForTests();
                 }
-                drive (1.2, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                drive (1.2, hold (57));
                 shot (*e, out.getChildFile ("27 tables.png"));
                 if (auto* b = e->tableBrowserForTests()) { b->searchForTests ("saw"); b->picturesNowForTests(); }
                 drive (0.8, {});
@@ -489,13 +494,13 @@ window:
             // the rhythm lanes: the editor in the keyboard's row, the rings round the Observer
             {
                 p.loadPreset (1);
-                p.setValue (P::Trig, 3.f); p.setValue (P::Dec, 0.2f);
+                p.setValue (P::Trig, 2.f); p.setValue (P::NodeRel, vNodeRel (tDec (0.2f)));
                 RhythmLanes rl;
                 rl.lane[1].on = true; rl.lane[2].on = true;
                 rl.lane[0].ratchet[6] = 3; rl.lane[0].step[6] = 1; rl.lane[0].chance[10] = 50; rl.lane[0].step[10] = 1;
                 p.engine.setRhythm (rl);
                 e->setRhythmEditor (true);
-                drive (1.3, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                drive (1.3, hold (57));
                 shot (*e, out.getChildFile ("31 rhythm lanes.png"));
                 check (e->rhythmOpenForTests(), "the rhythm lanes open in the keyboard's row");
                 e->setBigLane (true);
@@ -510,7 +515,7 @@ window:
                 p.setValue (P::InTime, 1.f); p.setValue (P::Feel, 1.f); p.setValue (P::Swing, 0.35f);
                 p.setValue (P::SpinFree, 1.f);
                 e->openSectionForTests (5);
-                drive (0.6, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                drive (0.6, hold (57));
                 check (e->barParamForTests (P::Speed) == P::SpeedGrid, "in time: the speed bar picks a division");
                 e->openGrid();
                 drive (0.3, {});
@@ -526,7 +531,7 @@ window:
                 p.loadPreset (1);
                 p.setValue (P::ObsMove, 2.f); p.setValue (P::ObsPace, 0.55f); p.setValue (P::Beam, 0.55f);
                 e->openSectionForTests (4);
-                drive (1.6, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                drive (1.6, hold (57));
                 shot (*e, out.getChildFile ("33 observer.png"));
                 p.setValue (P::ObsMove, 0.f); p.setValue (P::Beam, 0.f);
                 drive (0.3, {});
@@ -538,7 +543,7 @@ window:
                 p.engine.syncSlots();
                 p.setValue (P::PlaceA, 1.f); p.setValue (P::PlaceB, 1.f);
                 p.setValue (P::MarkAX, 0.36f); p.setValue (P::MarkAY, 0.3f); p.setValue (P::MarkBX, 0.62f); p.setValue (P::MarkBY, 0.72f);
-                drive (1.0, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                drive (1.0, hold (57));
                 shot (*e, out.getChildFile ("34 sends by place.png"));
                 e->showPageForTests (true, chainFirstSlot (1));
                 drive (0.4, {});
@@ -546,6 +551,79 @@ window:
                 e->showPageForTests (false, 0);
                 p.setValue (P::PlaceA, 0.f); p.setValue (P::PlaceB, 0.f);
                 p.clearSlot (chainFirstSlot (1)); p.clearSlot (chainFirstSlot (2));
+                drive (0.3, {});
+            }
+            // the keyboard picker (a dorian scale, then intervals), the play section (poly legato), no Boundary, sees
+            {
+                p.loadPreset (1);
+                p.setValue (P::Snap, 2.f); p.setValue (P::ScaleType, 4.f); p.setValue (P::Root, 2.f);
+                e->openSectionForTests (ui::SVoices);
+                drive (0.8, hold (62));
+                shot (*e, out.getChildFile ("36 scale keyboard.png"));
+                p.setValue (P::Snap, 1.f);
+                drive (0.3, {});
+                shot (*e, out.getChildFile ("37 intervals keyboard.png"));
+                p.setValue (P::Snap, 0.f);
+                p.setValue (P::Mode, 3.f);
+                e->openSectionForTests (ui::SPlay);
+                drive (0.5, {});
+                shot (*e, out.getChildFile ("38 play.png"));
+                check (e->barParamForTests (P::LegTime) == P::LegTime, "the play section holds the poly legato controls (shown in poly legato)");
+                p.setValue (P::Mode, 0.f);
+                p.setValue (P::Bound, 0.f); p.setValue (P::Speed, 0.6f);
+                e->openSectionForTests (ui::SField);
+                drive (1.2, {});
+                shot (*e, out.getChildFile ("39 no boundary.png"));
+                p.setValue (P::Bound, 1.f);
+                // your path: a loop drawn, the Observer on it
+                {
+                    std::vector<juce::Point<float>> stroke;
+                    for (int i = 0; i < 40; ++i) { const float a = kTwoPi * (float) i / 40.f; stroke.push_back ({ 0.5f + 0.25f * std::cos (a) * (1.f + 0.35f * std::sin (3.f * a)), 0.5f + 0.32f * std::sin (a) }); }
+                    juce::Point<float> mid;
+                    p.engine.setObsPath (ObsPath::fromStroke (stroke, mid));
+                    p.setValue (P::ObsX, mid.x); p.setValue (P::ObsY, mid.y); p.setValue (P::ObsMove, 7.f); p.setValue (P::ObsPace, 0.6f);
+                    drive (1.0, hold (57));
+                    shot (*e, out.getChildFile ("42 your path.png"));
+                    p.setValue (P::ObsMove, 0.f);
+                }
+                p.setValue (P::Trig, 1.f); p.setValue (P::Sees, 4.f);
+                e->openSectionForTests (ui::STrigger);
+                drive (0.5, {});
+                shot (*e, out.getChildFile ("40 rhythm sees.png"));
+                e->openSectionForTests (ui::SEnvelope);
+                drive (0.4, {});
+                shot (*e, out.getChildFile ("41 node attack and release.png"));
+                p.setValue (P::Trig, 0.f); p.setValue (P::Sees, 0.f);
+                drive (0.3, {});
+            }
+            // the effect pictures that listen: each effect alone in the main chain, a phrase played and let go
+            {
+                p.loadPreset (1);
+                const std::pair<int, const char*> fxs[] = { { chimera::FXSwamp, "bagno" }, { chimera::FXOver, "over" }, { chimera::FXGon, "gon" },
+                    { chimera::FXPhaser, "phaser" }, { chimera::FXReverb, "reverb" }, { chimera::FXDistance, "distance" }, { chimera::FXComp, "comp" },
+                    { chimera::FXStereo, "stereo" }, { chimera::FXRing, "ring" }, { chimera::FXEq, "eq" }, { chimera::FXDrive, "drive" },
+                    { chimera::FXDelay, "delay" }, { chimera::FXLoFi, "lofi" }, { chimera::FXGlitch, "glitch" } };
+                int n = 0;
+                for (const auto& f : fxs)
+                {
+                    for (int sl = 0; sl < kNumSlots; ++sl) p.clearSlot (sl);
+                    p.setSlotType (0, f.first);
+                    p.engine.syncSlots();
+                    e->showPageForTests (true, 0);
+                    p.setValue (P::Sus, 0.2f); p.setValue (P::Dec, 0.3f); p.setValue (P::Rel, 0.2f); p.setValue (P::Att, 0.f);   // (short notes: tails and echoes show)
+                    auto frames = std::make_shared<int> (0);
+                    drive (2.0, [frames] (juce::MidiBuffer& m, int pos) {
+                        if (pos != 0) return;
+                        const int fr = ++*frames;           // (frames: 60 a second)
+                        if (fr == 1 || fr == 35) m.addEvent (juce::MidiMessage::noteOn (1, fr == 1 ? 57 : 64, (juce::uint8) 110), 0);
+                        if (fr == 15 || fr == 50) m.addEvent (juce::MidiMessage::noteOff (1, fr == 15 ? 57 : 64), 0);
+                    });
+                    shot (*e, out.getChildFile (juce::String::formatted ("fx %02d %s.png", ++n, f.second)));
+                }
+                for (int sl = 0; sl < kNumSlots; ++sl) p.clearSlot (sl);
+                p.engine.syncSlots();
+                e->showPageForTests (false, 0);
+                check (p.engine.rack.tap.slot.load() == -1, "the effect pictures stop listening when the effects page closes");
                 drive (0.3, {});
             }
             check (true, "window drawn (see the PNG files)");

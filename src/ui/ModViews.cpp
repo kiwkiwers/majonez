@@ -13,7 +13,7 @@ juce::String srcHelp (int s)
         case Src::NodeX:   return "node x: where each node is, left (-1) to right (+1) across the Boundary. on an effect: where the swarm's centre is";
         case Src::NodeY:   return "node y: where each node is, top (-1) to bottom (+1). on an effect: where the swarm's centre is";
         case Src::NodeRnd: return "node random: a fixed random number for every node. spreads any knob across the swarm (not on effects: there it would never move)";
-        case Src::Hit:     return "hit: flashes as a node crosses the trigger ring, and fades with the amp decay. on an effect: how much hitting is going on";
+        case Src::Hit:     return "hit: flashes as a node is hit (the walls or the lanes), rising and falling by the node attack and release. on an effect: how much hitting is going on";
         case Src::Drift:   return "drift: smooth random, every node its own. each wanders to a new value at the rate you set. on an effect: node 1's drift";
         case Src::NodeSeq: return "node seq: the sequencer's steps, every node on its own step (node shift apart), so a pattern runs across the swarm. on an effect: node 1's step";
         case Src::Seq:     return "sequencer: up to 16 steps you draw, locked to the song or running free; one for everything or one per note";
@@ -624,8 +624,8 @@ void ModEditor::rebuildSource()
     else if (src == Src::Field) { knob (P::Reach, 32.f); knob (P::Focus, 32.f); }
     else if (src == Src::Hit)
     {
-        knob (P::Ring, 32.f);
-        auto* tp = sourcePills.add (new ChoicePills (host, P::Trig, { "always", "ring", "walls", "lanes" }, { "the nodes sound all the time", "hits as nodes cross the ring",
+        knob (P::NodeAtt, 32.f, "attack"); knob (P::NodeRel, 32.f, "release");
+        auto* tp = sourcePills.add (new ChoicePills (host, P::Trig, { "always", "walls", "lanes" }, { "the nodes sound all the time",
                                                                        "hits as nodes bounce off the Boundary", "hits on the rhythm lanes' steps" }));
         addAndMakeVisible (tp);
     }

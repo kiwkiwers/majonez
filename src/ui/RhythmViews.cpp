@@ -17,9 +17,9 @@ RhythmEditor::RhythmEditor (UiHost& h) : host (h)
     r = host.proc().engine.rhythmNow();
     useP.reset (new Pill (h, "hits from the lanes", [this] {
         auto& pr = host.proc();
-        pr.setValue (P::Trig, (int) pr.value (P::Trig) == 3 ? 1.f : 3.f);
+        pr.setValue (P::Trig, (int) pr.value (P::Trig) == 2 ? 0.f : 2.f);
     }));
-    useP->setHelp ("the swarm's hits come from these lanes (off: back to the ring). set in the rhythm section too, as hits");
+    useP->setHelp ("the swarm's hits come from these lanes (off: no hits). set in the rhythm section too, as hits");
     closeP.reset (new Pill (h, "close", [this] { if (onClose) onClose(); }));
     closeP->setHelp ("put the lanes away (esc). they keep playing");
     addAndMakeVisible (*useP); addAndMakeVisible (*closeP);
@@ -32,7 +32,7 @@ void RhythmEditor::push() { host.proc().engine.setRhythm (r); lastSig = r.toTree
 
 void RhythmEditor::timerCallback()
 {
-    useP->setOn ((int) host.proc().value (P::Trig) == 3);
+    useP->setOn ((int) host.proc().value (P::Trig) == 2);
     // a preset or undo changed them: show it
     const auto now = host.proc().engine.rhythmNow();
     const auto sig = now.toTree().toXmlString();
@@ -74,7 +74,7 @@ void RhythmEditor::paint (juce::Graphics& g)
     g.setFont (sans (12.f, 600)); g.setColour (C::cream);
     g.drawText ("rhythm lanes", juce::Rectangle<float> (10.f, 0.f, 120.f, 22.f), juce::Justification::centredLeft, false);
     g.setFont (sans (10.f, 400)); g.setColour (C::quiet);
-    g.drawText ((int) pr.value (P::Trig) == 3 ? juce::String ("each lane hits its band of the swarm: click a step for a hit, again for an accent; drag it for its chance; right-click for a ratchet")
+    g.drawText ((int) pr.value (P::Trig) == 2 ? juce::String ("each lane hits its band of the swarm: click a step for a hit, again for an accent; drag it for its chance; right-click for a ratchet")
                                              : juce::String ("the swarm's hits come from the ring now: switch on hits from the lanes to hear them"),
                 juce::Rectangle<float> (120.f, 0.f, (float) useP->getX() - 130.f, 22.f), juce::Justification::centredLeft, true);
     for (int l = 0; l < 4; ++l)

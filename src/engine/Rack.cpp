@@ -87,6 +87,7 @@ void Rack::rebuild (const int* types, double sr, int maxBlock)
         wet[(size_t) s] = 0.f; trailing[(size_t) s] = false; quietFor[(size_t) s] = 0.0;
     }
     dryL.assign (2048, 0.f); dryR.assign (2048, 0.f);
+    tapL.assign (2048, 0.f); tapR.assign (2048, 0.f);
 }
 
 void Rack::permute (const std::array<int, kNumSlots>& from)
@@ -166,8 +167,9 @@ static bool finiteAll (const float* a, const float* b, int n) noexcept
 
 void Rack::processChain (int chain, float* L, float* R, int n, const SlotIn* slots, const chimera::FXInfo& info) noexcept
 {
-    if ((int) dryL.size() < 2048) return;
+    if ((int) dryL.size() < 2048 || (int) tapL.size() < 2048) return;
     const int first = chainFirstSlot (chain), count = chainSlots (chain);
+    const int heard = tap.slot.load (std::memory_order_relaxed);
     for (int pos = 0; pos < n; pos += 2048)
     {
         const int c = juce::jmin (2048, n - pos);
@@ -194,10 +196,17 @@ void Rack::processChain (int chain, float* L, float* R, int n, const SlotIn* slo
             const float inPk = noteStarts ? 1.f : peakOf (l, r);
             const float ws = wet[(size_t) s];
             const bool settled = ws == (si.on ? 1.f : 0.f);
-            if (inPk < kQuiet && settled && quietFor[(size_t) s] >= u->sleepAfter (fp)) { ++asleep; continue; }
+            if (inPk < kQuiet && settled && quietFor[(size_t) s] >= u->sleepAfter (fp))
+            {
+                ++asleep;
+                if (s == heard) tap.push (l, r, l, r, c, (float) ci.sr);
+                continue;
+            }
             const bool inFinite = finiteAll (l, r, c);
             bool tr = trailing[(size_t) s];
+            if (s == heard) { std::copy (l, l + c, tapL.data()); std::copy (r, r + c, tapR.data()); }
             chimera::runSlot (u, wet[(size_t) s], tr, l, r, c, fp, ci, si.on, dryL.data(), dryR.data());
+            if (s == heard) tap.push (tapL.data(), tapR.data(), l, r, c, (float) ci.sr);
             trailing[(size_t) s] = tr;
             const float outPk = peakOf (l, r);
             if (inFinite && ! finiteAll (l, r, c)) badType.store (si.type, std::memory_order_relaxed);
@@ -205,5 +214,27 @@ void Rack::processChain (int chain, float* L, float* R, int n, const SlotIn* slo
         }
         sleeping.fetch_add (asleep, std::memory_order_relaxed);
     }
+}
+void FxTap::push (const float* il, const float* ir, const float* ol, const float* orr, int n, float rate) noexcept
+{
+    sr.store (rate, std::memory_order_relaxed);
+    int w = write.load (std::memory_order_relaxed);
+    for (int i = 0; i < n; ++i)
+    {
+        inL[(size_t) w].store (il[i], std::memory_order_relaxed); inR[(size_t) w].store (ir[i], std::memory_order_relaxed);
+        outL[(size_t) w].store (ol[i], std::memory_order_relaxed); outR[(size_t) w].store (orr[i], std::memory_order_relaxed);
+        w = (w + 1) & (N - 1);
+        accIn += 0.5 * ((double) il[i] * il[i] + (double) ir[i] * ir[i]);
+        accOut += 0.5 * ((double) ol[i] * ol[i] + (double) orr[i] * orr[i]);
+        if (++accN >= kEnvHop)
+        {
+            const int e = envWrite.load (std::memory_order_relaxed);
+            envIn[(size_t) e].store ((float) std::sqrt (accIn / accN), std::memory_order_relaxed);
+            envOut[(size_t) e].store ((float) std::sqrt (accOut / accN), std::memory_order_relaxed);
+            envWrite.store ((e + 1) % kEnv, std::memory_order_release);
+            accIn = accOut = 0.0; accN = 0;
+        }
+    }
+    write.store (w, std::memory_order_release);
 }
 } // namespace mz

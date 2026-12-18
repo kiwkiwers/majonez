@@ -64,13 +64,18 @@ private:
     float keyX (int note) const;
 };
 
+// the open effect's picture: what it is doing to the sound now. It listens to the effect's own input and output (and,
+// where the effect keeps them, its inner workings: BAGNO's random steps, OVER's receiver, GON's delay, the compressor)
 class FxVis : public juce::Component
 {
 public:
-    explicit FxVis (UiHost& h) : host (h) {}
+    explicit FxVis (UiHost& h);
+    ~FxVis() override;
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override;
     void tick (int slot);
+    void stopListening();                              // (the effects page is not shown)
+    static constexpr int kBands = 48;
 private:
     UiHost& host;
     int slot = -1;
@@ -80,6 +85,16 @@ private:
     juce::Random rnd;
     float get (const char* id) const;               // the effect's setting (real units)
     int choice (const char* id) const;
+    // what it hears
+    std::unique_ptr<juce::dsp::FFT> fft;
+    std::vector<float> work;
+    std::array<float, kBands> specIn {}, specOut {}, resp {};    // dB: in, out, and out against in (where something goes in)
+    std::array<float, 512> envIn {}, envOut {};                  // how loud, in and out, over the last seconds (oldest first)
+    std::vector<juce::Point<float>> scope;                       // the last moments of the output, left against right
+    float srNow = 48000.f;
+    bool heard = false;                                          // anything came through lately
+    void listen();
+    bool paintLive (juce::Graphics& g, int type, float w, float h);
 };
 
 // an effect's presets: previous / next, the menu (the factory's by bank, then yours), save. A dot: one of the
@@ -127,6 +142,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void tick (int slot);
+    void stopListening() { vis.stopListening(); }
 private:
     UiHost& host;
     int slot = -1, type = -1;

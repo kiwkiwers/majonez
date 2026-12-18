@@ -171,14 +171,15 @@ juce::Colour heatColour (float w)
 juce::Colour sectionHue (int s)
 {
     static const juce::Colour c[] = { juce::Colour (0xff9DB4FF), juce::Colour (0xffFFB892), juce::Colour (0xff86E0D0), juce::Colour (0xffC7B3FF),
-                                      juce::Colour (0xffFFD60A), juce::Colour (0xffFF9FCF), juce::Colour (0xffC6E98A), juce::Colour (0xffAEB1C9) };
-    return c[juce::jlimit (0, 7, s)];
+                                      juce::Colour (0xffFFD60A), juce::Colour (0xffFF9FCF), juce::Colour (0xffC6E98A), juce::Colour (0xffFF8F7A),
+                                      juce::Colour (0xffAEB1C9) };
+    return c[juce::jlimit (0, 8, s)];
 }
 
 juce::String sectionName (int s)
 {
-    static const char* n[] = { "voices", "timbre", "filter", "envelope", "field", "motion", "rhythm", "" };
-    return n[juce::jlimit (0, 7, s)];
+    static const char* n[] = { "voices", "timbre", "filter", "envelope", "field", "motion", "rhythm", "play", "" };
+    return n[juce::jlimit (0, 8, s)];
 }
 
 int sectionOf (int p)
@@ -189,12 +190,15 @@ int sectionOf (int p)
         case P::Pan: case P::Width: case P::Root: case P::ScaleType: return SVoices;
         case P::Table: case P::Position: case P::Fm: case P::Ratio: case P::Net: case P::NetMode: case P::Fold: case P::Anchor: return STimbre;
         case P::FMode: case P::FModel: case P::Cutoff: case P::Res: case P::KeyTrack: case P::Noise: case P::FQuant: return SFilter;
-        case P::Att: case P::Dec: case P::Sus: case P::Rel: case P::VelSens: case P::Level: return SEnvelope;
-        case P::ObsX: case P::ObsY: case P::Reach: case P::Focus: case P::Shape: case P::Scale: case P::Spin: case P::Warp: case P::SpinGrid: case P::SpinFree:
+        case P::Att: case P::Dec: case P::Sus: case P::Rel: case P::NodeAtt: case P::NodeRel: case P::VelSens: case P::Level: return SEnvelope;
+        case P::ObsX: case P::ObsY: case P::Reach: case P::Focus: case P::Shape: case P::Scale: case P::Spin: case P::Warp: case P::Bound: case P::SpinGrid: case P::SpinFree:
         case P::ObsMove: case P::ObsPace: case P::ObsGrid: case P::ObsFree: case P::Beam: case P::BeamSweep: return SField;
         case P::Speed: case P::Chaos: case P::Impact: case P::Path: case P::Orbit: case P::Scatter: case P::Gravity: case P::Repel: case P::Strobe: case P::SpeedGrid: case P::SpeedFree: return SMotion;
-        case P::Trig: case P::Ring: case P::HitsGrid: case P::HitsFree:
+        case P::Trig: case P::Sees: case P::HitsGrid: case P::HitsFree:
         case P::RytmOn: case P::RytmDiv: case P::RytmTuning: case P::RytmFold: case P::RytmLen: case P::RytmDepth: return STrigger;
+        case P::Mode: case P::Voices: case P::Glide: case P::GlideFinger: case P::SwarmMode: case P::SeedLock:
+        case P::LegStyle: case P::LegTime: case P::LegXfade: case P::LegBend: case P::LegSlope: case P::LegWindow: case P::LegRange:
+        case P::LegRelFade: case P::LegAtkFade: case P::LegNode: return SPlay;
         default: return SNone;
     }
 }

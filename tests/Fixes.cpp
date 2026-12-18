@@ -209,6 +209,7 @@ bool fixTests()
                 juce::String::formatted ("on an effect: env 2 the most open note's (%.2f, then 0 when it ends), the field the swarm's (%.2f), velocity the newest note's", e2max, fieldMax));
         // hits, with the trigger on
         p->setValue (P::Trig, 1.f); p->setValue (P::Nodes, 32.f);       // (the plain init has one node: a swarm to hit)
+        p->setValue (P::Shape, 3.f); p->setValue (P::Spin, 0.7f); p->setValue (P::Speed, 0.7f); p->setValue (P::Chaos, 0.5f);   // (walls to hit)
         float hits = 0.f;
         play (*p, 1.5, 60, [&] (int) { hits = std::max (hits, p->engine.synth.globalSources()[Src::Hit]); });
         expect (hits > 0.05f, juce::String::formatted ("hit on an effect: how much hitting there is (up to %.2f)", hits));

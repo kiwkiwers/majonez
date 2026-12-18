@@ -54,7 +54,7 @@ juce::Colour voiceColour (int k);
 // quiet to loud
 juce::Colour heatColour (float w);
 // the seven sections: voices, timbre, filter, envelope, field, motion, trigger
-enum Section { SVoices, STimbre, SFilter, SEnvelope, SField, SMotion, STrigger, SNone };
+enum Section { SVoices, STimbre, SFilter, SEnvelope, SField, SMotion, STrigger, SPlay, SNone };
 juce::Colour sectionHue (int section);
 int sectionOf (int param);              // which section a synth parameter lives in (SNone: none)
 juce::String sectionName (int section);

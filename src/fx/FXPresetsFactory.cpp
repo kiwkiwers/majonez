@@ -334,18 +334,18 @@ void buildFactoryFXRows (std::vector<FactoryFXRow>& rows)
          "mix=0.15 size=0.4 decay=1.4 damp=0.4 depth=0.3 air=0.3 bloom=0.25 bloomtime=1.5 early=0.45 width=0.9 out=0");
 
     add (FXRain, mz, "summer shower", "drops of every size on the notes you hold, and a little on the octaves",
-         "weather=0 intensity=0.55 follow=1 size=0.5 variation=0.35 mix=0.45 length=0.12 gutter=4 octaves=1 grid=0 same=0 hold=0");
+         "weather=0 intensity=0.55 follow=1 size=0.5 variation=0.35 mix=0.45 length=0.12 gutter=4 octs=16 grid=0 same=0 hold=0");
     add (FXRain, mz, "hail on tin", "short, hard, bright: hail",
-         "weather=1 intensity=0.7 follow=1 size=0.3 variation=0.25 mix=0.5 length=0.05 gutter=2 octaves=1 grid=0 same=0 hold=0");
+         "weather=1 intensity=0.7 follow=1 size=0.3 variation=0.25 mix=0.5 length=0.05 gutter=2 octs=16 grid=0 same=0 hold=0");
     add (FXRain, mz, "morning mist", "many soft, long drops that blur into a haze around what you play",
-         "weather=2 intensity=0.6 follow=1 size=0.7 variation=0.5 mix=0.55 length=0.6 gutter=9 octaves=2 grid=0 same=0 hold=0");
+         "weather=2 intensity=0.6 follow=1 size=0.7 variation=0.5 mix=0.55 length=0.6 gutter=9 octs=32 grid=0 same=0 hold=0");
     add (FXRain, mz, "sixteenth drizzle", "small drops landing on the song's sixteenths",
-         "weather=0 intensity=0.5 follow=1 size=0.35 variation=0.2 mix=0.4 length=0.08 gutter=3 octaves=0 grid=4 same=0 hold=0");
+         "weather=0 intensity=0.5 follow=1 size=0.35 variation=0.2 mix=0.4 length=0.08 gutter=3 octs=0 grid=4 same=0 hold=0");
     add (FXRain, mz, "the same storm", "a heavy rain on eighths that falls the same way every two bars while the song plays",
-         "weather=0 intensity=0.8 follow=1 size=0.55 variation=0.4 mix=0.5 length=0.15 gutter=6 octaves=1 grid=2 same=2 hold=0");
+         "weather=0 intensity=0.8 follow=1 size=0.55 variation=0.4 mix=0.5 length=0.15 gutter=6 octs=16 grid=2 same=2 hold=0");
     add (FXRain, mz, "long gutter", "a light rain that keeps dripping for a long time after you let go",
-         "weather=0 intensity=0.35 follow=1 size=0.6 variation=0.3 mix=0.35 length=0.25 gutter=14 octaves=1 grid=0 same=0 hold=0");
+         "weather=0 intensity=0.35 follow=1 size=0.6 variation=0.3 mix=0.35 length=0.25 gutter=14 octs=16 grid=0 same=0 hold=0");
     add (FXRain, mz, "only rain", "your playing fades out and only the drops are left",
-         "weather=0 intensity=0.6 follow=1 size=0.5 variation=0.35 mix=0.9 length=0.2 gutter=6 octaves=1 grid=0 same=0 hold=0");
+         "weather=0 intensity=0.6 follow=1 size=0.5 variation=0.35 mix=0.9 length=0.2 gutter=6 octs=16 grid=0 same=0 hold=0");
 }
 } // namespace chimera

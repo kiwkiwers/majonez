@@ -112,8 +112,10 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
     {
         const juce::SpinLock::ScopedTryLockType l (rhythmLock);
         if (l.isLocked() && rhythmNew) { rhythmLocal = rhythmIn; rhythmNew = false; }
+        if (l.isLocked() && pathNew) { pathLocal = pathIn; pathNew = false; }
     }
     si.rhythm = &rhythmLocal;
+    si.obsPath = &pathLocal;
     si.customScale = customScale.load (std::memory_order_relaxed);
     // sends by place: the voices make what each send hears (while the send has an effect)
     bool sendUsed[2] = { false, false };

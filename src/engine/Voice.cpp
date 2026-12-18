@@ -55,12 +55,12 @@ void Voice::forEffects (float* g) const noexcept
     g[Src::Press] = pressure; g[Src::Slide] = slideV; g[Src::Bend] = clampf (bendNorm, -1.f, 1.f);
     g[Src::NoteRnd] = noteRnd; g[Src::Pulse] = pulseNow;
     const int N = juce::jlimit (0, kMaxNodes, nodesNow);
-    const float sc = std::max (0.2f, shapeNow.scale);
+    const float scX = shapeNow.halfX(), scY = shapeNow.halfY();
     float w = 0.f, x = 0.f, y = 0.f;
     for (int i = 0; i < N; ++i)
     {
         const auto& nd = sw.n[(size_t) i];
-        w += nd.w; x += clampf (nd.sx / sc, -1.f, 1.f); y += clampf (nd.sy / sc, -1.f, 1.f);
+        w += nd.w; x += clampf (nd.sx / scX, -1.f, 1.f); y += clampf (nd.sy / scY, -1.f, 1.f);
     }
     const float inv = 1.f / (float) std::max (1, N);
     g[Src::Field] = w * inv; g[Src::NodeX] = x * inv; g[Src::NodeY] = y * inv;
@@ -179,7 +179,7 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
     lift = 0.f; bend = 0.f; pressure = 0.f; slideV = 0.f;
     if (! s.legato || ! active)
     {
-        hit.fill (0.f); hitAtt.fill (0.f);
+        hit.fill (0.f); hitAtt.fill (0.f); held.fill (0.f); heard.fill (0.f);
         // a voice taken from a sounding note keeps its oscillators, levels, filters and swarm running (the swarm as in
         // legato: a new swarm would jump every node's place in the wavetable), and moves to the new note over the
         // first block. Cut to silence and restarted, it clicked
@@ -491,6 +491,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     else spinA += dt * spin * 1.3f;
     if (spinA > 1000.f || spinA < -1000.f) spinA = std::fmod (spinA, kTwoPi);
     shapeNow.shape = V (P::Shape); shapeNow.scale = V (P::Scale); shapeNow.warp = 0.f;     // (warp is gone)
+    shapeNow.open = V (P::Bound) < 0.5f;
     shapeNow.spinA = spinA; shapeNow.t = (float) std::fmod (c.time, 10000.0);
 
     // ---------------------------------------------------------------- the nodes' own random sources
@@ -522,7 +523,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     }
     if (ls.nodeSourced)
     {
-        const float sc = std::max (0.2f, shapeNow.scale);
+        const float scX = shapeNow.halfX(), scY = shapeNow.halfY();
         for (int k = 0; k < ls.nNode; ++k)
         {
             const auto& lk = ls.links[(size_t) ls.nodeLinks[(size_t) k]];
@@ -537,9 +538,9 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
                 float s = 0.f;
                 switch (lk.src)
                 {
-                    case Src::Field:   s = nd.w; break;
-                    case Src::NodeX:   s = clampf (nd.sx / sc, -1.f, 1.f); break;
-                    case Src::NodeY:   s = clampf (nd.sy / sc, -1.f, 1.f); break;
+                    case Src::Field:   s = held[(size_t) std::min (i, kMaxNodes - 1)]; break;
+                    case Src::NodeX:   s = clampf (nd.sx / scX, -1.f, 1.f); break;
+                    case Src::NodeY:   s = clampf (nd.sy / scY, -1.f, 1.f); break;
                     case Src::NodeRnd: s = nd.rnd; break;
                     case Src::Hit:     s = hit[(size_t) i]; break;
                     case Src::Drift:   s = driftV[(size_t) i]; break;
@@ -558,7 +559,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     st.b = shapeNow;
     st.obsX = clamp01 (base[P::ObsX] + off[P::ObsX] + c.obsDX); st.obsY = clamp01 (base[P::ObsY] + off[P::ObsY] + c.obsDY);
     st.beamHalf = c.beamHalf; st.beamDir = c.beamDir;
-    st.reach = V (P::Reach); st.ring = V (P::Ring);
+    st.reach = V (P::Reach);
     st.speed = spd.data(); st.chaos = chs.data(); st.speedHz = c.speedHz;
     st.path = c.path;
     st.orbit = V (P::Orbit); st.scatter = V (P::Scatter); st.gravity = V (P::Gravity); st.repel = V (P::Repel);
@@ -575,7 +576,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
 
     // rhythm lanes: a step strikes its band of the swarm (by distance from the Observer: nearest quarter ... farthest)
     std::array<float, kMaxNodes> laneStrike {};
-    if (c.hitsFrom == 3 && ! fresh)
+    if (c.hitsFrom == 2 && ! fresh)
     {
         bool any = false;
         for (float x : c.laneHit) any = any || x > 0.f;
@@ -597,13 +598,18 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         }
     }
 
-    // hits: a node crossing the ring (with trigger sync, on the next step of the grid)
-    const float hitA = std::min (tAtt (V (P::Att)), 0.08f), hitD = tDec (V (P::Dec));
-    const float hitK = std::exp (-dt * 4.6f / std::max (0.005f, hitD));
+    // what the Observer hears of each node: taken in all the time, or once a step (sees)
+    for (int i = 0; i < N; ++i)
+        if (c.seeStep || fresh) held[(size_t) i] = sw.n[(size_t) i].w;
+
+    // hits: a node bouncing off the Boundary (in time: on the next step of the grid), or the lanes' steps. Each hit
+    // takes the node attack and release
+    const float hitA = tNodeAtt (V (P::NodeAtt)), hitD = std::max (0.002f, tNodeRel (V (P::NodeRel)));
+    const float hitK = std::exp (-dt * 4.6f / hitD);
     for (int i = 0; i < N; ++i)
     {
         float& h = hit[(size_t) i];
-        const bool struck = c.hitsFrom == 2 ? sw.n[(size_t) i].wall : (c.hitsFrom == 3 ? false : sw.n[(size_t) i].crossed);
+        const bool struck = c.hitsFrom == 1 && sw.n[(size_t) i].wall;
         if (struck && ! fresh)
         {
             if (c.trigDiv > 0) pending[(size_t) i] = true;
@@ -636,10 +642,13 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         lastFType = c.fType; lastFSub = c.fSub;
     }
     const float focus = V (P::Focus);
+    const float nodeAT = tNodeAtt (V (P::NodeAtt)), nodeRT = tNodeRel (V (P::NodeRel));
+    const float nodeUp = nodeAT <= 0.f ? 1.f : 1.f - std::exp (-dt * 4.6f / nodeAT);
+    const float nodeDown = nodeRT <= 0.f ? 1.f : 1.f - std::exp (-dt * 4.6f / nodeRT);
     float sumsq = 0.f, hitSq = 0.f;
     for (int i = 0; i < N; ++i)
     {
-        const float fw = lerpf (1.f, sw.n[(size_t) i].w, focus) + 1e-3f;
+        const float fw = lerpf (1.f, held[(size_t) i], focus) + 1e-3f;
         sumsq += fw * fw;
         hitSq += fw * fw * hit[(size_t) i] * hit[(size_t) i];
     }
@@ -660,7 +669,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     const float nyq = 0.45f * c.srInt;
     const WaveTable& wt = c.table != nullptr ? *c.table : Wavetables::get()[0];
     const int nFrames = wt.frames();
-    const float scl = std::max (0.2f, shapeNow.scale);
+    const float scl = shapeNow.halfX();
     const float basePitch = pitch + bend + (float) c.octave * 12.f;
     const float width = V (P::Width);
     const float kt = V (P::KeyTrack);
@@ -682,7 +691,8 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         const bool isAnchor = anchorOn && i == N;
         auto node = [&] (int t) { return isAnchor ? clamp01 (base[kNodeTarget[t]] + off[kNodeTarget[t]]) : clamp01 (nv[(size_t) t][(size_t) i]); };
         const auto& nd = sw.n[(size_t) std::min (i, kMaxNodes - 1)];
-        const float w = isAnchor ? 0.f : nd.w;
+        const float w = isAnchor ? 0.f : nd.w;                                       // (where it is: the pitch spread)
+        const float wh = isAnchor ? 0.f : held[(size_t) std::min (i, kMaxNodes - 1)];   // what the Observer took in of it
         // pitch: the note, fine, the spread and tune (on the snap), the node's own detune, the doppler
         float tune = real (P::Tune, node (NT::Tune));
         if (c.tuneSteps) tune = std::round (tune);
@@ -746,7 +756,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         if (isAnchor) lvl = anchor * 0.8f;
         else
         {
-            const float fw = lerpf (1.f, w, focus) + 1e-3f;
+            const float fw = lerpf (1.f, wh, focus) + 1e-3f;
             if (c.trig)
             {
                 const float G = sus * gainNorm + (1.f - sus) * hitGain;
@@ -754,6 +764,15 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
                 lvl = fw * G;
             }
             else lvl = fw * gainNorm;
+        }
+        // each node fades in and out of what is heard by its own attack and release. (After the loudness is shared
+        // out: a node alone in the glow would otherwise come and go at full level whatever its fade)
+        if (! isAnchor)
+        {
+            float& e = heard[(size_t) std::min (i, kMaxNodes - 1)];
+            if (jump || fresh) e = lvl;
+            else e += (lvl - e) * (lvl > e ? nodeUp : nodeDown);
+            lvl = e;
         }
         L->dex[i] = jump ? 0.f : (exT - L->ex[i]) * invNS;
         if (jump) L->ex[i] = exT;
@@ -768,7 +787,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         float nearG = 1.f, farG = 0.f;
         if (c.salaDepth > 0.f)
         {
-            const float f = c.salaDepth * (isAnchor ? 0.f : 1.f - w);
+            const float f = c.salaDepth * (isAnchor ? 0.f : 1.f - wh);
             nearG = std::cos (f * kPi * 0.5f); farG = std::sin (f * kPi * 0.5f);
         }
         L->dgl[i] = (gT * nearG * std::cos (th) - L->gl[i]) * invNS;
@@ -1017,7 +1036,7 @@ void Voice::fillView (VoiceView& v) const noexcept
         v.drift[(size_t) i] = driftV[(size_t) i];
         v.nseq[(size_t) i] = nseqV[(size_t) i];
     }
-    v.spinA = shapeNow.spinA; v.shape = shapeNow.shape; v.scale = shapeNow.scale; v.warp = shapeNow.warp; v.warpT = shapeNow.t;
+    v.spinA = shapeNow.spinA; v.shape = shapeNow.shape; v.scale = shapeNow.scale; v.warp = shapeNow.warp; v.warpT = shapeNow.t; v.open = shapeNow.open;
 }
 
 void Voice::fillLaneValues (std::array<std::array<float, kMaxNodes>, kNodeTargets>& dst) const noexcept

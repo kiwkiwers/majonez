@@ -34,13 +34,13 @@ constexpr int chainOfSlot (int slot) noexcept { return slot < kMainSlots ? 0 : (
 // ---------------------------------------------------------------- synth parameters (the order is the host's order)
 namespace P { enum : int {
     // the field
-    Shape, Scale, Spin, Warp,
+    Shape, Scale, Spin, Warp, Bound,
     Speed, Chaos, Nodes, Impact, SpeedGrid, SpinGrid,
     Path, Orbit, Scatter, Gravity, Repel, Strobe,           // forces
     ObsX, ObsY, Reach, Focus,
     ObsMove, ObsPace, ObsGrid, ObsFree, Beam, BeamSweep,     // the Observer's own movement and its beam
     PlaceA, PlaceB, MarkAX, MarkAY, MarkBX, MarkBY,         // sends by place: each send hears the nodes near its marker
-    Trig, Ring, HitsGrid,
+    Trig, Sees, HitsGrid,          // hits (off, walls, lanes); what the Observer hears, all the time or a step of the grid at a time
     // the one grid: in time, its feel and swing; the controls kept free of it
     InTime, Feel, Swing, SpeedFree, SpinFree, HitsFree,
     // the sound of each node
@@ -49,7 +49,7 @@ namespace P { enum : int {
     Fm, Ratio, Net, NetMode, Fold, Anchor,
     FMode, FModel, Cutoff, Res, KeyTrack, Noise, FQuant,
     // envelopes
-    Att, Dec, Sus, Rel, VelSens,
+    Att, Dec, Sus, Rel, NodeAtt, NodeRel, VelSens,
     E2A, E2D, E2S, E2R, E3A, E3D, E3S, E3R,
     // lfos
     L1Rate, L1Shape, L1Free, L1Grid, L1Retrig,
@@ -159,6 +159,13 @@ inline float dbGain (float db) noexcept { return db <= -99.f ? 0.f : std::pow (1
 
 // the prototype's mappings (knob 0..1 -> seconds / Hz)
 inline float tAtt (float v) noexcept { return 0.002f * std::pow (2000.f, v); }
+// each node's own attack and release (0: at once): how it fades in and out of hearing, and each hit's shape
+inline float tNodeAtt (float v) noexcept { return v < 0.002f ? 0.f : 0.001f * std::pow (2000.f, v); }     // 1 ms .. 2 s
+inline float tNodeRel (float v) noexcept { return v < 0.002f ? 0.f : 0.002f * std::pow (2500.f, v); }     // 2 ms .. 5 s
+inline float vNodeAtt (float t) noexcept { return t < 0.001f ? 0.f : juce::jlimit (0.f, 1.f, std::log (t / 0.001f) / std::log (2000.f)); }
+inline float vNodeRel (float t) noexcept { return t < 0.002f ? 0.f : juce::jlimit (0.f, 1.f, std::log (t / 0.002f) / std::log (2500.f)); }
+// sees: how long the Observer holds what it heard (0: all the time)
+inline double seesBeats (int i) noexcept { static const double b[] = { 0, 4, 2, 1, 0.5, 0.25, 0.125 }; return b[juce::jlimit (0, 6, i)]; }
 inline float tDec (float v) noexcept { return 0.01f * std::pow (500.f, v); }
 inline float tRel (float v) noexcept { return 0.01f * std::pow (1000.f, v); }
 inline float cutoffHz (float v) noexcept { return 20.f * std::pow (1000.f, v); }

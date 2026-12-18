@@ -22,13 +22,15 @@ its own fm, network coupling, fold and filter.
   synth). A big table is kept with the sound, packed.
 - **Sound**: fm, network (fm / ring / drive between neighbours), an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
   [sst-filters](https://github.com/surge-synthesizer/sst-filters)), comb and formant, with noise, key tracking and
-  cutoff steps (notes or the scale). An anchor oscillator, impact, seed lock (in the play settings).
+  cutoff steps (notes or the scale). An anchor oscillator, impact, seed lock (in the play section).
 - **Each node its own**: tune (in semitones, on the scale if you like), detune, doppler (pitch bends as a node moves to
   or from the Observer), level and pan, plus width for the swarm. Spread has two ranges, up and down: at 0 down, the
   nodes that would go down stay on the note, so the swarm only rises.
 - **Snap**: *free*, *intervals* (the nodes land on the intervals you pick from the note: harmonic, the default, is
   octaves and the fifth over the octave, as before; or octaves, fifths, a major or minor chord, or any you click in the
-  voices picture) or *scale* (any scale, or *custom*: click the notes you want).
+  voices picture) or *scale* (any scale, or your own). The voices picture is a keyboard: one octave for a scale (its
+  notes lit, the root ringed; click a key and a named scale becomes your own, starting from its notes), two octaves up
+  from your note for intervals. A dot on a key for each node sounding there.
 - **Steps** (right-click the bar): tune on whole semitones, the fm ratio on simple ratios (1, 1.5, 2, 3...), position on
   whole frames; the knob, its links and the lane alike.
 - **The node lane** (under the field): any per-node control across all 48 nodes, each bar in its node's colour. Draw what each node adds (a ramp, a scatter, one node pulled away; on tune, a chord from one key), or how
@@ -37,11 +39,18 @@ its own fm, network coupling, fold and filter.
 - **Motion**: paths (orbit, figure 8, spiral, swing, wander), orbit direction, scatter, gravity towards the Observer,
   repel, strobe (stop-frame motion).
 - **The Observer moves on its own** (*moves*): wander, orbit round where you put it, follow the swarm, keep away from
-  it, follow your playing (right for high notes, up for hard ones) or hunt (one node after another), at its *pace*. A
-  *beam* makes it hear one way only, pointing where it heads (still: at the swarm) or sweeping round in time.
-- **The Boundary**: shape, size and spin. Its walls can be the hits: a node sounds as it bounces off them, and a turning
-  triangle, square or star knocks the swarm in rhythm.
-- **Hits** (the rhythm section): off, from the ring (a node crossing it), the walls, or the **rhythm lanes**: four rows
+  it, follow your playing (right for high notes, up for hard ones), hunt (one node after another) or **your path**: drag
+  in the field to draw a loop and it goes round it (drag the ring in its middle to move the loop), at its *pace* (in
+  time: a lap a step of the grid). A *beam* makes it hear one way only, pointing where it heads (still: at the swarm)
+  or sweeping round in time.
+- **The Boundary**: shape, size and spin, or none (*boundary: off*): the nodes roam the whole field and bounce off its
+  edges, their paths stretched to fill it. Its walls can be the hits: a node sounds as it bounces off them, and a
+  turning triangle, square or star knocks the swarm in rhythm.
+- **Node attack and release** (the envelope section): how each node fades in as the Observer comes to hear it and out
+  as it leaves (with hits: each hit's own rise and ring), without touching the note's envelope.
+- **Sees** (the rhythm section): all the time, or the Observer takes in the swarm once a step (1 bar to 1/32, with the
+  grid's feel and swing) and holds it till the next: the nodes come and go on the beat, by their attack and release.
+- **Hits** (the rhythm section): off, the walls, or the **rhythm lanes**: four rows
   of up to 16 steps (drawn, or Euclidean with hits and a turn), each with a chance and ratchets per step, each playing a
   band of the swarm (all, or the nearest, near, far or farthest quarter from the Observer). *lanes…* opens them in the
   keyboard's row; they show as rings round the Observer. Each hit is about as loud as a note, and rings on through the
@@ -67,14 +76,21 @@ its own fm, network coupling, fold and filter.
   In the main chain it hears every node's distance; 6 presets (one of them, *kwiat*, only blooms).
   Each send can listen **by place** (its switch on the effects page): it hears the nodes near its marker in the field
   (drag it), each as much as it is close, so one corner of the swarm goes to the delay and another to the reverb.
+  Rain falls on the octaves you pick (two down, one down, the note, one up, two up: any of them).
+  Each effect's picture shows what it is doing to the sound now, from what goes in and comes out of it: BAGNO its
+  random steps, the wobble they make and its gate; PRZYJĄŁEM ODBIÓR its receiver and how well it locks; GOŃ its delay
+  as the sequence steps it, and the echoes; the compressor what it turns down; reverbs, IRs, sala and the delay how
+  long they ring; the phaser, distance and lo-fi what they do to each frequency; the ring modulator and glitch shifter
+  the frequencies in and out; the stereo tool left against right; drive where the sound hits its curve.
   The chain is drawn plainly. Right-click an effect for its presets, copy, paste, duplicate, move to another chain,
   replace, reset or remove (or select it and use Delete, Ctrl+C, Ctrl+V, Ctrl+D).
 - **Effect presets**: every effect has its own presets, with a bar on its panel (previous, the list, next, save):
   173 factory presets from świeżo plus 7 for rain, and yours, saved to `Documents\majonez\Effect Presets` (świeżo's
   preset files load too). A star marks a preset you have changed.
-- **One calm screen**: the field is the big thing, the node lane under it; seven sections on the right (voices,
-  timbre, filter, envelope, field, motion, rhythm), one line each with its main value, one open at a time with its
-  picture and its values as bars. The sources live in a row under them, moving; the keys under that; one line at the
+- **One calm screen**: the field is the big thing, the node lane under it; eight sections on the right (voices,
+  timbre, filter, envelope, field, motion, rhythm, play), one line each with its main value, one open at a time (click
+  it again to close it) with its picture and its values as bars; a bar that does nothing in the present setting is not
+  shown. The sources live in a row under them, moving; the keys under that; one line at the
   bottom says what you are pointing at.
 - **Colour says what things are**: a node's hue is the note it plays (on the circle of fifths, so a chord's notes sit
   close and a clash stands apart), or its voice, or its level ("colour by" on the field); its brightness is how much
@@ -86,8 +102,8 @@ its own fm, network coupling, fold and filter.
 - **Settings that stay with you**, in every project: the keyboard shown or hidden, the window size, "colour by", the
   folder you load tables from, and drawing: *steady* (the default, drawn by the processor, which survives Ableton being
   minimised) or *graphics card*. They live in `%APPDATA%\majonez\majonez.settings`.
-- **Envelope with the trigger on**: attack fades the note in (hits included), decay becomes how fast each hit falls
-  back, sustain how much the nodes sound between hits, and release ends the note.
+- **Envelope with hits on**: attack fades the note in, sustain is how much the nodes sound between hits, and release
+  ends the note; each hit rises and rings by the node attack and release.
 - **Rytmikon** (in the rhythm section, after Henry Cowell): every note pulses at its own rate, the chord's pitch ratios
   as rhythm. The lowest note held keeps the beat (1/1 to 1/16 of the song); a fifth pulses three against two, a major
   chord four, five and six. *pure* ratios meet again on the beat, *real* ones drift apart and back; octaves fold or
@@ -96,8 +112,11 @@ its own fm, network coupling, fold and filter.
   without a new attack, gliding from its pitch or bending toward it, over a crossfade; the swarm carries over, so the
   nodes stay where they were. 24 presets (majonez's own for synths and pads, and the SIPS legato script's). Glide can
   also be only between notes that overlap (fingered portamento).
-- **One swarm for the whole chord** (*swarm: shared* in the play settings): the notes of a chord fly as one swarm, and
+- **One swarm for the whole chord** (*swarm: shared* in the play section): the notes of a chord fly as one swarm, and
   a later note joins it where it is (its impact kicks the lot).
+- **The play section**: poly, mono, legato or poly legato, the voices, glide (and whether only between notes that
+  overlap), one swarm each or one for all, seed lock; in poly legato its style, time, crossfade and window, and
+  *legato…* for its presets and finer controls.
 - **A plain init**: one node, a saw, the filter open, nothing moving the sound. *save as init* makes the sound you have
   your init (and every new majonez starts with it); *plain init* forgets it.
 - MPE, poly / mono / legato / poly legato with glide, 56 presets, undo / redo, A / B, MIDI learn, quality setting.

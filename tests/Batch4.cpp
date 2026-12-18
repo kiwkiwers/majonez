@@ -1,5 +1,9 @@
-// majonez tests: the fourth list. Snap (free, intervals, scale with custom notes), the Boundary (size, wall hits),
-// rhythm lanes, one grid, the Observer's behaviour and beam, sends by place, one swarm for the whole chord.
+// majonez tests: the fourth and fifth lists. Snap (free, intervals, scale with custom notes), the Boundary (size, wall hits, none),
+// rhythm lanes, one grid, the Observer's behaviour, beam and path, sends by place, one swarm for the whole chord, node
+// attack and release, sees, rain's octaves, the effect pictures' ears.
+#include <map>
+#include "../src/fx/GearFX.h"
+#include "../src/engine/Rack.h"
 #include "../src/PluginProcessor.h"
 #include "../src/PluginEditor.h"
 #include <cstdio>
@@ -112,23 +116,32 @@ int hitsIn (MajonezProcessor& p, double secs)
 void boundaryTests()
 {
     expect (synthParam (P::Scale).name == "size" && ! synthParam (P::Warp).automatable && synthParam (P::Trig).name == "hits"
-            && synthParam (P::Trig).choices.size() == 4, "the Boundary's scale is size; warp is gone; the trigger is hits: off, ring, walls, lanes");
+            && synthParam (P::Trig).choices.size() == 3, "the Boundary's scale is size; warp is gone; hits: off, walls, lanes");
     auto p = fresh();
     p->setValue (P::Nodes, 24); p->setValue (P::Speed, 0.6f); p->setValue (P::Chaos, 0.5f);
-    p->setValue (P::Trig, 2.f);
+    p->setValue (P::Trig, 1.f);
     p->setValue (P::Shape, 0.f); p->setValue (P::Spin, 0.f);
     const int still = hitsIn (*p, 4.0);
     p->setValue (P::Shape, 3.f); p->setValue (P::Spin, 0.8f);
     const int star = hitsIn (*p, 4.0);
     expect (star > 0 && star > still, "wall hits: a spinning star knocks the swarm more than a still circle (" + juce::String (star) + " hits against " + juce::String (still) + ")");
-    p->setValue (P::Trig, 1.f);
-    const int ring = hitsIn (*p, 4.0);
-    expect (ring > 0, "ring hits still work (" + juce::String (ring) + ")");
-    // an old sound with the trigger on: hits from the ring
-    auto t = p->captureSound (false);
-    t.getChildWithName ("params").setProperty (paramId (P::Trig), 1.0f, nullptr);
-    p->applySound (t);
-    expect ((int) p->value (P::Trig) == 1, "a sound from before with the trigger on: hits from the ring");
+    // sounds from before: ring hits (or the old trigger on) take the walls; the lanes stay the lanes; the hits keep
+    // the shape the envelope gave them, and a sound without hits has its nodes come and go at once, as they did
+    for (const auto& c : { std::make_pair (1.f, 1), std::make_pair (2.f, 1), std::make_pair (3.f, 2), std::make_pair (0.f, 0) })
+    {
+        p->setValue (P::Att, 0.5f); p->setValue (P::Dec, 0.3f);
+        auto t = p->captureSound (false);
+        auto ps = t.getChildWithName ("params");
+        ps.removeProperty (paramId (P::Trig), nullptr); ps.removeProperty (paramId (P::NodeAtt), nullptr); ps.removeProperty (paramId (P::NodeRel), nullptr);
+        ps.setProperty ("trig", c.first, nullptr);
+        p->applySound (t);
+        const bool hits = c.second > 0;
+        expect ((int) p->value (P::Trig) == c.second
+                && std::abs (tNodeAtt (p->value (P::NodeAtt)) - (hits ? 0.08f : 0.f)) < 0.002f
+                && std::abs (tNodeRel (p->value (P::NodeRel)) - (hits ? tDec (0.3f) : 0.f)) < 0.003f,
+                "a sound from before with trig " + juce::String ((int) c.first) + ": hits " + synthParam (P::Trig).choices[c.second]
+                + (hits ? ", each hit shaped as before (80 ms, " + timeText (tDec (0.3f)) + ")" : ", its nodes coming and going at once"));
+    }
 }
 // ---------------------------------------------------------------- rhythm lanes
 // how many times node i is struck (its hit rising past a third), and its highest hit, over a stretch
@@ -160,7 +173,7 @@ void laneTests()
     const auto back = RhythmLanes::fromTree (t);
     expect (back.lane[0].on && back.lane[0].at (0) == 2 && back.lane[0].at (4) == 1 && back.lane[3].steps == 12 && back.lane[2].euclid, "the lanes keep with the sound (and start on the quarters, an accent on the one)");
     auto p = fresh();
-    p->setValue (P::Nodes, 16); p->setValue (P::Trig, 3.f); p->setValue (P::Dec, 0.15f);
+    p->setValue (P::Nodes, 16); p->setValue (P::Trig, 2.f); p->setValue (P::NodeRel, vNodeRel (tDec (0.15f)));
     // lane 1 alone: quarters at 120 (two a second) on every node
     auto s = strikes (*p, 4.0);
     expect (s[0].n >= 7 && s[0].n <= 9 && s[5].n == s[0].n && s[0].top > 0.85f, "lane 1: quarter notes on every node (" + juce::String (s[0].n) + ", " + juce::String (s[5].n) + " in 4 s), the one accented (top " + juce::String (s[0].top, 2) + ")");
@@ -269,8 +282,8 @@ void gridTests()
     // hits wait for the grid; kept free they do not
     {
         auto p = fresh();
-        p->setValue (P::Nodes, 16); p->setValue (P::Speed, 0.75f); p->setValue (P::Chaos, 0.4f);
-        p->setValue (P::Trig, 1.f); p->setValue (P::Sus, 0.f); p->setValue (P::Att, 0.f); p->setValue (P::Dec, 0.05f);
+        p->setValue (P::Nodes, 24); p->setValue (P::Speed, 0.75f); p->setValue (P::Chaos, 0.5f); p->setValue (P::Shape, 3.f); p->setValue (P::Spin, 0.7f);   // (a turning star: walls to hit)
+        p->setValue (P::Trig, 1.f); p->setValue (P::Sus, 0.f); p->setValue (P::NodeAtt, 0.f); p->setValue (P::NodeRel, vNodeRel (tDec (0.05f)));
         auto onGrid = [&] (int step) {
             const auto t = strikeTimes (*p, 4.0);
             int near = 0;
@@ -278,6 +291,7 @@ void gridTests()
             return std::make_pair (near, (int) t.size());
         };
         p->setValue (P::InTime, 1.f); p->setValue (P::HitsGrid, 6.f);          // eighths: 12000 samples
+        p->setValue (P::SpeedFree, 1.f); p->setValue (P::SpinFree, 1.f);       // (the swarm keeps its own speed and spin)
         const auto a = onGrid (12000);
         p->setValue (P::HitsFree, 1.f);
         const auto b = onGrid (12000);
@@ -288,7 +302,7 @@ void gridTests()
     // swing: the lanes' sixteenths go long, short, long, short
     {
         auto p = fresh();
-        p->setValue (P::Nodes, 4); p->setValue (P::Trig, 3.f); p->setValue (P::Att, 0.f); p->setValue (P::Dec, 0.45f); p->setValue (P::Sus, 0.f);   // (a hit falls in ~25 ms: the view sees each)
+        p->setValue (P::Nodes, 4); p->setValue (P::Trig, 2.f); p->setValue (P::NodeAtt, 0.f); p->setValue (P::NodeRel, vNodeRel (tDec (0.45f))); p->setValue (P::Sus, 0.f);   // (a hit falls in ~25 ms: the view sees each)
         RhythmLanes r;
         r.lane[0].euclid = false; r.lane[0].rate = 13;
         for (int i = 0; i < 16; ++i) r.lane[0].step[(size_t) i] = 1;
@@ -346,7 +360,7 @@ void gridTests()
             q->loadPreset (i);
             if (q->value (P::InTime) > 0.5f) inTime.add (q->presets[(size_t) i].name);
         }
-        expect (inTime.size() >= 13 && inTime.size() < factory, juce::String (inTime.size()) + " of " + juce::String (factory) + " factory sounds are in time: " + inTime.joinIntoString (", "));
+        expect (inTime.size() >= 12 && inTime.size() < factory, juce::String (inTime.size()) + " of " + juce::String (factory) + " factory sounds are in time: " + inTime.joinIntoString (", "));
     }
     expect (gridName (5, 1) == "1/4T" && gridName (2, 2) == "2 bars dotted" && spinGridName (kSpinGridStill - 1, 0) == "-8 bars"
             && spinGridName (kSpinGridStill + kGridSize, 0) == "+1/32", "the grid's names: 1/4T, 2 bars dotted, -8 bars, +1/32");
@@ -466,6 +480,31 @@ void observerTests()
         p->setValue (P::Beam, 0.f); p->setValue (P::BeamSweep, 0.f);
     }
     expect (freeParamOf (P::ObsPace) == P::ObsFree && gridParamOf (P::ObsPace) == P::ObsGrid, "the Observer's pace keeps to the grid in time (or free)");
+    // your path: a loop drawn (a long thin one, left to right and back), gone round once a bar in time
+    {
+        std::vector<juce::Point<float>> stroke;
+        for (int i = 0; i <= 20; ++i) stroke.push_back ({ 0.2f + 0.03f * (float) i, 0.5f });
+        for (int i = 20; i >= 0; --i) stroke.push_back ({ 0.2f + 0.03f * (float) i, 0.52f });
+        juce::Point<float> mid;
+        const auto path = ObsPath::fromStroke (stroke, mid);
+        float lo = 1.f, hi = -1.f;
+        for (float u = 0.f; u < 1.f; u += 0.01f) { lo = std::min (lo, path.at (u).x); hi = std::max (hi, path.at (u).x); }
+        expect (std::abs (mid.x - 0.5f) < 0.01f && std::abs (lo + 0.3f) < 0.02f && std::abs (hi - 0.3f) < 0.02f,
+                "your path: a loop drawn keeps its shape round its middle (" + juce::String (lo, 2) + " .. " + juce::String (hi, 2) + ")");
+        p->engine.setObsPath (path);
+        p->setValue (P::ObsX, mid.x); p->setValue (P::ObsY, mid.y);
+        p->setValue (P::ObsMove, 7.f); p->setValue (P::InTime, 1.f); p->setValue (P::ObsGrid, 3.f);
+        float xl = 1.f, xh = -1.f;
+        play (*p, 2.5, { 60 }, [&] (int k) { if (k < 60) return; const float x = p->engine.synth.uiObsDX.load(); xl = std::min (xl, x); xh = std::max (xh, x); });
+        quiet (*p);
+        expect (xl < -0.25f && xh > 0.25f, "your path: the Observer goes along it, end to end (" + juce::String (xl, 2) + " .. " + juce::String (xh, 2) + ")");
+        auto t = p->captureSound (false);
+        p->engine.setObsPath (ObsPath());
+        p->applySound (t);
+        const auto back = p->engine.obsPathNow();
+        expect (std::abs (back.at (0.25f).x - path.at (0.25f).x) < 1e-3f && std::abs (back.at (0.7f).y - path.at (0.7f).y) < 1e-3f, "your path comes back with the sound");
+        p->setValue (P::ObsMove, 0.f); p->setValue (P::InTime, 0.f);
+    }
 }
 // ---------------------------------------------------------------- sends by place
 void placeTests()
@@ -542,6 +581,150 @@ void sharedTests()
     expect (ownT > 0.2f && shT >= 0.f && shT < 0.02f, "shared: the notes of a chord are one swarm (" + juce::String (shT, 3) + " apart; per note " + juce::String (ownT, 2) + ")");
     expect (shJ >= 0.f && shJ < 0.02f && ownJ > 0.2f, "shared: a later note joins the swarm where it is (" + juce::String (shJ, 3) + " apart; per note " + juce::String (ownJ, 2) + ")");
 }
+// ---------------------------------------------------------------- what the Observer hears: node attack, release, sees
+// the level, block by block, as the Observer jumps away from the swarm (or onto it) at `jumpAt` seconds
+std::vector<float> levelAcrossJump (MajonezProcessor& p, double jumpAt, double secs, float fromX, float toX)
+{
+    std::vector<float> lv;
+    juce::AudioBuffer<float> buf (2, 256);
+    p.setValue (P::ObsX, fromX); p.setValue (P::ObsY, 0.5f);
+    for (int k = 0; k * 256 < (int) (secs * 48000.0); ++k)
+    {
+        juce::MidiBuffer m;
+        if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0);
+        if (k == (int) (jumpAt * 48000.0 / 256.0)) p.setValue (P::ObsX, toX);
+        buf.clear(); p.processBlock (buf, m);
+        lv.push_back (buf.getRMSLevel (0, 0, 256) + buf.getRMSLevel (1, 0, 256));
+    }
+    quiet (p);
+    return lv;
+}
+float meanLevel (const std::vector<float>& v, double from, double to)
+{
+    double s = 0.0; int n = 0;
+    for (int k = (int) (from * 48000.0 / 256.0); k < (int) (to * 48000.0 / 256.0) && k < (int) v.size(); ++k) { s += v[(size_t) k]; ++n; }
+    return (float) (s / std::max (1, n));
+}
+void hearingTests()
+{
+    auto p = fresh();
+    p->setValue (P::Nodes, 12); p->setValue (P::Speed, 0.f); p->setValue (P::Chaos, 0.f); p->setValue (P::Scatter, 0.f);
+    p->setValue (P::Focus, 1.f); p->setValue (P::Reach, 0.5f); p->setValue (P::Scale, 0.3f); p->setValue (P::Sus, 1.f);
+    for (int s = 0; s < kNumSlots; ++s) p->clearSlot (s);
+    p->engine.syncSlots();
+    // release: the Observer leaves, the nodes fade by it
+    p->setValue (P::NodeRel, 0.f);
+    const auto now = levelAcrossJump (*p, 1.0, 1.6, 0.5f, 0.02f);
+    p->setValue (P::NodeRel, vNodeRel (1.0f));
+    const auto slow = levelAcrossJump (*p, 1.0, 1.6, 0.5f, 0.02f);
+    const float before = meanLevel (now, 0.7, 0.95), nowAfter = meanLevel (now, 1.1, 1.3), slowAfter = meanLevel (slow, 1.1, 1.3);
+    expect (before > 0.01f && nowAfter < before * 0.15f && slowAfter > before * 0.25f,
+            "node release: at once, the nodes go silent when the Observer leaves; 1 s, they fade (" + juce::String (nowAfter / before, 2) + " and "
+            + juce::String (slowAfter / before, 2) + " of the level just after)");
+    // attack: the Observer arrives, the nodes fade in by it
+    p->setValue (P::NodeRel, 0.f); p->setValue (P::NodeAtt, 0.f);
+    const auto in0 = levelAcrossJump (*p, 1.0, 1.6, 0.02f, 0.5f);
+    p->setValue (P::NodeAtt, vNodeAtt (2.0f));
+    const auto in1 = levelAcrossJump (*p, 1.0, 1.6, 0.02f, 0.5f);
+    const float full = meanLevel (in0, 1.3, 1.55), quick = meanLevel (in0, 1.15, 1.25), gentle = meanLevel (in1, 1.15, 1.25);
+    expect (full > 0.01f && quick > full * 0.65f && gentle < quick * 0.6f,
+            "node attack: at once, the nodes sound as soon as the Observer arrives; 2 s, they fade in (" + juce::String (quick / full, 2) + " and "
+            + juce::String (gentle / full, 2) + ")");
+    // sees on 1/4 (half a second at 120): what it heard holds till the next step (a fresh clock: steps at 0, 0.5, 1, 1.5 s)
+    p->setValue (P::NodeAtt, 0.f);
+    p->setValue (P::Sees, 3.f);
+    {
+        auto t = p->captureSound (false);
+        p = fresh();
+        p->applySound (t);
+        for (int s = 0; s < kNumSlots; ++s) p->clearSlot (s);
+        p->engine.syncSlots();
+    }
+    const auto held = levelAcrossJump (*p, 1.1, 1.8, 0.5f, 0.02f);
+    const float atStart = meanLevel (held, 0.8, 1.05), mid = meanLevel (held, 1.2, 1.45), after = meanLevel (held, 1.55, 1.75);
+    expect (atStart > 0.01f && mid > atStart * 0.7f && after < atStart * 0.15f,
+            "sees 1/4: the Observer leaves at 1.1 s, the nodes sound on till the next step (1.5 s), then stop (" + juce::String (mid / atStart, 2) + ", "
+            + juce::String (after / atStart, 2) + ")");
+    expect (synthParam (P::Sees).choices.size() == 7 && synthParam (P::Sees).choices[0] == "all the time", "sees: all the time, or a step of 1 bar to 1/32");
+}
+// ---------------------------------------------------------------- rain's octaves
+void rainOctaveTests()
+{
+    bool table = chimera::rainOctMask (0) == 0b00100 && chimera::rainOctMask (16) == 0b01110 && chimera::rainOctMask (32) == 0b11111;
+    for (int m = 1; m < 32; ++m) table = table && chimera::rainOctMask (chimera::rainOctIndex (m)) == m;
+    expect (table, "rain's octaves: every pick of -2 -1 note +1 +2 has its place; none, +-1 and +-2 keep theirs (0, 16, 32)");
+    // the drops fall where you pick: +1 only, then -1 and +2
+    auto p = fresh();
+    for (int s = 0; s < kNumSlots; ++s) p->clearSlot (s);
+    p->setSlotType (0, chimera::FXRain);
+    p->engine.syncSlots();
+    const int octK = chimera::RainP::Octaves;
+    const auto& d = chimera::fxTypeParams (chimera::FXRain)[(size_t) octK];
+    auto drops = [&] (int mask) {
+        p->setNorm (pSlotP (0, octK), d.toNorm ((float) chimera::rainOctIndex (mask)));
+        p->setNorm (pSlotP (0, chimera::RainP::Intensity), 1.f);
+        auto& hub = p->engine.rain;
+        { int s1, n1, s2, n2; hub.uiFifo.prepareToRead (hub.uiFifo.getNumReady(), s1, n1, s2, n2); hub.uiFifo.finishedRead (n1 + n2); }
+        std::map<int, int> seen;
+        juce::AudioBuffer<float> buf (2, 256);
+        for (int k = 0; k < 400; ++k)
+        {
+            juce::MidiBuffer m;
+            if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 110), 0);
+            buf.clear(); p->processBlock (buf, m);
+            int s1, n1, s2, n2;
+            hub.uiFifo.prepareToRead (hub.uiFifo.getNumReady(), s1, n1, s2, n2);
+            for (int i = 0; i < n1; ++i) ++seen[hub.uiDrops[(size_t) (s1 + i)].note - 60];
+            for (int i = 0; i < n2; ++i) ++seen[hub.uiDrops[(size_t) (s2 + i)].note - 60];
+            hub.uiFifo.finishedRead (n1 + n2);
+        }
+        quiet (*p);
+        return seen;
+    };
+    const auto up = drops (0b01000);
+    const auto mixed = drops (0b10010);
+    const auto old = drops (0b01110);
+    juce::String a, b;
+    for (auto& [k, n] : up) a << k << ":" << n << " ";
+    for (auto& [k, n] : mixed) b << k << ":" << n << " ";
+    expect (up.size() == 1 && up.count (12) == 1 && up.at (12) > 5, "rain: +1 only, every drop an octave up (" + a.trim() + ")");
+    expect (mixed.size() == 2 && mixed.count (-12) == 1 && mixed.count (24) == 1, "rain: -1 and +2, the drops fall there and nowhere else (" + b.trim() + ")");
+    expect (old.count (0) == 1 && old.count (12) == 1 && old.count (-12) == 1 && old.at (0) > old.at (12), "rain: -1 note +1 (as +-1 was), the note most often");
+    // an old preset file's octaves read as the new ones
+    auto f = juce::File::createTempFile (".xml");
+    f.replaceWithText ("<MAJONEZ_FX_PRESET effect=\"Rain\" name=\"old\"><P id=\"octaves\" v=\"2\"/></MAJONEZ_FX_PRESET>");
+    chimera::FXPreset fp;
+    const bool read = chimera::readFXPreset (f, fp);
+    f.deleteFile();
+    expect (read && (int) std::lround (chimera::fxPresetValue (fp, octK)) == 32, "an old rain preset with octaves +-2 reads as -2 -1 note +1 +2");
+}
+// ---------------------------------------------------------------- the effect pictures' ears
+void tapTests()
+{
+    auto p = fresh();
+    for (int s = 0; s < kNumSlots; ++s) p->clearSlot (s);
+    p->setSlotType (0, chimera::FXDistance);
+    p->engine.syncSlots();
+    auto& tap = p->engine.rack.tap;
+    const int w0 = tap.write.load();
+    play (*p, 0.5, { 60 });
+    expect (tap.write.load() == w0, "nobody looking: the effect pictures' tap records nothing");
+    tap.slot.store (0);
+    play (*p, 1.0, { 60 });
+    float in = 0.f, out = 0.f, env = 0.f;
+    for (int i = 0; i < FxTap::N; ++i) { in = std::max (in, std::abs (tap.inL[(size_t) i].load())); out = std::max (out, std::abs (tap.outL[(size_t) i].load())); }
+    for (int i = 0; i < FxTap::kEnv; ++i) env = std::max (env, tap.envOut[(size_t) i].load());
+    tap.slot.store (-1);
+    expect (in > 0.01f && out > 0.001f && env > 0.001f, "the open effect's picture hears what goes in and what comes out (" + juce::String (in, 3) + ", " + juce::String (out, 3) + ")");
+    // and the effect's own workings, safely
+    p->setSlotType (1, chimera::FXSwamp);
+    p->engine.syncSlots();
+    bool got = false;
+    p->engine.rack.withUnit (1, chimera::FXSwamp, [&] (chimera::FXUnit& u) { got = dynamic_cast<chimera::SwampFX*> (&u) != nullptr; });
+    bool wrong = false;
+    p->engine.rack.withUnit (1, chimera::FXDrive, [&] (chimera::FXUnit&) { wrong = true; });
+    expect (got && ! wrong, "a picture reaches its own effect's workings (and no other's)");
+}
 } // namespace
 
 bool batch4Tests()
@@ -554,6 +737,9 @@ bool batch4Tests()
     observerTests();
     placeTests();
     sharedTests();
+    hearingTests();
+    rainOctaveTests();
+    tapTests();
     std::printf ("%s\n", bad == 0 ? "batch 4: all ok" : "batch 4: FAILED");
     return bad == 0;
 }

@@ -36,6 +36,12 @@ struct M32
 
 float SwarmShape::radius (float th) const noexcept
 {
+    if (open)
+    {
+        // the field's own edges (a little in from them)
+        const float c = std::abs (std::cos (th)), sn = std::abs (std::sin (th));
+        return std::min (c > 1e-6f ? halfX() / c : 1e9f, sn > 1e-6f ? halfY() / sn : 1e9f);
+    }
     const float s = clampf (shape, 0.f, 3.f);
     const int i = std::min (2, (int) s);
     const float f = s - (float) i, a = th - spinA;
@@ -58,7 +64,7 @@ void Swarm::init (uint32_t seed) noexcept
         d.rnd = r() * 2.f - 1.f;
         d.det = r() * 2.f - 1.f;
         d.phase0 = r();
-        d.vx = d.vy = 0.f; d.tx = d.ty = 0.f; d.d0 = -1.f; d.od = -1.f; d.vr = 0.f; d.w = 0.f; d.crossed = false; d.wall = false; d.wallGap = 0.f; d.corner = -1.f; d.spinSeen = 0.f; d.init = false;
+        d.vx = d.vy = 0.f; d.tx = d.ty = 0.f; d.d0 = -1.f; d.od = -1.f; d.vr = 0.f; d.w = 0.f; d.wall = false; d.wallGap = 0.f; d.corner = -1.f; d.spinSeen = 0.f; d.init = false;
         nb[(size_t) i] = i;
     }
     steps = 0;
@@ -98,7 +104,6 @@ void Swarm::step (const SwarmStep& s, int count) noexcept
     const float dt = s.dt;
     const float ox = (s.obsX - 0.5f) * kFieldW, oy = (s.obsY - 0.5f) * kFieldH;
     const float reach = (18.f + s.reach * 150.f * 1.4f) / 150.f;
-    const float ringR = s.ring * s.b.scale;
     // strobe: the nodes are seen (heard) where they were at the last frame
     bool frame = true;
     if (s.strobe > 0.f)
@@ -215,7 +220,7 @@ void Swarm::step (const SwarmStep& s, int count) noexcept
         // ... or a corner of the turning Boundary sweeps past it (a triangle 3 times a turn, a square 4, a star 5)
         {
             static constexpr int kCorners[] = { 0, 3, 4, 5 };
-            const int nc = kCorners[juce::jlimit (0, 3, (int) std::lround (s.b.shape))];
+            const int nc = s.b.open ? 0 : kCorners[juce::jlimit (0, 3, (int) std::lround (s.b.shape))];
             if (nc > 0 && r > 0.3f * s.b.scale)
             {
                 float a = (std::atan2 (d.y, d.x) - s.b.spinA) / kTwoPi;
@@ -234,7 +239,6 @@ void Swarm::step (const SwarmStep& s, int count) noexcept
         if (frame) { d.sx = d.x; d.sy = d.y; }
         // what the rest hears: where it is seen
         const float dist = std::hypot (d.sx, d.sy);
-        d.crossed = d.d0 >= 0.f && (d.d0 - ringR) * (dist - ringR) < 0.f;
         d.d0 = dist;
         const float od = std::hypot (d.sx - ox, d.sy - oy);
         if (d.od >= 0.f && dt > 0.f) d.vr += ((od - d.od) / dt - d.vr) * std::min (1.f, dt * 25.f);

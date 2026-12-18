@@ -232,6 +232,7 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     sections->onTouch = [this] (int prm) { const int t = nodeTargetOf (prm); if (t >= 0) { lane->setTarget (t); bigLane->setTarget (t); } };
     sections->onLoadTable = [this] { openTableBrowser(); };
     sections->onLanes = [this] { setRhythmEditor (! rhythmOpen); };
+    sections->onLegato = [this] { openLegato(); };
     // the sources (on both pages: effects can be moved by them too), and the editor that opens over the field
     modStrip = std::make_unique<ModStrip> (*this);
     modStrip->setSlim (true);
@@ -465,6 +466,7 @@ void MajonezEditor::setPage (bool effects)
 {
     if (effects) { setBigLane (false); setRhythmEditor (false); closeTableBrowser(); }
     fxPage = effects;
+    if (! fxPage) fxPanel->stopListening();             // (the open effect's picture stops listening)
     soundPage.setVisible (! fxPage);
     fxPageComp.setVisible (fxPage);
     tabSound->setOn (! fxPage); tabFx->setOn (fxPage);
@@ -962,26 +964,7 @@ void MajonezEditor::openSettings()
         return refresh;
     };
     std::vector<std::function<void()>> refreshers;
-    const int voiceOpts[] = { 1, 2, 4, 6, 8, 12, 16 };
-    refreshers.push_back (row ("voices", { "1", "2", "4", "6", "8", "12", "16" },
-        [this, voiceOpts] { const int v = (int) processor.value (P::Voices); int best = 0; for (int i = 0; i < 7; ++i) if (voiceOpts[i] <= v) best = i; return best; },
-        [this, voiceOpts] (int i) { processor.setValue (P::Voices, (float) voiceOpts[i]); }, synthParam (P::Voices).help));
-    refreshers.push_back (row ("play", { "poly", "mono", "legato", "poly legato" }, [this] { return (int) processor.value (P::Mode); },
-        [this] (int i) { processor.setValue (P::Mode, (float) i); }, synthParam (P::Mode).help));
-    refreshers.push_back (row ("glide", { "always", "when overlapping" }, [this] { return processor.value (P::GlideFinger) > 0.5f ? 1 : 0; },
-        [this] (int i) { processor.setValue (P::GlideFinger, (float) i); }, synthParam (P::GlideFinger).help));
-    refreshers.push_back (row ("seed lock", { "off", "on" }, [this] { return processor.value (P::SeedLock) > 0.5f ? 1 : 0; },
-        [this] (int i) { processor.setValue (P::SeedLock, (float) i); }, synthParam (P::SeedLock).help));
-    refreshers.push_back (row ("swarm", { "per note", "shared" }, [this] { return processor.value (P::SwarmMode) > 0.5f ? 1 : 0; },
-        [this] (int i) { processor.setValue (P::SwarmMode, (float) i); }, synthParam (P::SwarmMode).help));
-    {
-        pp->labels.push_back ({ "poly legato", { 20, y, 76, 22 } });
-        auto* leg = pp->add (new Pill (*this, juce::String (juce::CharPointer_UTF8 ("settings and presets\xe2\x80\xa6")),
-                                       [this] { juce::MessageManager::callAsync ([this] { closePopovers(); openLegato(); }); }));
-        leg->setHelp ("poly legato: how new notes take over from the ones you hold (glide or bend, the crossfade, the window), and 24 presets");
-        leg->setBounds (98, y, leg->idealWidth(), 22);
-        y += 30;
-    }
+    // (how notes play, voices to glide to poly legato, has its own section now: play)
     const int bends[] = { 2, 7, 12, 24 };
     refreshers.push_back (row ("pitch bend", { "2", "7", "12", "24" },
         [this, bends] { const int v = (int) processor.value (P::BendRange); for (int i = 0; i < 4; ++i) if (bends[i] == v) return i; return -1; },
@@ -1006,7 +989,7 @@ void MajonezEditor::openSettings()
         [this, scales] { for (int i = 0; i < 5; ++i) if (std::abs (scales[i] - processor.uiScale) < 0.02f) return i; return -1; },
         [this, scales] (int i) { juce::MessageManager::callAsync ([this, s = scales[i]] { setScale (s); }); }, "window: how big majonez is (you can also drag its corner)"));
     int x = 20;
-    for (int prm : { P::Glide, P::VelSens, P::Master })
+    for (int prm : { P::VelSens, P::Master })
     {
         auto* k = pp->add (new Knob (*this, prm, 30.f));
         k->setBounds (x, y, k->cellWidth(), k->cellHeight());

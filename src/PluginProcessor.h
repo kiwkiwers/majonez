@@ -164,7 +164,8 @@ public:
     // withData: a table of your own goes in whole (state, preset files); else only its fingerprint (undo, A / B)
     juce::ValueTree captureSound (bool withData = false) const;
     void applySound (const juce::ValueTree& t);
-    void gridFromOld (const juce::ValueTree& params);   // a sound from before the one grid: its own syncs, as in time
+    void gridFromOld (const juce::ValueTree& params);
+    void soundFromOld (const juce::ValueTree& params);  // a sound from before: hits, node attack and release, the grid   // a sound from before the one grid: its own syncs, as in time
 private:
     std::array<juce::RangedAudioParameter*, kNumParams> params {};
     std::array<std::atomic<float>*, kNumParams> raw {};

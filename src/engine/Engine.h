@@ -21,6 +21,9 @@ public:
     // the rhythm lanes, from the editor (the audio thread takes a copy when it can)
     void setRhythm (const RhythmLanes& r) { const juce::SpinLock::ScopedLockType l (rhythmLock); rhythmIn = r; rhythmNew = true; }
     RhythmLanes rhythmNow() const { const juce::SpinLock::ScopedLockType l (rhythmLock); return rhythmIn; }
+    // the Observer's path (moves: your path), likewise
+    void setObsPath (const ObsPath& p) { const juce::SpinLock::ScopedLockType l (rhythmLock); pathIn = p; pathNew = true; }
+    ObsPath obsPathNow() const { const juce::SpinLock::ScopedLockType l (rhythmLock); return pathIn; }
     // the host parameters (real values), one per parameter index
     void attach (const std::array<std::atomic<float>*, kNumParams>& raw) { params = raw; }
     void prepare (double sampleRate, int maxBlock);
@@ -41,6 +44,8 @@ public:
     mutable juce::SpinLock rhythmLock;
     RhythmLanes rhythmIn, rhythmLocal;
     bool rhythmNew = true;
+    ObsPath pathIn, pathLocal;
+    bool pathNew = true;
     Rack rack;
     double sampleRate() const noexcept { return sr; }
     int maxBlockSize() const noexcept { return maxBlock; }

@@ -161,8 +161,20 @@ void RainFX::spawn (int k, long long landAt, uint32_t seed, bool drip, const FXP
     Rng r (seed | 1u);
     const float va = v.get (RainP::Variation);
     const int base = drip ? K.last[(size_t) (r.next() % (uint32_t) nn)] : K.notes[(size_t) (r.next() % (uint32_t) nn)];
-    const float sc = (float) v.choice (RainP::Octaves);
-    const float oct = (sc > 0.f && ! drip) ? std::round (r.bi() * sc) : 0.f;
+    const int om = chimera::rainOctMask (v.choice (RainP::Octaves));
+    float oct = 0.f;
+    if (! (drip && (om & 0b00100)))
+    {
+        static const float wt[] = { 0.5f, 1.f, 2.f, 1.f, 0.5f };
+        float tot = 0.f;
+        for (int b = 0; b < 5; ++b) if ((om >> b) & 1) tot += wt[b];
+        if (tot > 0.f)
+        {
+            float u = r.uni() * tot;
+            for (int b = 0; b < 5; ++b)
+                if ((om >> b) & 1) { if (u < wt[b]) { oct = (float) (b - 2); break; } u -= wt[b]; oct = (float) (b - 2); }
+        }
+    }
     float midi = (float) base + oct * 12.f;
     while (midi > 120.f) midi -= 12.f;
     while (midi < 12.f) midi += 12.f;
