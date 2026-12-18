@@ -29,9 +29,17 @@ struct BlockCtx
     double time = 0.0;                    // engine seconds
     float spinA = 0.f;                    // the shared Boundary angle (new voices start from it)
     float speedHz = -1.f, spinHz = 0.f;   // tempo sync (< 0 / 0: off)
+    float obsDX = 0.f, obsDY = 0.f;       // the Observer's own movement (knob units, on top of x and y)
+    float beamHalf = kPi, beamDir = 0.f;  // its beam: half its width (pi: round) and where it points (field angle)
+    std::array<bool, 2> place { { false, false } };       // sends by place: send A, send B hear the nodes near their markers
+    std::array<float, 2> markX {}, markY {};             // ... where (field units)
     bool spinSync = false;
     int nodes = 32, snap = 1, root = 0, netMode = 0, octave = 0;
+    uint32_t intervals = kHarmonicIntervals;
     bool tuneSteps = false, ratioSteps = false, posSteps = false;
+    int hitsFrom = 0;                     // 1 the ring, 2 the walls, 3 the rhythm lanes
+    std::array<float, 4> laneHit {};      // rhythm lanes: a step falls in this block (its strength: 0.7 a hit, 1 an accent)
+    std::array<int, 4> laneBand {};
     float salaDepth = 0.f;                // sala: how far back the nodes away from the Observer go (0: no split)
     // rytmikon: the beat (song beats; free-running while the song is stopped), the lowest note held, its pulse
     double beat = 0.0;
@@ -106,6 +114,11 @@ public:
     int id() const noexcept { return noteId; }
     void forgetId() noexcept { noteId = -1; }       // a ringing tail whose key was pressed again: the new note owns the id
     long long order() const noexcept { return ord; }
+    bool swarmCentre (float& x, float& y) const noexcept;    // the middle of its swarm, as heard (field units)
+    bool nodeAt (int i, float& x, float& y) const noexcept;  // where node i is seen (field units)
+    int nodeCount() const noexcept { return nodesNow; }
+    void copySwarmFrom (const Voice& o) noexcept { sw = o.sw; }                          // one swarm for the whole chord
+    void kickSwarm (float amount) noexcept { if (active && nodesNow > 0) sw.kick (amount, nodesNow); }
     float level() const noexcept { return amp.v; }
     // for what every note shares (the effects, the sends): this note's sources as one value each. Per note: as they
     // are; per node: the swarm as a whole (how much the Observer hears on average, where its centre is, node 1's drift
@@ -127,7 +140,7 @@ public:
     void jumpPitch() noexcept { pitch = pitchTarget; }
 
     // one control block: adds m * os samples to outL / outR (at the internal rate)
-    void render (const BlockCtx& c, float* outL, float* outR, float* farL = nullptr, float* farR = nullptr) noexcept;
+    void render (const BlockCtx& c, float* outL, float* outR, float* farL = nullptr, float* farR = nullptr, float* const* place = nullptr) noexcept;   // place: send A, B (left, right)
     float pulse() const noexcept { return pulseNow; }
     float ageNow() const noexcept { return released ? std::max (0.f, age - relAge) : age; }    // how long it has been held
     void fillView (VoiceView& v) const noexcept;
@@ -141,7 +154,7 @@ private:
     Swarm sw;
     Env amp, env2, env3;
     std::array<float, kNumLFOs> lfoPh {}, lfoHold {}, lfoPrev {};
-    std::array<float, kMaxNodes> hit {}, hitAtt {};
+    std::array<float, kMaxNodes> hit {}, hitAtt {}, hitTop {};
     std::array<float, kMaxNodes> spd {}, chs {};
     std::array<bool, kMaxNodes> pending {};          // crossed the ring, waiting for the grid (trigger sync)
     std::array<float, kMaxNodes> driftV {}, nseqV {};

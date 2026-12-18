@@ -31,6 +31,7 @@ public:
 private:
     UiHost& host;
     juce::OwnedArray<Knob> knobs;
+    juce::OwnedArray<Pill> place;                      // send A, B: by place (each node sends as much as it is near the send's marker)
     juce::String lastSig;                              // what the chain looked like when last drawn
     int hoverSlot = -1, hoverAdd = -1, dragSlot = -1;
     float dragX = 0.f, dragStartX = 0.f;

@@ -4,6 +4,7 @@
 #include "Rack.h"
 #include "Rain.h"
 #include "Sala.h"
+#include "Rhythm.h"
 
 namespace mz
 {
@@ -14,6 +15,12 @@ class Engine
 public:
     Engine();
     ~Engine();
+    // snap's notes, set from the editor (kept with the sound)
+    std::atomic<uint32_t> intervals { kHarmonicIntervals };
+    std::atomic<uint16_t> customScale { kMajorMask };
+    // the rhythm lanes, from the editor (the audio thread takes a copy when it can)
+    void setRhythm (const RhythmLanes& r) { const juce::SpinLock::ScopedLockType l (rhythmLock); rhythmIn = r; rhythmNew = true; }
+    RhythmLanes rhythmNow() const { const juce::SpinLock::ScopedLockType l (rhythmLock); return rhythmIn; }
     // the host parameters (real values), one per parameter index
     void attach (const std::array<std::atomic<float>*, kNumParams>& raw) { params = raw; }
     void prepare (double sampleRate, int maxBlock);
@@ -28,8 +35,12 @@ public:
 
     Workers workers;                                                // declared before the synth, which uses them
     Synth synth;
+    std::array<std::vector<float>, 4> placeBuf;          // sends by place: what the voices send to A, B (left, right) this block
     RainHub rain;
     SalaHub sala;
+    mutable juce::SpinLock rhythmLock;
+    RhythmLanes rhythmIn, rhythmLocal;
+    bool rhythmNew = true;
     Rack rack;
     double sampleRate() const noexcept { return sr; }
     int maxBlockSize() const noexcept { return maxBlock; }

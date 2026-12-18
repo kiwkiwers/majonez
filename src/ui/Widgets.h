@@ -44,7 +44,7 @@ class Knob : public juce::Component, public juce::DragAndDropTarget, public juce
 public:
     Knob (UiHost& h, int param, float size, juce::String label = {});
     void setHelp (const juce::String& s) { help = s; }
-    void setParam (int p) { param = p; repaint(); }
+    void setParam (int p) { param = base = p; repaint(); }
     int getParam() const noexcept { return param; }
     void setCell (int w) { cellW = w; }
     int cellWidth() const noexcept { return cellW > 0 ? cellW : juce::jmax ((int) sz + 12, 48); }
@@ -78,8 +78,9 @@ public:
     float flash = 0.f;
 private:
     UiHost& host;
-    int param;
+    int param, base;                                     // base: the control itself; param: what it moves now (in time: its division)
     float sz;
+    void follow();                                       // in time (and not kept free): the knob picks its division
     juce::String label;
     int cellW = 0;
     bool showText = true, dragging = false, hot = false, hover = false, modDrag = false, hasAccent = false;

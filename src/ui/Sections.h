@@ -37,10 +37,13 @@ public:
 class TriggerView : public Canvas
 {
 public:
-    TriggerView (UiHost& h, FieldView& f) : Canvas (h, "the trigger: every dot is a node crossing the ring, in its colour. newest on the right"), field (f) {}
+    TriggerView (UiHost& h, FieldView& f);
     void paint (juce::Graphics&) override;
+    void resized() override;
+    std::function<void()> onLanes;
 private:
     FieldView& field;
+    std::unique_ptr<Pill> lanes;
 };
 
 class Sections : public juce::Component
@@ -57,6 +60,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     std::function<void (int)> onTouch;              // a value grabbed (the lane follows the node controls)
     std::function<void()> onLoadTable;
+    std::function<void()> onLanes;               // the rhythm lanes' editor
     std::vector<Knob*> allBars() const;
     static constexpr int kHead = 36, kViz = 52;
 private:

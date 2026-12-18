@@ -39,12 +39,27 @@ RoutingView::RoutingView (UiHost& h) : host (h)
         auto* k = knobs.add (new Knob (h, ps[i], 26.f, lb[i]));
         addAndMakeVisible (k);
     }
+    for (int c = 0; c < 2; ++c)
+    {
+        const int prm = c == 0 ? P::PlaceA : P::PlaceB;
+        auto* pl = place.add (new Pill (h, "by place", [this, prm] {
+            auto& pr = host.proc();
+            const bool on = pr.value (prm) < 0.5f;
+            pr.setValue (prm, on ? 1.f : 0.f);
+            host.showHelp (on ? juce::String ("by place: the send hears the nodes near its marker in the field (drag it there). each node sends as much as it is close")
+                              : juce::String ("the send hears the whole sound again (after the main chain)"));
+        }, Pill::Cyan));
+        pl->setHelp (synthParam (prm).help);
+        pl->setFontSize (10.f);
+        addAndMakeVisible (pl);
+    }
 }
 
 void RoutingView::resized()
 {
     const float xs[] = { 764.f, 1078.f, 764.f, 1078.f }, ys[] = { 50.f, 50.f, 194.f, 194.f };
     for (int i = 0; i < 4; ++i) knobs[i]->setBounds ((int) xs[i] - 24, (int) ys[i] - 13, 48, 56);
+    for (int c = 0; c < 2; ++c) place[c]->setBounds ((int) kSendX + 52, c == 0 ? 7 : 219, place[c]->idealWidth(), 18);
 }
 
 int RoutingView::count (int chain) const
@@ -93,6 +108,8 @@ void RoutingView::tick()
     juce::String sig;
     for (int s = 0; s < kNumSlots; ++s) sig << pr.slotType (s) << (pr.value (pSlot (s, 1)) > 0.5f ? "+" : "-");
     sig << pr.value (P::SendA) << "/" << pr.value (P::SendB) << "/" << selected << "/" << dragSlot << (moved ? (int) dragX : 0);
+    sig << (pr.value (P::PlaceA) > 0.5f ? "A" : "a") << (pr.value (P::PlaceB) > 0.5f ? "B" : "b");
+    place[0]->setOn (pr.value (P::PlaceA) > 0.5f); place[1]->setOn (pr.value (P::PlaceB) > 0.5f);
     for (auto* k : knobs) k->tick();
     if (sig != lastSig) { lastSig = sig; repaint(); }
 }
@@ -119,11 +136,11 @@ void RoutingView::paint (juce::Graphics& g)
     g.setColour (Pl.gold); g.fillEllipse (738.f - 3.5f, 122.f - 3.5f, 7.f, 7.f);
     g.setColour (Pl.fed); g.fillEllipse (kOutX - 17.f, 122.f - 17.f, 34.f, 34.f);
     g.setColour (withA (Pl.cream, 0.7f)); g.drawEllipse (kOutX - 17.f, 122.f - 17.f, 34.f, 34.f, 1.f);
-    // rain in a send hears the voices straight
+    // rain in a send hears the voices straight; so does a send by place (the nodes near its marker)
     for (int c = 1; c < 3; ++c)
     {
         const int first = chainFirstSlot (c);
-        if (pr.slotType (first) != FXRain) continue;
+        if (pr.slotType (first) != FXRain && ! (pr.value (c == 1 ? P::PlaceA : P::PlaceB) > 0.5f && count (c) > 0)) continue;
         const auto r = slotRect (first);
         juce::Path p;
         p.startNewSubPath (46.f + 16.f, 122.f + (c == 1 ? -16.f : 16.f));

@@ -62,8 +62,12 @@ void Synth::prepare (double sampleRate, int maxBlock)
 {
     sr = sampleRate;
     for (auto* b : { &mixL, &mixR, &mixFL, &mixFR, &mixBL, &mixBR }) b->assign ((size_t) kMaxStretch * 2, 0.f);
+    for (auto& b : mixP) b.assign ((size_t) kMaxStretch * 2, 0.f);
     for (int v = 0; v < kMaxVoices; ++v)
+    {
         for (auto* b : { &voiceL[(size_t) v], &voiceR[(size_t) v], &voiceFL[(size_t) v], &voiceFR[(size_t) v] }) b->assign ((size_t) kMaxStretch * 2, 0.f);
+        for (auto& b : voiceP[(size_t) v]) b.assign ((size_t) kMaxStretch * 2, 0.f);
+    }
     gateBuf.assign ((size_t) std::max (maxBlock, 4096) + 64, 0);
     for (auto& v : voices) v.prepare ((float) (sr * os));
     for (auto& h : hbHist) h.fill (0.f);
@@ -123,6 +127,23 @@ void Synth::startVoice (Voice& v, const juce::MPENote& n, bool legato, float fro
     s.seed = lock ? (uint32_t) (427 + n.initialNote) : rng.next();
     v.start (s, ctx);
     expressionOf (n, v);
+    // one swarm for the whole chord: a new note joins the swarm where it is, and its impact kicks it
+    if (in != nullptr && in->real[P::SwarmMode] > 0.5f && ! legato)
+        if (auto* lead = leader (&v))
+        {
+            v.copySwarmFrom (*lead);
+            const float imp = in->real[P::Impact];
+            if (imp > 0.001f) lead->kickSwarm (imp * (0.4f + s.vel) * 2.2f);
+        }
+}
+
+// the oldest note sounding (but `not`): the one whose swarm the chord shares
+Voice* Synth::leader (const Voice* not_) noexcept
+{
+    Voice* best = nullptr;
+    for (auto& v : voices)
+        if (&v != not_ && v.isActive() && v.nodeCount() > 0 && (best == nullptr || v.order() < best->order())) best = &v;
+    return best;
 }
 
 void Synth::expressionOf (const juce::MPENote& n, Voice& v) const noexcept
@@ -267,11 +288,16 @@ void Synth::renderVoice (int i) noexcept
     std::fill (bl, bl + stretchLen * os, 0.f);
     std::fill (br, br + stretchLen * os, 0.f);
     if (salaSplit) { std::fill (fl, fl + stretchLen * os, 0.f); std::fill (fr, fr + stretchLen * os, 0.f); }
+    if (placeOn) for (auto& b : voiceP[(size_t) vi]) std::fill (b.begin(), b.begin() + stretchLen * os, 0.f);
     for (int k = 0; k < planCount; ++k)
     {
         const auto& pl = plan[(size_t) k];
         v.setExpression (exprPlan[(size_t) vi][(size_t) k]);
-        v.render (pl.ctx, bl + pl.start * os, br + pl.start * os, salaSplit ? fl + pl.start * os : nullptr, salaSplit ? fr + pl.start * os : nullptr);
+        float* pp[4] = {};
+        if (placeOn)
+            for (int q = 0; q < 4; ++q) pp[q] = pl.ctx.place[(size_t) (q / 2)] ? voiceP[(size_t) vi][(size_t) q].data() + pl.start * os : nullptr;
+        v.render (pl.ctx, bl + pl.start * os, br + pl.start * os, salaSplit ? fl + pl.start * os : nullptr, salaSplit ? fr + pl.start * os : nullptr,
+                  placeOn ? pp : nullptr);
     }
 }
 
@@ -308,10 +334,14 @@ void Synth::updateSources (int m) noexcept
         if (lk.target == P::SeqRate) seqRateOff += lk.apply (gsrc[(size_t) lk.slot()]);
     }
     const double beatsNow = in->ppq + (double) segOffset / sr * in->bpm / 60.0;
+    // the one grid: in time, its feel, its swing; a control kept free runs on its own
+    const bool inTime = rv[P::InTime] > 0.5f;
+    const int feel = (int) rv[P::Feel];
+    const double swing = 0.5 * (double) rv[P::Swing];
     for (int l = 0; l < kNumLFOs; ++l)
     {
-        const bool sync = rv[lfoParam (l, 2)] > 0.5f;
-        const double beats = syncBeats ((int) rv[lfoParam (l, 3)]);
+        const bool sync = inTime && rv[lfoParam (l, 2)] < 0.5f;
+        const double beats = gridBeats ((int) rv[lfoParam (l, 3)], feel);
         float& ph = lfoPh[(size_t) l];
         const float before = ph;
         if (sync && in->playing && ! (rv[lfoParam (l, 4)] > 0.5f)) ph = (float) std::fmod (beatsNow / beats, 1.0);
@@ -328,10 +358,10 @@ void Synth::updateSources (int m) noexcept
     // the sequencer: on the song's grid while it plays, else running on its own
     {
         const int len = juce::jlimit (1, kSeqSteps, (int) rv[P::SeqSteps]);
-        const bool sync = rv[P::SeqSync] > 0.5f, retrig = rv[P::SeqRetrig] > 0.5f;
-        const double div = syncBeats ((int) rv[P::SeqDiv]);
+        const bool sync = inTime && rv[P::SeqFree] < 0.5f, retrig = rv[P::SeqRetrig] > 0.5f;
+        const double div = gridBeats ((int) rv[P::SeqGrid], feel);
         const float stepsPerSec = sync ? (float) (in->bpm / 60.0 / div) : seqHz (clamp01 (nrm[P::SeqRate] + seqRateOff));
-        if (sync && in->playing && ! retrig) seqPos = (float) std::fmod (std::max (0.0, beatsNow) / div, (double) len);
+        if (sync && in->playing && ! retrig) seqPos = (float) std::fmod (swingWarp (std::max (0.0, beatsNow) / div, swing), (double) len);
         else
         {
             seqPos += stepsPerSec * dt;
@@ -346,8 +376,106 @@ void Synth::updateSources (int m) noexcept
     for (int k = 0; k < kNumMacros; ++k) gsrc[(size_t) (Src::Mac1 + k)] = nrm[P::M1 + k];
 }
 
+// the Observer on its own: a path round where the knobs put it (wander, orbit), or after something (the swarm, your
+// playing, one node), at its pace (in time: a round a step of the grid). Kept inside the field
+void Synth::moveObserver (float dt) noexcept
+{
+    const float* rv = in->real;
+    const int mv = (int) rv[P::ObsMove];
+    const bool timed = rv[P::InTime] > 0.5f && rv[P::ObsFree] < 0.5f;
+    const float period = std::max (0.05f, timed ? (float) (gridBeats ((int) rv[P::ObsGrid], (int) rv[P::Feel]) * 60.0 / std::max (20.0, in->bpm))
+                                                : obsPeriod (in->norm[P::ObsPace]));
+    const float bx = in->norm[P::ObsX], by = in->norm[P::ObsY];
+    // the swarm's middle (every note), the newest note
+    float cx = 0.f, cy = 0.f;
+    int nc = 0;
+    const Voice* newest = nullptr;
+    for (const auto& v : voices)
+    {
+        if (! v.isActive()) continue;
+        float x, y;
+        if (v.swarmCentre (x, y)) { cx += x; cy += y; ++nc; }
+        if (newest == nullptr || v.order() > newest->order()) newest = &v;
+    }
+    if (nc > 0) { cx /= (float) nc; cy /= (float) nc; }
+    if (timed && in->playing) obsPh = (float) std::fmod (std::max (0.0, ctx.beat) / std::max (1.0e-3, gridBeats ((int) rv[P::ObsGrid], (int) rv[P::Feel])), 4096.0);
+    else obsPh = std::fmod (obsPh + dt / period, 4096.f);
+    // where it wants to be (on top of the knobs); a round about as wide as it is tall
+    const float ax = 0.17f, ay = 0.17f * kFieldW / kFieldH;
+    const float ph = obsPh * kTwoPi;
+    float tx = 0.f, ty = 0.f, rate = 4.f / period;
+    switch (mv)
+    {
+        case 1: tx = ax * (0.7f * std::sin (ph) + 0.3f * std::sin (ph * 2.31f + 1.3f)); ty = ay * (0.7f * std::sin (ph * 0.83f + 2.1f) + 0.3f * std::sin (ph * 1.77f + 0.4f)); rate = 12.f; break;
+        case 2: tx = ax * std::cos (ph); ty = ay * std::sin (ph); rate = 12.f; break;
+        case 3: if (nc > 0) { tx = cx / kFieldW + 0.5f - bx; ty = cy / kFieldH + 0.5f - by; } break;
+        case 4:
+            if (nc > 0)
+            {
+                // away from the swarm's middle (in the field's own units), as far as a third of the field
+                float dx = (bx - 0.5f) * kFieldW - cx, dy = (by - 0.5f) * kFieldH - cy;
+                const float len = std::hypot (dx, dy);
+                if (len < 1.0e-3f) { dx = 1.f; dy = 0.f; } else { dx /= len; dy /= len; }
+                tx = dx * 0.9f / kFieldW; ty = dy * 0.9f / kFieldH;
+            }
+            break;
+        case 5:
+            if (newest != nullptr)
+            {
+                tx = juce::jlimit (-0.45f, 0.45f, (float) (newest->noteNumber() - 60) / 48.f * 0.45f);
+                ty = juce::jlimit (-0.4f, 0.4f, (0.55f - newest->velocity()) * 0.7f);
+            }
+            break;
+        case 6:
+        {
+            // a node of a note, chased; another every round, or soon after it is caught
+            huntSince += dt;
+            const auto r = (long long) std::floor (obsPh);
+            float hx = 0.f, hy = 0.f;
+            const bool lost = huntVoice < 0 || ! voices[(size_t) huntVoice].nodeAt (huntNode, hx, hy);
+            const float ox = (bx + obsDX - 0.5f) * kFieldW, oy = (by + obsDY - 0.5f) * kFieldH;
+            const bool caught = ! lost && std::hypot (hx - ox, hy - oy) < 0.08f && huntSince > period * 0.25f;
+            if (nc > 0 && (lost || caught || r != huntRound))
+            {
+                huntRound = r; huntSince = 0.f;
+                int pick = obsDice.nextInt (nc), k = 0;
+                for (int v = 0; v < kMaxVoices; ++v)
+                    if (voices[(size_t) v].isActive() && voices[(size_t) v].nodeCount() > 0 && k++ == pick)
+                    {
+                        huntVoice = v; huntNode = obsDice.nextInt (voices[(size_t) v].nodeCount());
+                        break;
+                    }
+            }
+            if (huntVoice >= 0 && voices[(size_t) huntVoice].nodeAt (huntNode, hx, hy)) { tx = hx / kFieldW + 0.5f - bx; ty = hy / kFieldH + 0.5f - by; }
+            rate = 7.f / period;
+            break;
+        }
+        default: break;
+    }
+    if (mv != 6) huntVoice = -1;
+    const float k = 1.f - std::exp (-dt * rate);
+    const float nx = juce::jlimit (0.02f, 0.98f, bx + obsDX + (tx - obsDX) * k) - bx;
+    const float ny = juce::jlimit (0.02f, 0.98f, by + obsDY + (ty - obsDY) * k) - by;
+    // which way it heads (field units); slow or still, it turns to the swarm
+    if (dt > 0.f)
+    {
+        const float vx = (nx - obsDX) / dt * kFieldW, vy = (ny - obsDY) / dt * kFieldH;
+        const float e = std::min (1.f, dt * 6.f);
+        obsVX += (vx - obsVX) * e; obsVY += (vy - obsVY) * e;
+        float want = obsHead;
+        if (std::hypot (obsVX, obsVY) > 0.04f) want = std::atan2 (obsVY, obsVX);
+        else if (nc > 0) want = std::atan2 (cy - (by + ny - 0.5f) * kFieldH, cx - (bx + nx - 0.5f) * kFieldW);
+        float df = want - obsHead;
+        df -= kTwoPi * std::floor ((df + kPi) / kTwoPi);
+        obsHead += df * std::min (1.f, dt * 5.f);
+        obsHead -= kTwoPi * std::floor ((obsHead + kPi) / kTwoPi);
+    }
+    obsDX = std::isfinite (nx) ? nx : 0.f; obsDY = std::isfinite (ny) ? ny : 0.f;
+    uiObsDX.store (obsDX, std::memory_order_relaxed); uiObsDY.store (obsDY, std::memory_order_relaxed);
+}
+
 // where the trigger grid is (beats) at sample `at` of the block: the song's place while it plays, else our own clock
-double Synth::gridBeats (int at) const noexcept
+double Synth::songBeatsAt (int at) const noexcept
 {
     if (in->playing) return in->ppq + (double) at / sr * in->bpm / 60.0;
     return (time + (double) (at - segOffset) / sr) * in->bpm / 60.0;
@@ -359,21 +487,53 @@ void Synth::fillCtx (int m) noexcept
     ctx.norm = in->norm; ctx.links = in->links; ctx.gsrc = gsrc.data(); ctx.rain = in->rain;
     ctx.srBase = (float) sr; ctx.os = os; ctx.srInt = (float) sr * (float) os;
     ctx.m = m; ctx.dt = (float) m / (float) sr; ctx.time = time;
-    const int ss = (int) rv[P::SpeedSync], ps = (int) rv[P::SpinSync];
-    ctx.speedHz = ss > 0 ? (float) (in->bpm / 60.0 / syncBeats (ss - 1)) : -1.f;
-    ctx.spinSync = ps > 0;
-    ctx.spinHz = ps > 0 ? (float) (in->bpm / 60.0 / syncBeats (ps - 1)) : 0.f;
-    if (ctx.spinSync) spinA += ctx.dt * ctx.spinHz * kTwoPi * (rv[P::Spin] < 0.f ? -1.f : 1.f);
+    // in time: the orbit and the Boundary's turn take a step of the grid (spin carries its way round)
+    const bool inTime = rv[P::InTime] > 0.5f;
+    const int feel = (int) rv[P::Feel];
+    ctx.speedHz = inTime && rv[P::SpeedFree] < 0.5f ? (float) (in->bpm / 60.0 / gridBeats ((int) rv[P::SpeedGrid], feel)) : -1.f;
+    ctx.spinSync = inTime && rv[P::SpinFree] < 0.5f;
+    ctx.spinHz = 0.f;
+    if (ctx.spinSync)
+    {
+        const int sg = (int) rv[P::SpinGrid];
+        if (sg != kSpinGridStill)
+            ctx.spinHz = (float) (in->bpm / 60.0 / gridBeats (sg < kSpinGridStill ? kSpinGridStill - 1 - sg : sg - kSpinGridStill - 1, feel))
+                       * (sg < kSpinGridStill ? -1.f : 1.f);
+    }
+    if (ctx.spinSync) spinA += ctx.dt * ctx.spinHz * kTwoPi;
     else spinA += ctx.dt * rv[P::Spin] * 1.3f;
     if (spinA > 1000.f || spinA < -1000.f) spinA = std::fmod (spinA, kTwoPi);
     ctx.spinA = spinA;
     uiSpinA.store (spinA, std::memory_order_relaxed);
     ctx.nodes = std::min (nodeCap, (int) rv[P::Nodes]);
-    ctx.snap = (int) rv[P::Snap]; ctx.root = (int) rv[P::Root]; ctx.scaleMask = scaleMask ((int) rv[P::ScaleType]);
+    ctx.snap = (int) rv[P::Snap]; ctx.root = (int) rv[P::Root];
+    ctx.scaleMask = (int) rv[P::ScaleType] == kCustomScale ? in->customScale : scaleMask ((int) rv[P::ScaleType]);
+    ctx.intervals = in->intervals;
     ctx.netMode = (int) rv[P::NetMode]; ctx.octave = (int) rv[P::Octave];
     ctx.salaDepth = salaSplit ? in->sala->depth : 0.f;
     ctx.bpm = (float) std::max (20.0, in->bpm);
     ctx.beat = in->playing ? in->ppq + (double) segOffset / sr * in->bpm / 60.0 : time * in->bpm / 60.0;
+    // sends by place: their markers (field units)
+    ctx.place = { { in->place[0] != nullptr, in->place[2] != nullptr } };
+    ctx.markX = { { (rv[P::MarkAX] - 0.5f) * kFieldW, (rv[P::MarkBX] - 0.5f) * kFieldW } };
+    ctx.markY = { { (rv[P::MarkAY] - 0.5f) * kFieldH, (rv[P::MarkBY] - 0.5f) * kFieldH } };
+    if (m > 0) moveObserver (ctx.dt);
+    ctx.obsDX = obsDX; ctx.obsDY = obsDY;
+    {
+        // its beam: round, or this wide, pointing where it heads (still: at the swarm), or turning in time
+        const float beam = rv[P::Beam];
+        ctx.beamHalf = beam < 0.005f ? kPi : kPi * (1.f - 0.88f * beam);
+        const int sweep = (int) rv[P::BeamSweep];
+        if (sweep > 0)
+        {
+            static constexpr double kTurn[] = { 32, 16, 8, 4, 2, 1 };
+            const double u = ctx.beat / kTurn[juce::jlimit (0, 5, sweep - 1)];
+            ctx.beamDir = (float) ((u - std::floor (u)) * kTwoPi) - kPi * 0.5f;
+        }
+        else ctx.beamDir = obsHead;
+        uiBeamDir.store (ctx.beamDir, std::memory_order_relaxed);
+        uiBeamHalf.store (ctx.beamHalf, std::memory_order_relaxed);
+    }
     ctx.rytmOn = rv[P::RytmOn] > 0.5f; ctx.rytmPure = (int) rv[P::RytmTuning] == 0; ctx.rytmFold = rv[P::RytmFold] > 0.5f;
     {
         static constexpr float kDiv[] = { 4.f, 2.f, 1.f, 0.5f, 0.25f };
@@ -398,7 +558,35 @@ void Synth::fillCtx (int m) noexcept
     }
     ctx.path = (int) rv[P::Path];
     ctx.trig = rv[P::Trig] > 0.5f;
-    ctx.trigDiv = ctx.trig ? (int) rv[P::TrigSync] : 0;
+    ctx.hitsFrom = (int) rv[P::Trig];
+    // rhythm lanes: a step (or a ratchet's next hit) starting in this block, on the beat
+    ctx.laneHit.fill (0.f);
+    // (m 0: the look before a block starts; the block itself plays its step)
+    if (in->rhythm != nullptr && m > 0)
+    {
+        const double b = ctx.beat;
+        for (int l = 0; l < 4; ++l)
+        {
+            const auto& ln = in->rhythm->lane[(size_t) l];
+            ctx.laneBand[(size_t) l] = ln.band;
+            if (! ln.on || ctx.hitsFrom != 3) { laneAt[(size_t) l] = -1; uiLaneStep[(size_t) l].store (ln.on ? -1 : -2); continue; }
+            const double d = std::max (1.0e-3, syncBeats (ln.rate));
+            const double w = swingWarp (b / d, 0.5 * (double) rv[P::Swing]);      // swing: every other step late
+            const long long n = (long long) std::floor (w);
+            const int s = (int) (((n % ln.steps) + ln.steps) % ln.steps);
+            const int rat = std::max (1, (int) ln.ratchet[(size_t) s]);
+            const int sub = juce::jlimit (0, rat - 1, (int) ((w - (double) n) * rat));
+            const int at = s * 8 + sub;
+            uiLaneStep[(size_t) l].store (s);
+            if (at == laneAt[(size_t) l]) continue;
+            laneAt[(size_t) l] = at;
+            const uint8_t st = ln.at (s);
+            if (st == 0) continue;
+            if (laneDice.nextInt (100) >= (int) ln.chance[(size_t) s]) continue;
+            ctx.laneHit[(size_t) l] = st == 2 ? 1.f : 0.7f;
+        }
+    }
+    ctx.trigDiv = ctx.trig && inTime && rv[P::HitsFree] < 0.5f ? 1 + (int) rv[P::HitsGrid] : 0;     // in time: hits wait for the grid
     ctx.gridStep = false;
     ctx.seqPos = seqPos; ctx.seqInc = seqInc; ctx.seqGlide = rv[P::SeqGlide];
     ctx.seqLen = juce::jlimit (1, kSeqSteps, (int) rv[P::SeqSteps]); ctx.seqShift = (int) rv[P::SeqShift];
@@ -410,8 +598,8 @@ void Synth::fillCtx (int m) noexcept
     {
         ctx.lfoShape[(size_t) l] = (int) rv[lfoParam (l, 1)];
         ctx.lfoRetrig[(size_t) l] = rv[lfoParam (l, 4)] > 0.5f;
-        const bool sync = rv[lfoParam (l, 2)] > 0.5f;
-        const float hz = sync ? (float) (in->bpm / 60.0 / syncBeats ((int) rv[lfoParam (l, 3)])) : lfoHz (in->norm[lfoParam (l, 0)]);
+        const bool sync = inTime && rv[lfoParam (l, 2)] < 0.5f;
+        const float hz = sync ? (float) (in->bpm / 60.0 / gridBeats ((int) rv[lfoParam (l, 3)], feel)) : lfoHz (in->norm[lfoParam (l, 0)]);
         ctx.lfoInc[(size_t) l] = hz * ctx.dt;
     }
 }
@@ -423,6 +611,7 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
     // sala: the voices split near / far while one is on in the main chain; the bloom send while there is one anywhere
     salaAny = input.sala != nullptr && input.sala->any && (int) input.sala->fL.size() >= n;
     salaSplit = salaAny && input.sala->split;
+    placeOn = (input.place[0] != nullptr || input.place[2] != nullptr);
     if (input.sala != nullptr) input.sala->n = salaAny ? n : 0;
     // settings that change how notes are dealt
     const int newMode = (int) rv[P::Mode];
@@ -482,15 +671,15 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
             int m = std::min (kCtl, stretchEnd - p);
             // trigger sync: a block starts on every step of the grid, so the waiting nodes sound right on it
             bool onGrid = false;
-            const int td = rv[P::Trig] > 0.5f ? (int) rv[P::TrigSync] : 0;
-            if (td > 0)
+            if (rv[P::Trig] > 0.5f && rv[P::InTime] > 0.5f && rv[P::HitsFree] < 0.5f)
             {
-                const double div = syncBeats (td - 1);
-                const double b = gridBeats (p);
-                const auto g = (long long) std::floor (b / div + 1e-7);
+                const double div = gridBeats ((int) rv[P::HitsGrid], (int) rv[P::Feel]);
+                const double sw = 0.5 * (double) rv[P::Swing];
+                const double b = songBeatsAt (p);
+                const auto g = (long long) std::floor (swingWarp (b / div, sw) + 1e-7);
                 onGrid = g != lastGrid;
                 lastGrid = g;
-                const double toNext = ((double) (g + 1) * div - b) * 60.0 / std::max (1.0, in->bpm) * sr;
+                const double toNext = (swingStart (g + 1, sw) * div - b) * 60.0 / std::max (1.0, in->bpm) * sr;
                 const int k = (int) std::ceil (toNext - 1e-6);
                 if (k >= 1 && k < m) m = k;
             }
@@ -514,10 +703,19 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
         // the voices, each on whichever core is free
         if (workers != nullptr) workers->run (nPlaying, &Synth::renderJob, this);
         else for (int i = 0; i < nPlaying; ++i) renderVoice (i);
+        // one swarm for the whole chord: every note takes the oldest one's (they drift apart only by what each note moves)
+        if (rv[P::SwarmMode] > 0.5f && nPlaying > 1)
+            if (const auto* lead = leader (nullptr))
+                for (int i = 0; i < nPlaying; ++i)
+                {
+                    auto& v = voices[(size_t) playing[(size_t) i]];
+                    if (&v != lead) v.copySwarmFrom (*lead);
+                }
         const int nS = stretchLen * os;
         std::fill (mixL.begin(), mixL.begin() + nS, 0.f);
         std::fill (mixR.begin(), mixR.begin() + nS, 0.f);
         if (salaAny) for (auto* b : { &mixFL, &mixFR, &mixBL, &mixBR }) std::fill (b->begin(), b->begin() + nS, 0.f);
+        if (placeOn) for (auto& b : mixP) std::fill (b.begin(), b.begin() + nS, 0.f);
         const float bloomT = in->sala != nullptr ? std::max (0.05f, in->sala->bloomTime) : 1.f;
         for (int i = 0; i < nPlaying; ++i)
         {
@@ -526,6 +724,7 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
             const auto& vr = voiceR[(size_t) vi];
             juce::FloatVectorOperations::add (mixL.data(), vl.data(), nS);
             juce::FloatVectorOperations::add (mixR.data(), vr.data(), nS);
+            if (placeOn) for (int q = 0; q < 4; ++q) juce::FloatVectorOperations::add (mixP[(size_t) q].data(), voiceP[(size_t) vi][(size_t) q].data(), nS);
             if (! salaAny) continue;
             // sala: the far side; and the bloom send, each note into the room as far as it has opened (held longer, more)
             float x = std::min (1.f, voices[(size_t) vi].ageNow() / bloomT);
@@ -542,14 +741,19 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
         }
         // back to the host's rate (sala's buses with the rest)
         const int m = stretchLen;
-        const int nCh = salaAny ? 6 : 2;
-        float* outs[6] = { L + pos, R + pos, nullptr, nullptr, nullptr, nullptr };
-        const std::vector<float>* ins[6] = { &mixL, &mixR, &mixFL, &mixFR, &mixBL, &mixBR };
+        // (each bus keeps its own history: 0, 1 main; 2..5 sala; 6..9 the sends by place)
+        int nCh = 0;
+        float* outs[10];
+        const std::vector<float>* ins[10];
+        int hist[10];
+        auto bus = [&] (const std::vector<float>& a, float* o, int h) { ins[nCh] = &a; outs[nCh] = o; hist[nCh] = h; ++nCh; };
+        bus (mixL, L + pos, 0); bus (mixR, R + pos, 1);
         if (salaAny)
         {
             auto& h = *in->sala;
-            outs[2] = h.fL.data() + pos; outs[3] = h.fR.data() + pos; outs[4] = h.bL.data() + pos; outs[5] = h.bR.data() + pos;
+            bus (mixFL, h.fL.data() + pos, 2); bus (mixFR, h.fR.data() + pos, 3); bus (mixBL, h.bL.data() + pos, 4); bus (mixBR, h.bR.data() + pos, 5);
         }
+        for (int q = 0; q < 4; ++q) if (in->place[(size_t) q] != nullptr) bus (mixP[(size_t) q], in->place[(size_t) q] + pos, 6 + q);
         if (os == 1) { for (int c = 0; c < nCh; ++c) std::copy (ins[c]->begin(), ins[c]->begin() + m, outs[c]); }
         else
         {
@@ -558,12 +762,13 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
                 for (int k = 0; k < 2; ++k)
                 {
                     hbPos = (hbPos + 1) & 63;
-                    for (int c = 0; c < nCh; ++c) hbHist[(size_t) c][(size_t) hbPos] = (*ins[c])[(size_t) (s * 2 + k)];
+                    for (int c = 0; c < nCh; ++c) hbHist[(size_t) hist[c]][(size_t) hbPos] = (*ins[c])[(size_t) (s * 2 + k)];
                 }
                 for (int c = 0; c < nCh; ++c)
                 {
+                    const auto& hh = hbHist[(size_t) hist[c]];
                     float y = 0.f;
-                    for (int t = 0; t < kHB; ++t) y += hbTaps[(size_t) t] * hbHist[(size_t) c][(size_t) ((hbPos - t) & 63)];
+                    for (int t = 0; t < kHB; ++t) y += hbTaps[(size_t) t] * hh[(size_t) ((hbPos - t) & 63)];
                     outs[c][s] = y;
                 }
             }

@@ -35,10 +35,14 @@ constexpr int chainOfSlot (int slot) noexcept { return slot < kMainSlots ? 0 : (
 namespace P { enum : int {
     // the field
     Shape, Scale, Spin, Warp,
-    Speed, Chaos, Nodes, Impact, SpeedSync, SpinSync,
+    Speed, Chaos, Nodes, Impact, SpeedGrid, SpinGrid,
     Path, Orbit, Scatter, Gravity, Repel, Strobe,           // forces
     ObsX, ObsY, Reach, Focus,
-    Trig, Ring, TrigSync,
+    ObsMove, ObsPace, ObsGrid, ObsFree, Beam, BeamSweep,     // the Observer's own movement and its beam
+    PlaceA, PlaceB, MarkAX, MarkAY, MarkBX, MarkBY,         // sends by place: each send hears the nodes near its marker
+    Trig, Ring, HitsGrid,
+    // the one grid: in time, its feel and swing; the controls kept free of it
+    InTime, Feel, Swing, SpeedFree, SpinFree, HitsFree,
     // the sound of each node
     Table, Position, Snap, Spread, SpreadDn, Octave, Fine, Root, ScaleType,
     Tune, Detune, Doppler, Level, Pan, Width,
@@ -48,17 +52,17 @@ namespace P { enum : int {
     Att, Dec, Sus, Rel, VelSens,
     E2A, E2D, E2S, E2R, E3A, E3D, E3S, E3R,
     // lfos
-    L1Rate, L1Shape, L1Sync, L1Div, L1Retrig,
-    L2Rate, L2Shape, L2Sync, L2Div, L2Retrig,
-    L3Rate, L3Shape, L3Sync, L3Div, L3Retrig,
+    L1Rate, L1Shape, L1Free, L1Grid, L1Retrig,
+    L2Rate, L2Shape, L2Free, L2Grid, L2Retrig,
+    L3Rate, L3Shape, L3Free, L3Grid, L3Retrig,
     // the step sequencer, the nodes' own random walk, the follower, two MIDI controllers
-    SeqRate, SeqSync, SeqDiv, SeqSteps, SeqGlide, SeqRetrig, SeqShift,
+    SeqRate, SeqFree, SeqGrid, SeqSteps, SeqGlide, SeqRetrig, SeqShift,
     DriftRate, DriftSmooth,
     FolAtt, FolRel, FolGain,
     CcA, CcB,
     M1, M2, M3, M4,
     // playing
-    Voices, Mode, Glide, BendRange, Mpe, SeedLock,
+    Voices, Mode, Glide, BendRange, Mpe, SeedLock, SwarmMode,
     TuneSteps, RatioSteps, PosSteps,                         // steps: tune in semitones, fm ratio on simple ratios, position on whole frames
     GlideFinger,                                             // glide only between notes that overlap
     LegStyle, LegTime, LegXfade, LegBend, LegSlope, LegWindow, LegRange, LegRelFade, LegAtkFade, LegNode,   // poly legato (after świeżo)
@@ -73,7 +77,7 @@ constexpr int pSlotP (int slot, int k) noexcept { return pSlot (slot, 2 + k); }
 constexpr bool isSlotParam (int p) noexcept { return p >= kSlotBase && p < kNumParams; }
 constexpr int slotOfParam (int p) noexcept { return (p - kSlotBase) / kSlotStride; }
 constexpr int fieldOfParam (int p) noexcept { return (p - kSlotBase) % kSlotStride; }
-constexpr int lfoParam (int lfo, int k) noexcept { return P::L1Rate + lfo * 5 + k; }       // k: 0 rate, 1 shape, 2 sync, 3 div, 4 retrig
+constexpr int lfoParam (int lfo, int k) noexcept { return P::L1Rate + lfo * 5 + k; }       // k: 0 rate, 1 shape, 2 free, 3 grid, 4 retrig
 
 // where a modulated parameter takes effect: per node, per voice, or once for everything (effects, sends)
 enum class Scope : uint8_t { None, Node, Voice, Global };
@@ -83,6 +87,33 @@ constexpr int kNodeTargets = 18;
 constexpr int kNodeTarget[kNodeTargets] = { P::Speed, P::Chaos, P::Position, P::Spread, P::Fine, P::Fm, P::Ratio, P::Net, P::Fold,
                                             P::Cutoff, P::Res, P::Tune, P::Detune, P::Doppler, P::Level, P::Pan, P::Noise, P::SpreadDn };
 namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn }; }
+// the one grid: the division a control takes when in time (-1: none) and its keep-free switch (-1: none)
+inline int gridParamOf (int p) noexcept
+{
+    if (p == P::Speed) return P::SpeedGrid;
+    if (p == P::Spin) return P::SpinGrid;
+    if (p == P::SeqRate) return P::SeqGrid;
+    if (p == P::ObsPace) return P::ObsGrid;
+    for (int l = 0; l < kNumLFOs; ++l) if (p == lfoParam (l, 0)) return lfoParam (l, 3);
+    return -1;
+}
+inline int freeParamOf (int p) noexcept
+{
+    if (p == P::Speed) return P::SpeedFree;
+    if (p == P::Spin) return P::SpinFree;
+    if (p == P::SeqRate) return P::SeqFree;
+    if (p == P::ObsPace) return P::ObsFree;
+    if (p == P::Trig) return P::HitsFree;
+    for (int l = 0; l < kNumLFOs; ++l) if (p == lfoParam (l, 0)) return lfoParam (l, 2);
+    return -1;
+}
+inline bool isGridParam (int p) noexcept
+{
+    if (p == P::SpeedGrid || p == P::SpinGrid || p == P::SeqGrid || p == P::HitsGrid || p == P::ObsGrid) return true;
+    for (int l = 0; l < kNumLFOs; ++l) if (p == lfoParam (l, 3)) return true;
+    return false;
+}
+
 inline int nodeTargetOf (int p) noexcept
 {
     for (int i = 0; i < kNodeTargets; ++i) if (kNodeTarget[i] == p) return i;
@@ -131,6 +162,8 @@ inline float tAtt (float v) noexcept { return 0.002f * std::pow (2000.f, v); }
 inline float tDec (float v) noexcept { return 0.01f * std::pow (500.f, v); }
 inline float tRel (float v) noexcept { return 0.01f * std::pow (1000.f, v); }
 inline float cutoffHz (float v) noexcept { return 20.f * std::pow (1000.f, v); }
+inline float obsPeriod (float v) noexcept { return 24.f * std::pow (1.f / 48.f, v); }   // the Observer's pace: a cycle in 24 s .. 0.5 s
+constexpr float kPlaceReach = 1.f;    // sends by place: how far (field units) a marker hears
 inline float lfoHz (float v) noexcept { return 0.02f * std::pow (1000.f, v); }
 inline float glideSec (float v) noexcept { return v * v * 2.f; }
 // steps: the fm ratio on whole numbers and simple ratios (nearest, by how far apart they sound)
@@ -175,12 +208,65 @@ inline double syncBeats (int i) noexcept
     return b[juce::jlimit (0, 16, i)];
 }
 
+// the one grid: what a control in time takes (a straight division; the feel makes them all triplets or dotted)
+inline const juce::StringArray& gridNames()
+{
+    static juce::StringArray n { "8 bars", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32" };
+    return n;
+}
+constexpr int kGridSize = 9;
+inline double gridBeats (int i, int feel) noexcept
+{
+    static const double b[] = { 32, 16, 8, 4, 2, 1, 0.5, 0.25, 0.125 };
+    return b[juce::jlimit (0, kGridSize - 1, i)] * (feel == 1 ? 2.0 / 3.0 : (feel == 2 ? 1.5 : 1.0));
+}
+inline juce::String gridName (int i, int feel)
+{
+    const auto n = gridNames()[juce::jlimit (0, kGridSize - 1, i)];
+    if (feel == 0) return n;
+    if (n.contains ("bar")) return n + (feel == 1 ? " triplet" : " dotted");
+    return n + (feel == 1 ? "T" : ".");
+}
+// spin on the grid: backwards (fast to slow), still, forwards (slow to fast)
+constexpr int kSpinGridStill = kGridSize;
+inline juce::StringArray spinGridNames()
+{
+    juce::StringArray n;
+    for (int i = kGridSize - 1; i >= 0; --i) n.add ("-" + gridNames()[i]);
+    n.add ("still");
+    for (int i = 0; i < kGridSize; ++i) n.add ("+" + gridNames()[i]);
+    return n;
+}
+inline juce::String spinGridName (int k, int feel)
+{
+    if (k == kSpinGridStill) return "still";
+    return (k < kSpinGridStill ? "-" : "+") + gridName (k < kSpinGridStill ? kSpinGridStill - 1 - k : k - kSpinGridStill - 1, feel);
+}
+// swing: within each pair of steps the first lasts longer (s 0..0.5: 50% to 75%). u is in steps; the result too
+inline double swingWarp (double u, double s) noexcept
+{
+    if (s <= 1.0e-6) return u;
+    const double pair = std::floor (u * 0.5), t = u - pair * 2.0;
+    return pair * 2.0 + (t < 1.0 + s ? t / (1.0 + s) : 1.0 + (t - 1.0 - s) / (1.0 - s));
+}
+// the beat where step n starts, swung
+inline double swingStart (long long n, double s) noexcept
+{
+    const auto pair = (double) (n >= 0 ? n / 2 : (n - 1) / 2);
+    return pair * 2.0 + ((n & 1) != 0 ? 1.0 + s : 0.0);
+}
+
 // the scales for snap = scale (semitones from the root)
 inline const juce::StringArray& scaleNames()
 {
     static juce::StringArray n { "minor", "major", "dorian", "phrygian", "lydian", "mixolydian", "harmonic minor",
-                                 "pentatonic", "minor pentatonic", "whole tone", "chromatic" };
+                                 "pentatonic", "minor pentatonic", "whole tone", "chromatic", "custom" };
     return n;
 }
-uint16_t scaleMask (int type) noexcept;   // bit k: semitone k is in the scale
+constexpr int kCustomScale = 11;            // the scale you pick note by note
+uint16_t scaleMask (int type) noexcept;   // bit k: semitone k is in the scale (custom: major, until you pick)
+// snap = intervals: bit k (1..24) lets a node land k semitones from the note, up or down (the note itself always);
+// harmonic (octaves and the fifth over the octave) to start with
+constexpr uint32_t kHarmonicIntervals = (1u << 12) | (1u << 19) | (1u << 24);
+constexpr uint16_t kMajorMask = 0b101010110101;
 } // namespace mz

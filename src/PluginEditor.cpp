@@ -187,6 +187,19 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     undoB->frame = redoB->frame = settingsB->frame = false;
     content.addAndMakeVisible (*undoB); content.addAndMakeVisible (*redoB); content.addAndMakeVisible (*settingsB);
     undoB->setBounds (858, 15, 26, 26); redoB->setBounds (884, 15, 26, 26);
+    // the one grid: everything that moves follows the song (a click), its feel and swing (the arrow)
+    timeB = std::make_unique<Pill> (*this, "in time", [this] {
+        const bool on = processor.value (P::InTime) < 0.5f;
+        processor.setValue (P::InTime, on ? 1.f : 0.f);
+        showHelp (on ? "in time: motion, spin, the LFOs, the sequencer and hits follow the song's grid. right-click one of them to keep it free"
+                     : "free: everything runs at its own speed again (the rhythm lanes stay in time)");
+    });
+    timeB->setHelp ("in time: everything that moves follows the song's grid (motion, spin, the LFOs, the sequencer, hits). the arrow: feel and swing");
+    timeMore = std::make_unique<Pill> (*this, juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe")), [this] { openGrid(); });
+    timeMore->setHelp ("the grid: its feel (straight, triplets, dotted), swing, and where hits land");
+    content.addAndMakeVisible (*timeB); content.addAndMakeVisible (*timeMore);
+    timeB->setBounds (776, 16, timeB->idealWidth(), 24);
+    timeMore->setBounds (776 + timeB->idealWidth() + 2, 16, 22, 24);
     ab = std::make_unique<ABToggle> (*this);
     content.addAndMakeVisible (*ab);
     ab->setBounds (920, 15, 38, 26);
@@ -209,12 +222,16 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     bigLane->setSlim (false);
     bigLane->onSize = [this] { setBigLane (false); };
     content.addChildComponent (*bigLane);
+    rhythmEd = std::make_unique<RhythmEditor> (*this);
+    rhythmEd->onClose = [this] { setRhythmEditor (false); };
+    content.addChildComponent (*rhythmEd);
     // the seven sections
     sections = std::make_unique<Sections> (*this, *field);
     soundPage.addAndMakeVisible (*sections);
     sections->setBounds (774, 64, 402, 500);
     sections->onTouch = [this] (int prm) { const int t = nodeTargetOf (prm); if (t >= 0) { lane->setTarget (t); bigLane->setTarget (t); } };
     sections->onLoadTable = [this] { openTableBrowser(); };
+    sections->onLanes = [this] { setRhythmEditor (! rhythmOpen); };
     // the sources (on both pages: effects can be moved by them too), and the editor that opens over the field
     modStrip = std::make_unique<ModStrip> (*this);
     modStrip->setSlim (true);
@@ -320,6 +337,7 @@ void MajonezEditor::setBigLane (bool open)
     if (open)
     {
         if (stripOpen) selectSource (-1);
+        setRhythmEditor (false);
         if (fxPage) setPage (false);
         bigLane->setTarget (lane->target()); bigLane->setLayer (lane->layerNow());
     }
@@ -356,19 +374,40 @@ void MajonezEditor::closeTableBrowser()
     grabKeyboardFocus();
 }
 
+void MajonezEditor::setRhythmEditor (bool open)
+{
+    if (open == rhythmOpen) return;
+    if (open)
+    {
+        if (stripOpen) selectSource (-1);
+        setBigLane (false);
+        if (fxPage) setPage (false);
+        rhythmEd->reload();
+    }
+    rhythmOpen = open;
+    placeBigLane();
+    placeKeys();
+    if (open) { rhythmEd->toFront (false); overlay->toFront (false); }
+    showHelp (open ? "the rhythm lanes: each lane hits a band of the swarm in time with the song. close (or esc) puts them away" : juce::String());
+}
+
 void MajonezEditor::placeBigLane()
 {
+    // (the rhythm lanes open in the same place)
+    if (keyboardShown) rhythmEd->setBounds (24, 574, 1152, 170);
+    else rhythmEd->setBounds (24, 494, 1152, 120);
+    rhythmEd->setVisible (rhythmOpen);
     // in the keyboard's row and the sources' row above it; with the keyboard off, over the lane and the sources
     if (keyboardShown) bigLane->setBounds (24, 574, 1152, 170);
     else bigLane->setBounds (24, 494, 1152, 120);
     bigLane->setVisible (bigLaneOpen);
-    modStrip->setVisible (! (bigLaneOpen && keyboardShown) || fxPage);
+    modStrip->setVisible (! ((bigLaneOpen || rhythmOpen) && keyboardShown) || fxPage);
 }
 
 void MajonezEditor::placeKeys()
 {
     // the keys hide while a source is open (its editor takes their place), and when you switch them off
-    const bool show = keyboardShown && ! stripOpen && ! bigLaneOpen;
+    const bool show = keyboardShown && ! stripOpen && ! bigLaneOpen && ! rhythmOpen;
     for (juce::Component* c : { (juce::Component*) bendStrip.get(), (juce::Component*) wheelStrip.get(), (juce::Component*) keys.get(),
                                 (juce::Component*) latchPill.get(), (juce::Component*) panicPill.get() })
         c->setVisible (show);
@@ -424,7 +463,7 @@ void MajonezEditor::openPopoverForTests (int which)
 
 void MajonezEditor::setPage (bool effects)
 {
-    if (effects) { setBigLane (false); closeTableBrowser(); }
+    if (effects) { setBigLane (false); setRhythmEditor (false); closeTableBrowser(); }
     fxPage = effects;
     soundPage.setVisible (! fxPage);
     fxPageComp.setVisible (fxPage);
@@ -546,6 +585,7 @@ void MajonezEditor::selectSource (int src)
     if (src >= 0)
     {
         setBigLane (false);
+        setRhythmEditor (false);
         modEditor->setSource (src);
         stripOpen = true;
         modEditor->toFront (false);
@@ -613,7 +653,7 @@ juce::Rectangle<int> MajonezEditor::anchorFor (juce::Component& c) { return cont
 bool MajonezEditor::keyPressed (const juce::KeyPress& k)
 {
     const auto mods = k.getModifiers();
-    if (k.getKeyCode() == juce::KeyPress::escapeKey) { closePopovers(); selectSource (-1); setBigLane (false); closeTableBrowser(); return true; }
+    if (k.getKeyCode() == juce::KeyPress::escapeKey) { closePopovers(); selectSource (-1); setBigLane (false); setRhythmEditor (false); closeTableBrowser(); return true; }
     if (mods.isCommandDown() && (k.getKeyCode() == 'Z' || k.getKeyCode() == 'z'))
     {
         if (mods.isShiftDown()) processor.redo(); else processor.undo();
@@ -659,7 +699,8 @@ void MajonezEditor::timerCallback()
     modStrip->tick();
     if (modEditor->isVisible()) modEditor->tick();
     keys->tick(); bendStrip->tick(); wheelStrip->tick(); meter->tick(); ab->tick();
-    undoB->dim = processor.canUndo() ? 1.f : 0.35f; redoB->dim = processor.canRedo() ? 1.f : 0.35f;
+    timeB->setOn (processor.value (P::InTime) > 0.5f);
+        undoB->dim = processor.canUndo() ? 1.f : 0.35f; redoB->dim = processor.canRedo() ? 1.f : 0.35f;
     undoB->repaint(); redoB->repaint();
     presetB->repaint();
     if (popover != nullptr && popover->onTick) popover->onTick();
@@ -832,6 +873,66 @@ void MajonezEditor::openLegato()
     popover = std::move (p);
 }
 
+int MajonezEditor::barParamForTests (int base) const
+{
+    for (auto* k : sections->allBars()) { k->tick(); if (k->getParam() == base || k->getParam() == gridParamOf (base)) return k->getParam(); }
+    return -1;
+}
+
+// the one grid: in time, the feel and swing, where hits land, and what follows it
+void MajonezEditor::openGrid()
+{
+    if (popover != nullptr) { closePopovers(); return; }
+    auto p = std::make_unique<Popover>();
+    auto* pp = p.get();
+    const int W = 360;
+    pp->headings.push_back ({ "in time", { 20, 18 } });
+    int y = 40;
+    auto* on = pp->add (new Pill (*this, "on", [this] { processor.setValue (P::InTime, processor.value (P::InTime) > 0.5f ? 0.f : 1.f); }));
+    on->setHelp ("in time: motion, spin, the LFOs, the sequencer and hits follow the song's grid");
+    on->setBounds (20, y, 40, 22);
+    auto* feel = pp->add (new ChoicePills (*this, P::Feel, { "straight", "triplet", "dotted" },
+        { "straight: steps of 1/4, 1/8, 1/16...", "triplet: three steps where there were two", "dotted: each step half as long again" }));
+    feel->setBounds (W - 20 - feel->idealWidth(), y, feel->idealWidth(), 22);
+    y += 34;
+    const int colW = (W - 40 - 10) / 2;
+    auto* sw = pp->add (new Knob (*this, P::Swing, 30.f));
+    sw->setBar (C::gold);
+    sw->setBounds (20, y, colW, Knob::kBarH);
+    auto* hits = pp->add (new Knob (*this, P::HitsGrid, 30.f));
+    hits->setBar (C::gold);
+    hits->setBounds (30 + colW, y, colW, Knob::kBarH);
+    y += Knob::kBarH + 10;
+    // what follows the grid now, and what is kept free
+    const juce::Rectangle<int> follows (20, y, W - 40, 15), kept (20, y + 15, W - 40, 15);
+    pp->labels.push_back ({ {}, follows });
+    pp->labels.push_back ({ {}, kept });
+    y += 36;
+    pp->labels.push_back ({ "a control kept free (right-click it) runs at its own speed.", { 20, y, W - 40, 15 } });
+    pp->labels.push_back ({ "the rhythm lanes are always in time; swing moves them too", { 20, y + 15, W - 40, 15 } });
+    y += 38;
+    auto* close = pp->add (new Pill (*this, "close", [this] { closePopovers(); }));
+    close->setBounds (W - 76, y, 56, 22);
+    y += 36;
+    pp->onTick = [pp, on, this] {
+        const bool inTime = processor.value (P::InTime) > 0.5f;
+        on->setOn (inTime);
+        juce::StringArray f, k;
+        const std::pair<int, const char*> ctl[] = { { P::Speed, "motion" }, { P::Spin, "spin" }, { P::Trig, "hits" }, { P::L1Rate, "lfo 1" },
+                                                    { P::L2Rate, "lfo 2" }, { P::L3Rate, "lfo 3" }, { P::SeqRate, "sequencer" } };
+        for (const auto& c : ctl) (processor.value (freeParamOf (c.first)) > 0.5f ? k : f).add (c.second);
+        const auto a = inTime ? "follow the grid: " + (f.isEmpty() ? juce::String ("nothing") : f.joinIntoString (", "))
+                              : juce::String ("off: everything runs at its own speed");
+        const auto b = inTime ? "kept free: " + (k.isEmpty() ? juce::String ("nothing") : k.joinIntoString (", ")) : juce::String();
+        if (pp->labels[0].first != a || pp->labels[1].first != b) { pp->labels[0].first = a; pp->labels[1].first = b; pp->repaint(); }
+        for (auto* c : pp->parts) { if (auto* kn = dynamic_cast<Knob*> (c)) kn->tick(); if (auto* cp = dynamic_cast<ChoicePills*> (c)) cp->tick(); }
+    };
+    pp->onTick();
+    p->setBounds (juce::jmin (1200 - 24 - W, 776 - 40), 48, W, y);
+    content.addAndMakeVisible (*p);
+    popover = std::move (p);
+}
+
 void MajonezEditor::openSettings()
 {
     if (popover != nullptr) { closePopovers(); return; }
@@ -869,6 +970,10 @@ void MajonezEditor::openSettings()
         [this] (int i) { processor.setValue (P::Mode, (float) i); }, synthParam (P::Mode).help));
     refreshers.push_back (row ("glide", { "always", "when overlapping" }, [this] { return processor.value (P::GlideFinger) > 0.5f ? 1 : 0; },
         [this] (int i) { processor.setValue (P::GlideFinger, (float) i); }, synthParam (P::GlideFinger).help));
+    refreshers.push_back (row ("seed lock", { "off", "on" }, [this] { return processor.value (P::SeedLock) > 0.5f ? 1 : 0; },
+        [this] (int i) { processor.setValue (P::SeedLock, (float) i); }, synthParam (P::SeedLock).help));
+    refreshers.push_back (row ("swarm", { "per note", "shared" }, [this] { return processor.value (P::SwarmMode) > 0.5f ? 1 : 0; },
+        [this] (int i) { processor.setValue (P::SwarmMode, (float) i); }, synthParam (P::SwarmMode).help));
     {
         pp->labels.push_back ({ "poly legato", { 20, y, 76, 22 } });
         auto* leg = pp->add (new Pill (*this, juce::String (juce::CharPointer_UTF8 ("settings and presets\xe2\x80\xa6")),

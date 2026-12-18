@@ -762,6 +762,9 @@ juce::ValueTree MajonezProcessor::captureSound (bool withData) const
 {
     juce::ValueTree t ("sound");
     t.setProperty ("version", 2, nullptr);
+    t.setProperty ("intervals", (int) engine.intervals.load(), nullptr);
+    t.setProperty ("customScale", (int) engine.customScale.load(), nullptr);
+    t.appendChild (engine.rhythmNow().toTree(), nullptr);
     juce::ValueTree p ("params");
     for (int i = 0; i < kNumParams; ++i) p.setProperty (paramId (i), value (i), nullptr);
     t.appendChild (p, nullptr);
@@ -814,6 +817,10 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
 {
     const auto p = t.getChildWithName ("params");
     const bool old = (int) t.getProperty ("version", 1) < 2;
+    // snap's notes (a sound from before: harmonic, and the custom scale major)
+    setIntervals ((uint32_t) (int) t.getProperty ("intervals", (int) kHarmonicIntervals));
+    setCustomScale ((uint16_t) (int) t.getProperty ("customScale", (int) kMajorMask));
+    engine.setRhythm (RhythmLanes::fromTree (t.getChildWithName ("rhythm")));
     auto stored = [&] (int i, float def) { const float v = p.hasProperty (paramId (i)) ? (float) p.getProperty (paramId (i)) : def; return std::isfinite (v) ? v : def; };
     for (int i = 0; i < kNumParams; ++i)
     {
@@ -896,7 +903,51 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
         }
     }
     linksFromTree (t.getChildWithName ("links"));
+    if (! p.hasProperty ("inTime")) gridFromOld (p);
     engine.syncSlots();
+}
+
+// a sound from before the one grid: motion, spin, hits, the LFOs and the sequencer each had a sync of their own.
+// in time is on if any of them was, and the ones that were not keep free; a triplet or dotted division becomes
+// the grid's feel (hits decide first), and a division the feel cannot make takes the nearest it can
+void MajonezProcessor::gridFromOld (const juce::ValueTree& p)
+{
+    auto old = [&] (const juce::String& id, float def) { return p.hasProperty (id) ? (float) p.getProperty (id) : def; };
+    auto feelOf = [] (int i) { return (i == 5 || i == 8 || i == 11 || i == 14) ? 1 : ((i == 6 || i == 9 || i == 12 || i == 15) ? 2 : 0); };
+    struct C { int grid, free; bool on, keepDiv; int div; };
+    std::vector<C> cs;
+    const int ss = (int) old ("speedSync", 0.f), ps = (int) old ("spinSync", 0.f), ts = (int) old ("trigSync", 0.f);
+    bool seqUsed = false;
+    for (const auto& l : links) if (l.src == Src::Seq || l.src == Src::NodeSeq) seqUsed = true;
+    cs.push_back ({ P::HitsGrid, P::HitsFree, ts > 0 && value (P::Trig) > 0.5f, false, ts - 1 });
+    cs.push_back ({ P::SeqGrid, P::SeqFree, old ("seqSync", 1.f) > 0.5f && seqUsed, true, (int) old ("seqDiv", 13.f) });
+    const int ldiv[] = { 7, 3, 10 };
+    for (int l = 0; l < kNumLFOs; ++l)
+    {
+        const juce::String pre = "l" + juce::String (l + 1);
+        cs.push_back ({ lfoParam (l, 3), lfoParam (l, 2), old (pre + "sync", 0.f) > 0.5f, true, (int) old (pre + "div", (float) ldiv[l]) });
+    }
+    cs.push_back ({ P::SpeedGrid, P::SpeedFree, ss > 0, false, ss - 1 });
+    cs.push_back ({ P::SpinGrid, P::SpinFree, ps > 0, false, ps - 1 });
+    bool inTime = false;
+    int feel = 0;
+    for (const auto& c : cs) if (c.on && ! inTime) { inTime = true; feel = feelOf (c.div); }
+    for (const auto& c : cs)
+    {
+        if (c.on || c.keepDiv)
+        {
+            const double want = std::log (syncBeats (c.div));
+            int best = 0;
+            for (int k = 1; k < kGridSize; ++k)
+                if (std::abs (std::log (gridBeats (k, feel)) - want) < std::abs (std::log (gridBeats (best, feel)) - want)) best = k;
+            int v = best;
+            if (c.grid == P::SpinGrid) v = value (P::Spin) < 0.f ? kSpinGridStill - 1 - best : kSpinGridStill + 1 + best;
+            setValue (c.grid, (float) v);
+        }
+        setValue (c.free, inTime && ! c.on ? 1.f : 0.f);
+    }
+    setValue (P::InTime, inTime ? 1.f : 0.f);
+    setValue (P::Feel, (float) feel);
 }
 
 juce::String MajonezProcessor::signature (const juce::ValueTree& t) const

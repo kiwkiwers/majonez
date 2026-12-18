@@ -4,6 +4,7 @@
 #include "Voice.h"
 #include "Rain.h"
 #include "Workers.h"
+#include "Rhythm.h"
 
 namespace mz
 {
@@ -20,6 +21,10 @@ struct SynthIn
     bool playing = false;
     long long clock = 0;                  // the engine's sample clock at the block start
     const WaveTable* userTable = nullptr; // a table of your own (lives at least to the end of this block)
+    uint32_t intervals = kHarmonicIntervals;   // snap = intervals: which
+    uint16_t customScale = kMajorMask;          // scale = custom: which notes
+    const RhythmLanes* rhythm = nullptr;        // the rhythm lanes
+    std::array<float*, 4> place {};             // sends by place: send A, B (left, right) as the voices make them (n samples; nullptr: off)
 };
 
 // the audio thread writes, the editor copies the newest: three copies passed round by one atomic exchange, so neither
@@ -93,9 +98,27 @@ private:
     int nPlaying = 0;
     std::array<std::vector<float>, kMaxVoices> voiceL, voiceR;
     std::array<std::vector<float>, kMaxVoices> voiceFL, voiceFR;     // sala: each voice's far side
+    std::array<std::array<std::vector<float>, 4>, kMaxVoices> voiceP; // sends by place: each voice into send A, B
+    std::array<std::vector<float>, 4> mixP;
+    bool placeOn = false;
     std::vector<float> mixL, mixR, mixFL, mixFR, mixBL, mixBR;        // ... all voices' far side, and the bloom send
     bool salaSplit = false, salaAny = false;
     float rytmRef = 60.f;                 // rytmikon: the lowest note held (the beat's)
+    // rhythm lanes: where each one is (step, ratchet) and its chance's dice
+    std::array<int, 4> laneAt { { -1, -1, -1, -1 } };
+    juce::Random laneDice { 7 };
+    // the Observer's own movement: where it is (on top of the knobs), how it heads, whom it hunts
+    float obsPh = 0.f, obsDX = 0.f, obsDY = 0.f, obsVX = 0.f, obsVY = 0.f, obsHead = -kPi * 0.5f;
+    int huntVoice = -1, huntNode = -1;
+    long long huntRound = std::numeric_limits<long long>::min();
+    float huntSince = 0.f;
+    juce::Random obsDice { 11 };
+    void moveObserver (float dt) noexcept;
+    Voice* leader (const Voice* not_) noexcept;
+public:
+    std::array<std::atomic<int>, 4> uiLaneStep {};          // (the editor's playheads)
+    std::atomic<float> uiObsDX { 0.f }, uiObsDY { 0.f }, uiBeamDir { 0.f }, uiBeamHalf { kPi };   // (the editor: the Observer as it moves)
+private:
     Workers* workers = nullptr;
     static void renderJob (void* self, int i) noexcept;
     void renderVoice (int i) noexcept;
@@ -107,7 +130,7 @@ private:
     // the sequencer (shared), the follower, the trigger grid
     float seqPos = 0.f, seqInc = 0.f, follow = 0.f, folEnv = 0.f;
     long long lastGrid = std::numeric_limits<long long>::min();
-    double gridBeats (int at) const noexcept;
+    double songBeatsAt (int at) const noexcept;
     float spinA = 0.f;
     std::atomic<float> uiSpinA { 0.f };
     double time = 0.0;
@@ -119,7 +142,7 @@ private:
     // decimation (2x): a half-band FIR, per channel
     static constexpr int kHB = 31;
     std::array<float, kHB> hbTaps {};
-    std::array<std::array<float, 64>, 6> hbHist {};       // main, sala's far side, sala's bloom send (left, right)
+    std::array<std::array<float, 64>, 10> hbHist {};      // main, sala's far side, sala's bloom send, send A and B by place (left, right)
     int hbPos = 0;
     float dcL = 0.f, dcR = 0.f, dcXL = 0.f, dcXR = 0.f;
     // mono / legato

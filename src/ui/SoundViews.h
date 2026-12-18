@@ -53,6 +53,8 @@ private:
     double lastT = 0.0;
     float idleTime = 0.f;
     bool grabbing = false, dropHot = false;
+    int dragMark = -1;                                   // sends by place: the marker being dragged (0 A, 1 B)
+    int markAt (juce::Point<float> p) const;
     struct Ripple { float x, y; double t; juce::Colour c; };
     std::vector<Ripple> ripples;
     std::array<std::array<juce::Point<float>, 8 * kMaxNodes>, kMaxVoices> trail {};
@@ -76,6 +78,11 @@ public:
     using Canvas::Canvas;
     void paint (juce::Graphics&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+private:
+    int hoverStep = 0;
+    int stepAt (float x) const;
 };
 class FilterView : public Canvas { public: using Canvas::Canvas; void paint (juce::Graphics&) override; };
 class AmpView : public Canvas { public: using Canvas::Canvas; void paint (juce::Graphics&) override; };

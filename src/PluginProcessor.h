@@ -96,6 +96,11 @@ public:
     void loadPreset (int index);
     bool savePreset (const juce::String& name, const juce::String& category);
     void initSound();
+    // snap's notes: the intervals (bits 1..24) and the custom scale (bits 0..11 from the root)
+    void setIntervals (uint32_t m) { engine.intervals.store (m & 0x1FFFFFEu); }
+    void setCustomScale (uint16_t m) { engine.customScale.store ((uint16_t) (m & 0xFFFu)); }
+    uint32_t intervalsNow() const { return engine.intervals.load(); }
+    uint16_t customScaleNow() const { return engine.customScale.load(); }
     static juce::File presetDir();
     // your own init: the sound "init" loads (and a new majonez starts with) instead of the plain one
     static juce::File userInitFile();
@@ -159,6 +164,7 @@ public:
     // withData: a table of your own goes in whole (state, preset files); else only its fingerprint (undo, A / B)
     juce::ValueTree captureSound (bool withData = false) const;
     void applySound (const juce::ValueTree& t);
+    void gridFromOld (const juce::ValueTree& params);   // a sound from before the one grid: its own syncs, as in time
 private:
     std::array<juce::RangedAudioParameter*, kNumParams> params {};
     std::array<std::atomic<float>*, kNumParams> raw {};

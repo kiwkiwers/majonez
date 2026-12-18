@@ -19,6 +19,20 @@ FramesView::FramesView (UiHost& h)
     addAndMakeVisible (*load);
 }
 
+TriggerView::TriggerView (UiHost& h, FieldView& f)
+    : Canvas (h, "the hits: every dot is a node being hit (by the ring, the walls or the lanes), in its colour. newest on the right"), field (f)
+{
+    lanes = std::make_unique<Pill> (h, juce::String (juce::CharPointer_UTF8 ("lanes\xe2\x80\xa6")), [this] { if (onLanes) onLanes(); });
+    lanes->setHelp ("the rhythm lanes: four rows of steps that hit bands of the swarm in time with the song (hits: lanes)");
+    lanes->setFontSize (10.f);
+    addAndMakeVisible (*lanes);
+}
+
+void TriggerView::resized()
+{
+    lanes->setBounds (getWidth() - lanes->idealWidth() - 2, getHeight() - 20, lanes->idealWidth(), 18);
+}
+
 void FramesView::resized()
 {
     load->setBounds (getWidth() - load->idealWidth() - 2, getHeight() - 20, load->idealWidth(), 18);
@@ -190,7 +204,7 @@ void TriggerView::paint (juce::Graphics& g)
     if (! on)
     {
         g.setFont (sans (10.5f, 400)); g.setColour (C::quiet);
-        g.drawFittedText ("off: every node sounds all the time. on: a node sounds as it crosses the ring, so the swarm plays itself",
+        g.drawFittedText ("hits off: every node sounds all the time. ring, walls or lanes: a node sounds only when it is hit, so the swarm plays itself",
                           juce::Rectangle<int> (8, 4, (int) W - 16, (int) H - 16), juce::Justification::centredLeft, 2);
         return;
     }
@@ -214,6 +228,13 @@ void TriggerView::paint (juce::Graphics& g)
 }
 
 // ---------------------------------------------------------------- the sections
+namespace
+{
+// two controls that share one cell, half each
+bool pairFirst (int p) noexcept { return p == P::Spread || p == P::ObsX || p == P::Beam; }
+bool pairSecond (int p) noexcept { return p == P::SpreadDn || p == P::ObsY || p == P::BeamSweep; }
+}
+
 Sections::Sections (UiHost& h, FieldView& field) : host (h)
 {
     pitch = std::make_unique<PitchView> (h, "each dot is a node's pitch around the note you play, in its colour. the faint lines are where they snap");
@@ -224,15 +245,16 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
     reach = std::make_unique<ReachView> (h, "how much the Observer hears at each distance: reach is how far, focus how much less the far ones get. each dot is a node");
     motion = std::make_unique<MotionView> (h, "the path the nodes take, at their speed. chaos shakes them; strobe holds them still between frames");
     trigger = std::make_unique<TriggerView> (h, field);
+    trigger->onLanes = [this] { if (onLanes) onLanes(); };
     struct Def { int id; std::vector<int> params; Canvas* viz; const char* glyph; };
     const Def defs[] = {
         { SVoices, { P::Nodes, P::Snap, P::Spread, P::SpreadDn, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
         { STimbre, { P::Table, P::Position, P::Fm, P::Ratio, P::Net, P::NetMode, P::Fold, P::Anchor }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
         { SFilter, { P::FMode, P::FModel, P::Cutoff, P::Res, P::KeyTrack, P::Noise, P::FQuant }, filter.get(), "M2 6H30Q38 6 42 3Q46 12 54 14" },
         { SEnvelope, { P::Att, P::Dec, P::Sus, P::Rel, P::VelSens, P::Level }, amp.get(), "M2 14L8 2L18 8H40L54 14" },
-        { SField, { P::ObsX, P::ObsY, P::Reach, P::Focus, P::Shape, P::Scale, P::Spin, P::Warp, P::SeedLock }, reach.get(), "" },
+        { SField, { P::ObsX, P::ObsY, P::Reach, P::Focus, P::ObsMove, P::ObsPace, P::Beam, P::BeamSweep, P::Shape, P::Scale, P::Spin }, reach.get(), "" },
         { SMotion, { P::Speed, P::Chaos, P::Impact, P::Path, P::Orbit, P::Scatter, P::Gravity, P::Repel, P::Strobe }, motion.get(), "M4 8C12 -2 20 18 28 8S44 -2 52 8" },
-        { STrigger, { P::Trig, P::Ring, P::TrigSync, P::RytmOn, P::RytmDiv, P::RytmTuning, P::RytmFold, P::RytmLen, P::RytmDepth }, trigger.get(), "M4 14V8M11 14V12M18 14V4M25 14V12M32 14V8M39 14V12M46 14V4M53 14V12" } };
+        { STrigger, { P::Trig, P::Ring, P::RytmOn, P::RytmDiv, P::RytmTuning, P::RytmFold, P::RytmLen, P::RytmDepth }, trigger.get(), "M4 14V8M11 14V12M18 14V4M25 14V12M32 14V8M39 14V12M46 14V4M53 14V12" } };
     for (int k = 0; k < 7; ++k)
     {
         auto s = std::make_unique<Sec>();
@@ -249,15 +271,18 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
         {
             auto kn = std::make_unique<Knob> (h, p, 30.f);
             kn->setBar (hue);
-            if (p == P::Speed || p == P::Spin) kn->setHelp (synthParam (p).help + ". right-click to lock it to the song's tempo");
+            if (p == P::Speed || p == P::Spin) kn->setHelp (synthParam (p).help + ". in time (the top bar), it takes a step of the song's grid");
             if (p == P::Table) kn->onLoad = [this] { if (onLoadTable) onLoadTable(); };
             if (p == P::SpreadDn) kn->setLabel ("down");          // it sits right beside "spread up"
+            if (p == P::ObsX) kn->setLabel ("x");                  // x and y share a cell
+            if (p == P::ObsY) kn->setLabel ("y");
+            if (p == P::ObsPace) kn->setHelp (synthParam (p).help + ". in time (the top bar), a round takes a step of the song's grid");
             kn->onTouch = [this] (int prm) { if (onTouch) onTouch (prm); };
             s->holder.addAndMakeVisible (*kn);
             s->bars.push_back (std::move (kn));
         }
         int cells = 0;
-        for (int p : s->params) if (p != P::Spread) ++cells;       // spread up and down share a cell
+        for (int p : s->params) if (! pairFirst (p)) ++cells;      // a pair shares a cell
         const int rows = (cells + 1) / 2;
         s->contentH = kViz + 6 + rows * Knob::kBarH + 4;
         addChildComponent (s->holder);
@@ -297,15 +322,15 @@ void Sections::resized()
         s.holder.setVisible (hgt > 0);
         s.holder.setBounds (0, (int) y, W, std::max (0, hgt));
         s.viz->setBounds (0, 0, W, kViz);
-        // spread up and down share one cell, half each
+        // a pair (spread up and down, the Observer's x and y, the beam and its sweep) shares one cell, half each
         int cell = 0;
         for (size_t j = 0; j < s.bars.size(); ++j)
         {
             const int col = cell % 2, row = cell / 2;
             const int x = col * (colW + 8), yy = kViz + 6 + row * Knob::kBarH;
             const int p = s.params[j];
-            if (p == P::Spread) { s.bars[j]->setBounds (x, yy, (colW - 4) / 2, Knob::kBarH); continue; }
-            if (p == P::SpreadDn) { s.bars[j]->setBounds (x + (colW + 4) / 2, yy, colW - (colW + 4) / 2, Knob::kBarH); ++cell; continue; }
+            if (pairFirst (p)) { s.bars[j]->setBounds (x, yy, (colW - 4) / 2, Knob::kBarH); continue; }
+            if (pairSecond (p)) { s.bars[j]->setBounds (x + (colW + 4) / 2, yy, colW - (colW + 4) / 2, Knob::kBarH); ++cell; continue; }
             s.bars[j]->setBounds (x, yy, colW, Knob::kBarH);
             ++cell;
         }
@@ -371,12 +396,14 @@ juce::String Sections::mainValue (int k) const
         }
         case SFilter: return fmt (P::FMode) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::Cutoff);
         case SEnvelope: return fmt (P::Att) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::Rel);
-        case SField: return "reach " + fmt (P::Reach);
-        case SMotion: return "speed " + (pr.value (P::SpeedSync) > 0.5f ? syncNames()[(int) pr.value (P::SpeedSync) - 1] : fmt (P::Speed));
+        case SField: return (int) pr.value (P::ObsMove) != 0 ? fmt (P::ObsMove) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 reach ")) + fmt (P::Reach)
+                                                         : "reach " + fmt (P::Reach);
+        case SMotion: return "speed " + (pr.value (P::InTime) > 0.5f && pr.value (P::SpeedFree) < 0.5f
+                                         ? gridName ((int) pr.value (P::SpeedGrid), (int) pr.value (P::Feel)) : fmt (P::Speed));
         case STrigger:
         {
             juce::StringArray on;
-            if (pr.value (P::Trig) > 0.5f) on.add ("trigger " + fmt (P::TrigSync));
+            if (pr.value (P::Trig) > 0.5f) on.add ("hits: " + fmt (P::Trig));
             if (pr.value (P::RytmOn) > 0.5f) on.add ("rytmikon " + fmt (P::RytmDiv));
             return on.isEmpty() ? juce::String ("off") : on.joinIntoString (juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")));
         }

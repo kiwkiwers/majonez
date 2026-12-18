@@ -10,9 +10,11 @@ namespace
 struct Builder
 {
     MajonezProcessor& p;
+    juce::ValueTree legacy { "params" };                  // the syncs from before the one grid (gridFromOld reads them)
     void set (const char* id, float v)
     {
         const int i = paramIndex (id);
+        if (i < 0 && juce::StringArray { "speedSync", "spinSync", "trigSync", "seqSync", "seqDiv" }.contains (id)) { legacy.setProperty (id, v, nullptr); return; }
         jassert (i >= 0);
         if (i >= 0) p.setValue (i, v);
         if (i == P::Spread) p.setValue (P::SpreadDn, v);      // both ways alike, unless the preset says otherwise after
@@ -690,6 +692,9 @@ void MajonezProcessor::initSound()
         params[(size_t) i]->setValueNotifyingHost (params[(size_t) i]->convertTo0to1 (v));
     }
     links.clear();
+    setIntervals (kHarmonicIntervals);
+    setCustomScale (kMajorMask);
+    engine.setRhythm (RhythmLanes());
     setUserTable (nullptr);
     for (auto& ln : lanes) ln = NodeLane();
     seqSteps = defaultSeq();
@@ -713,6 +718,7 @@ void MajonezProcessor::loadPreset (int index)
         initSound();
         Builder b { *this };
         kFactory[pi.factoryIndex].build (b);
+        gridFromOld (b.legacy);
     }
     else
     {

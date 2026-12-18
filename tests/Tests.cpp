@@ -22,6 +22,7 @@ bool wavetableTests();
 bool envelopeTests();
 bool fixTests();
 bool batch3Tests();
+bool batch4Tests();
 
 namespace
 {
@@ -121,6 +122,7 @@ int main (int argc, char** argv)
         if (only == "envelope") return envelopeTests() ? 0 : 1;
         if (only == "fixes") return fixTests() ? 0 : 1;
         if (only == "batch3") return batch3Tests() ? 0 : 1;
+        if (only == "batch4") return batch4Tests() ? 0 : 1;
         if (only.startsWith ("shots")) goto window;
         if (only.startsWith ("swarm"))
         {
@@ -264,6 +266,7 @@ int main (int argc, char** argv)
     if (! wavetableTests()) ++fails;
     if (! fixTests()) ++fails;
     if (! batch3Tests()) ++fails;
+    if (! batch4Tests()) ++fails;
     // ---- rough handling: two threads at once, random settings, every sample rate, one core and many
     {
         const bool longRun = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_LONG", {}).isNotEmpty();
@@ -482,6 +485,68 @@ window:
                 e->showPageForTests (false, 0);
                 p.clearSlot (0);
                 drive (0.2, {});
+            }
+            // the rhythm lanes: the editor in the keyboard's row, the rings round the Observer
+            {
+                p.loadPreset (1);
+                p.setValue (P::Trig, 3.f); p.setValue (P::Dec, 0.2f);
+                RhythmLanes rl;
+                rl.lane[1].on = true; rl.lane[2].on = true;
+                rl.lane[0].ratchet[6] = 3; rl.lane[0].step[6] = 1; rl.lane[0].chance[10] = 50; rl.lane[0].step[10] = 1;
+                p.engine.setRhythm (rl);
+                e->setRhythmEditor (true);
+                drive (1.3, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                shot (*e, out.getChildFile ("31 rhythm lanes.png"));
+                check (e->rhythmOpenForTests(), "the rhythm lanes open in the keyboard's row");
+                e->setBigLane (true);
+                check (! e->rhythmOpenForTests(), "the bigger lane puts the rhythm lanes away");
+                e->setBigLane (false);
+                p.setValue (P::Trig, 0.f);
+                drive (0.3, {});
+            }
+            // the one grid: in time on, the motion section's bars on the grid, spin kept free, the pop-up
+            {
+                p.loadPreset (1);
+                p.setValue (P::InTime, 1.f); p.setValue (P::Feel, 1.f); p.setValue (P::Swing, 0.35f);
+                p.setValue (P::SpinFree, 1.f);
+                e->openSectionForTests (5);
+                drive (0.6, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                check (e->barParamForTests (P::Speed) == P::SpeedGrid, "in time: the speed bar picks a division");
+                e->openGrid();
+                drive (0.3, {});
+                shot (*e, out.getChildFile ("32 in time.png"));
+                e->closePopoversForTests();
+                p.setValue (P::SpeedFree, 1.f);
+                check (e->barParamForTests (P::Speed) == P::Speed, "kept free: the speed bar is the speed again");
+                p.setValue (P::InTime, 0.f);
+                drive (0.3, {});
+            }
+            // the Observer on its own: orbiting where you put it, a beam pointing where it heads; the field's bars
+            {
+                p.loadPreset (1);
+                p.setValue (P::ObsMove, 2.f); p.setValue (P::ObsPace, 0.55f); p.setValue (P::Beam, 0.55f);
+                e->openSectionForTests (4);
+                drive (1.6, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                shot (*e, out.getChildFile ("33 observer.png"));
+                p.setValue (P::ObsMove, 0.f); p.setValue (P::Beam, 0.f);
+                drive (0.3, {});
+            }
+            // sends by place: the markers in the field, the switches on the effects page
+            {
+                p.loadPreset (1);
+                p.setSlotType (chainFirstSlot (1), chimera::FXAmbient); p.setSlotType (chainFirstSlot (2), chimera::FXDelay);
+                p.engine.syncSlots();
+                p.setValue (P::PlaceA, 1.f); p.setValue (P::PlaceB, 1.f);
+                p.setValue (P::MarkAX, 0.36f); p.setValue (P::MarkAY, 0.3f); p.setValue (P::MarkBX, 0.62f); p.setValue (P::MarkBY, 0.72f);
+                drive (1.0, [] (juce::MidiBuffer& m, int k) { if (k == 0) m.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), 0); });
+                shot (*e, out.getChildFile ("34 sends by place.png"));
+                e->showPageForTests (true, chainFirstSlot (1));
+                drive (0.4, {});
+                shot (*e, out.getChildFile ("35 sends by place effects.png"));
+                e->showPageForTests (false, 0);
+                p.setValue (P::PlaceA, 0.f); p.setValue (P::PlaceB, 0.f);
+                p.clearSlot (chainFirstSlot (1)); p.clearSlot (chainFirstSlot (2));
+                drive (0.3, {});
             }
             check (true, "window drawn (see the PNG files)");
         }

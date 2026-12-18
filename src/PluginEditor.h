@@ -11,6 +11,7 @@
 #include "ui/NodeViews.h"
 #include "ui/Sections.h"
 #include "ui/TableBrowser.h"
+#include "ui/RhythmViews.h"
 #include "UserSettings.h"
 
 namespace mz
@@ -64,6 +65,7 @@ public:
     void tickForTests() { testClock = true; timerCallback(); }
     void showPageForTests (bool fx, int slot);
     void openSectionForTests (int k) { sections->open (k); }
+    int barParamForTests (int base) const;               // what the section bar for `base` moves now (in time: its division)
     void setColourModeForTests (int m) { colourBy = m; }
     void setKeyboardForTests (bool on) { setKeyboardShown (on); }
     bool keyboardShownForTests() const { return keyboardShown; }
@@ -99,12 +101,15 @@ private:
     std::unique_ptr<ui::TextTab> tabSound, tabFx;
     std::unique_ptr<ui::ABToggle> ab;
     std::unique_ptr<ui::IconButton> undoB, redoB, settingsB, prevB, nextB;
+    std::unique_ptr<ui::Pill> timeB, timeMore;            // the one grid: in time, and its pop-up (feel, swing, where hits land)
     std::unique_ptr<ui::PresetButton> presetB;
     std::unique_ptr<ui::Meter> meter;
     // the sound
     juce::Component soundPage, fxPageComp;
     std::unique_ptr<ui::FieldView> field;
     std::unique_ptr<ui::TableBrowser> tableBrowser;
+    std::unique_ptr<ui::RhythmEditor> rhythmEd;          // the rhythm lanes, in the keyboard's row
+    bool rhythmOpen = false;
 public:
     void openTableBrowser();
     void closeTableBrowser();
@@ -114,6 +119,8 @@ private:
     bool bigLaneOpen = false;
 public:
     void setBigLane (bool open);
+    void setRhythmEditor (bool open);
+    bool rhythmOpenForTests() const noexcept { return rhythmOpen; }
     bool bigLaneOpenForTests() const noexcept { return bigLaneOpen; }
     ui::LaneEditor* bigLaneForTests() noexcept { return bigLane.get(); }
 private:
@@ -152,6 +159,7 @@ private:
     void openSettings();
 public:
     void openLegato();
+    void openGrid();
     void closePopoversForTests() { closePopovers(); }
 private:
     void openAdd (int chain, juce::Rectangle<int> anchor, int replaceSlot = -1);

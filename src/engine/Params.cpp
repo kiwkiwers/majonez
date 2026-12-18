@@ -37,6 +37,7 @@ uint16_t scaleMask (int type) noexcept
         0b010010101001,   // minor pentatonic 0 3 5 7 10
         0b010101010101,   // whole tone
         0b111111111111 }; // chromatic
+    if (type == kCustomScale) return kMajorMask;
     return m[juce::jlimit (0, 10, type)];
 }
 
@@ -79,24 +80,23 @@ std::vector<ParamInfo> build()
     B b;
     auto pct = [] (float v) { return pctText (v); };
     auto bip = [] (float v) { return (v > 0.005f ? "+" : "") + juce::String (juce::roundToInt (v * 100.f)) + "%"; };
-    juce::StringArray sync { "free" }; sync.addArray (syncNames());
     const juce::StringArray shapes { "circle", "triangle", "square", "star" };
 
     b.f ("shape", "shape", "boundary", 0.f, 3.f, 0.55f, Scope::Voice, [shapes] (float v) { return shapes[juce::jlimit (0, 3, juce::roundToInt (v))]; },
          "shape: the Boundary the swarm moves inside, from circle through triangle and square to star");
-    b.f ("scale", "scale", "boundary", 0.2f, 1.f, 0.86f, Scope::Voice, pct, "scale: how big the Boundary is");
+    b.f ("scale", "size", "boundary", 0.2f, 1.f, 0.86f, Scope::Voice, pct, "size: how far the swarm roams, and so how wide it sounds (and how much of it the Observer can reach)");
     b.f ("spin", "spin", "boundary", -1.f, 1.f, 0.12f, Scope::Voice, bip, "spin: turns the Boundary, left or right").bipolar = true;
-    b.f ("warp", "warp", "boundary", 0.f, 1.f, 0.24f, Scope::Voice, pct, "warp: bends the Boundary\xe2\x80\x99s edges as they move");
+    b.f ("warp", "warp", "boundary", 0.f, 1.f, 0.24f, Scope::Voice, pct, "warp: no longer used (the Boundary keeps its shape)").automatable = false;
     b.f ("speed", "speed", "motion", 0.f, 1.f, 0.34f, Scope::Node, pct, "speed: how fast the nodes travel");
     b.f ("chaos", "chaos", "motion", 0.f, 1.f, 0.26f, Scope::Node, pct, "chaos: from tidy geometric orbits to scattered wandering");
     b.i ("nodes", "nodes", "motion", 1, kMaxNodes, 32, [] (float v) { return juce::String (juce::roundToInt (v)); },
          "nodes: how many nodes make up each voice. fewer is lighter on your computer").automatable = false;
     b.f ("impact", "impact", "motion", 0.f, 1.f, 0.3f, Scope::Voice, pct,
          "impact: playing a note kicks the nodes outwards, harder the harder you play");
-    b.c ("speedSync", "speed sync", "motion", sync, 0,
-         "speed sync: the nodes\xe2\x80\x99 orbit takes this long, following the song\xe2\x80\x99s tempo (free: the speed knob)");
-    b.c ("spinSync", "spin sync", "motion", sync, 0,
-         "spin sync: the Boundary turns once in this long, following the song\xe2\x80\x99s tempo (free: the spin knob)");
+    b.c ("speedGrid", "speed", "motion", gridNames(), 0,
+         "speed, in time: the nodes\xe2\x80\x99 orbit takes this long on the song\xe2\x80\x99s grid");
+    b.c ("spinGrid", "spin", "boundary", spinGridNames(), kSpinGridStill,
+         "spin, in time: the Boundary turns once in this long on the song\xe2\x80\x99s grid (left: the other way)");
     b.c ("path", "path", "motion", { "orbit", "figure 8", "spiral", "swing", "wander" }, 0,
          "path: the way the nodes travel. orbit goes round; figure 8 crosses over itself; spiral breathes in and out; swing passes back and forth through the middle; wander drifts from place to place");
     b.f ("orbit", "orbit", "forces", -1.f, 1.f, 0.f, Scope::Voice, bip,
@@ -114,18 +114,44 @@ std::vector<ParamInfo> build()
          "reach: how far the Observer reaches. nodes inside its glow get more of every control linked to the field");
     b.f ("focus", "focus", "observer", 0.f, 1.f, 0.3f, Scope::Voice, pct,
          "focus: how much louder the nodes near the Observer are. all the way up, only the nodes in its glow sound");
-    b.b ("trig", "trigger", "trigger", false,
-         "trigger: nodes sound only as they cross the ring, each with its own short envelope (attack and decay from the amp)");
+    b.c ("obsMove", "moves", "observer", { "still", "wander", "orbit", "follow the swarm", "keep away", "follow your playing", "hunt" }, 0,
+         "moves: the Observer travels on its own. wander drifts about; orbit circles where you put it; follow the swarm goes to its middle; keep away flees it; follow your playing goes right for high notes and up for hard ones; hunt chases one node after another");
+    b.f ("obsPace", "pace", "observer", 0.f, 1.f, 0.35f, Scope::None, [] (float v) { return timeText (obsPeriod (v)); },
+         "pace: how long the Observer takes for a round (orbit, wander) or to reach where it is going");
+    b.c ("obsGrid", "pace", "observer", gridNames(), 2, "pace, in time: one round (or one hunt) takes this long on the song\xe2\x80\x99s grid");
+    b.b ("obsFree", "pace: keep free", "grid", false, "pace: keep free: the Observer keeps its own pace when in time is on");
+    b.f ("beam", "beam", "observer", 0.f, 1.f, 0.f, Scope::None, [] (float v) { return v < 0.005f ? juce::String ("round") : juce::String (juce::roundToInt (360.f * (1.f - 0.88f * v))) + juce::String (juce::CharPointer_UTF8 ("\xc2\xb0")); },
+         "beam: the Observer hears in one direction only, a beam this wide (round: all the way round, as a glow)");
+    b.c ("beamSweep", "sweep", "observer", { "heading", "8 bars", "4 bars", "2 bars", "1 bar", "1/2", "1/4" }, 0,
+         "sweep: heading points the beam where the Observer goes (still: at the swarm); the others turn it round once in that long, on the song\xe2\x80\x99s tempo");
+    b.b ("placeA", "send A by place", "sends", false,
+         "send A by place: the send hears the nodes near its marker in the field (drag it), not the whole sound. each node sends as much as it is close");
+    b.b ("placeB", "send B by place", "sends", false,
+         "send B by place: the send hears the nodes near its marker in the field (drag it), not the whole sound. each node sends as much as it is close");
+    b.f ("markAX", "marker A x", "sends", 0.f, 1.f, 0.3f, Scope::None, pct, "marker A: where send A listens, left to right");
+    b.f ("markAY", "marker A y", "sends", 0.f, 1.f, 0.35f, Scope::None, pct, "marker A: where send A listens, top to bottom");
+    b.f ("markBX", "marker B x", "sends", 0.f, 1.f, 0.7f, Scope::None, pct, "marker B: where send B listens, left to right");
+    b.f ("markBY", "marker B y", "sends", 0.f, 1.f, 0.65f, Scope::None, pct, "marker B: where send B listens, top to bottom");
+    b.c ("trig", "hits", "trigger", { "off", "ring", "walls", "lanes" }, 0,
+         "hits: nodes sound only when they are hit, each with its own short envelope (attack and decay from the amp). ring: as they cross the ring; walls: as they bounce off the Boundary (a spinning triangle knocks the swarm 3 times a turn, a square 4, a star 5); lanes: on the rhythm lanes' steps");
     b.f ("ring", "ring", "trigger", 0.1f, 0.95f, 0.56f, Scope::Voice, pct, "ring: where the trigger ring sits. a node sounds as it crosses it");
-    b.c ("trigSync", "trigger sync", "trigger", sync, 0,
-         "trigger sync: a node that crosses the ring waits for the next step of the song\xe2\x80\x99s grid, so the swarm plays in time (free: the moment it crosses)");
+    b.c ("hitsGrid", "hits land on", "trigger", gridNames(), 7,
+         "hits land on: in time, a node that is hit waits for the next step of this length, so the swarm plays in time");
+    b.b ("inTime", "in time", "grid", false,
+         "in time: everything that moves follows the song\xe2\x80\x99s grid (motion, spin, the LFOs, the sequencer, hits). right-click a control to keep it free");
+    b.c ("feel", "feel", "grid", { "straight", "triplet", "dotted" }, 0, "feel: the grid in straight steps, triplets or dotted steps");
+    b.f ("swing", "swing", "grid", 0.f, 1.f, 0.f, Scope::None, [] (float v) { return juce::String (juce::roundToInt (50.f + 25.f * v)) + "%"; },
+         "swing: every other step comes late (50%: straight, 66%: a triplet shuffle, 75%: hard). moves the lanes, the sequencer and hits");
+    b.b ("speedFree", "speed: keep free", "grid", false, "speed: keep free: the nodes keep their own speed when in time is on");
+    b.b ("spinFree", "spin: keep free", "grid", false, "spin: keep free: the Boundary keeps its own spin when in time is on");
+    b.b ("hitsFree", "hits: keep free", "grid", false, "hits: keep free: hits sound the moment they happen, even when in time is on");
 
     b.c ("table", "table", "timbre", Wavetables::names(), 0,
          "table: which wavetable the nodes read. classic is the first majonez's 18 shapes; the others morph smoothly through 32 frames; your own is one you load or drop on the window");
     b.f ("position", "position", "timbre", 0.f, 17.f, 3.4f, Scope::Node, [] (float v) { return juce::String (juce::roundToInt (v / 17.f * 100.f)) + "%"; },
          "position: where in the table each node reads (all the way left, the first frame; right, the last)");
-    b.c ("snap", "snap", "pitch", { "free", "harmonic", "scale" }, 1,
-         "snap: free lets the nodes drift anywhere; harmonic keeps them on octaves and fifths; scale keeps them on the scale");
+    b.c ("snap", "snap", "pitch", { "free", "intervals", "scale" }, 1,
+         "snap: free lets the nodes drift anywhere; intervals keeps them on the intervals you pick, from the note you play (octaves and fifths to start); scale keeps them on a key's notes. pick the notes on the lines above");
     b.f ("spread", "spread up", "pitch", 0.f, 1.f, 0.32f, Scope::Node, pct,
          "spread up: how far above the note the nodes near the Observer drift (half the nodes go up, half down). snap keeps them on harmonics or a scale");
     b.f ("spreadDn", "spread down", "pitch", 0.f, 1.f, 0.32f, Scope::Node, pct,
@@ -193,23 +219,23 @@ std::vector<ParamInfo> build()
     }
     const juce::StringArray lshapes { "sine", "triangle", "saw", "square", "random", "smooth" };
     const float lrate[] = { 0.38f, 0.16f, 0.55f };
-    const int lshape[] = { 0, 1, 5 }, ldiv[] = { 7, 3, 10 };
+    const int lshape[] = { 0, 1, 5 }, ldiv[] = { 5, 3, 6 };     // 1/4, 1 bar, 1/8
     for (int l = 0; l < kNumLFOs; ++l)
     {
         const juce::String n = "lfo " + juce::String (l + 1), pre = "l" + juce::String (l + 1);
         auto& r = b.f ((pre + "rate").toRawUTF8(), "rate", "lfo", 0.f, 1.f, lrate[l], Scope::Global, [] (float v) { return juce::String (lfoHz (v), 2) + " Hz"; }, "rate");
         r.id = pre + "rate"; r.group = n; r.help = n + " rate: how fast it moves";
         auto& s = b.c ("x", "shape", "lfo", lshapes, lshape[l], "shape"); s.id = pre + "shape"; s.group = n; s.help = n + " shape";
-        auto& y = b.b ("x", "sync", "lfo", false, "sync"); y.id = pre + "sync"; y.group = n; y.help = n + " sync: the rate follows the song\xe2\x80\x99s tempo";
-        auto& d = b.c ("x", "division", "lfo", syncNames(), ldiv[l], "div"); d.id = pre + "div"; d.group = n; d.help = n + " division: how long one cycle takes (sync on)";
+        auto& y = b.b ("x", "keep free", "lfo", false, "free"); y.id = pre + "free"; y.group = n; y.help = n + " keep free: its own rate even when in time is on";
+        auto& d = b.c ("x", "rate", "lfo", gridNames(), ldiv[l], "grid"); d.id = pre + "grid"; d.group = n; d.help = n + " rate, in time: one cycle takes this long on the song\xe2\x80\x99s grid";
         auto& t = b.b ("x", "retrigger", "lfo", false, "retrig"); t.id = pre + "retrig"; t.group = n;
         t.help = n + " retrigger: starts over with every note (off: one wave for everything, locked to the song while it plays)";
     }
     // the step sequencer
     b.f ("seqRate", "rate", "sequencer", 0.f, 1.f, 0.55f, Scope::Global, [] (float v) { return juce::String (seqHz (v), 2) + " /s"; },
-         "sequencer rate: how many steps a second (sync off)");
-    b.b ("seqSync", "sync", "sequencer", true, "sequencer sync: the steps follow the song\xe2\x80\x99s tempo");
-    b.c ("seqDiv", "division", "sequencer", syncNames(), 13, "sequencer division: how long one step lasts (sync on)");
+         "sequencer rate: how many steps a second");
+    b.b ("seqFree", "keep free", "sequencer", false, "sequencer keep free: its own rate even when in time is on");
+    b.c ("seqGrid", "rate", "sequencer", gridNames(), 7, "sequencer rate, in time: one step lasts this long on the song\xe2\x80\x99s grid");
     b.i ("seqSteps", "steps", "sequencer", 1, kSeqSteps, 8, [] (float v) { return juce::String (juce::roundToInt (v)); },
          "steps: how many steps before it starts over");
     b.f ("seqGlide", "glide", "sequencer", 0.f, 1.f, 0.f, Scope::None, pct, "glide: slides from each step to the next instead of jumping");
@@ -244,6 +270,8 @@ std::vector<ParamInfo> build()
     b.i ("bendRange", "bend range", "play", 0, 24, 2, [] (float v) { return juce::String (juce::roundToInt (v)) + " st"; }, "bend range: how far the pitch wheel bends").automatable = false;
     b.b ("mpe", "mpe", "play", false, "mpe: every note on its own channel, with its own bend, pressure and slide (MPE controllers)").automatable = false;
     b.b ("seedLock", "seed lock", "play", false, "seed lock: every note starts its swarm the same way, so a part plays back alike every time");
+    b.c ("swarmMode", "swarm", "play", { "per note", "shared" }, 0,
+         "swarm: per note, every note has a swarm of its own; shared, the notes of a chord are one swarm, and a later note joins it where it is").automatable = false;
     b.b ("tuneSteps", "tune steps", "pitch", false, "tune steps: tune (the knob, its links and the lane) lands on whole semitones");
     b.b ("ratioSteps", "ratio steps", "fm", false, "ratio steps: the fm ratio lands on whole numbers and simple ratios (1, 1.5, 2, 3...), so the fm stays harmonic");
     b.b ("posSteps", "position steps", "timbre", false, "position steps: each node reads a whole frame of the table, never one between two");

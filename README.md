@@ -22,18 +22,35 @@ its own fm, network coupling, fold and filter.
   synth). A big table is kept with the sound, packed.
 - **Sound**: fm, network (fm / ring / drive between neighbours), an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
   [sst-filters](https://github.com/surge-synthesizer/sst-filters)), comb and formant, with noise, key tracking and
-  cutoff steps (notes or the scale). An anchor oscillator, impact, tempo sync, seed lock.
+  cutoff steps (notes or the scale). An anchor oscillator, impact, seed lock (in the play settings).
 - **Each node its own**: tune (in semitones, on the scale if you like), detune, doppler (pitch bends as a node moves to
   or from the Observer), level and pan, plus width for the swarm. Spread has two ranges, up and down: at 0 down, the
   nodes that would go down stay on the note, so the swarm only rises.
+- **Snap**: *free*, *intervals* (the nodes land on the intervals you pick from the note: harmonic, the default, is
+  octaves and the fifth over the octave, as before; or octaves, fifths, a major or minor chord, or any you click in the
+  voices picture) or *scale* (any scale, or *custom*: click the notes you want).
 - **Steps** (right-click the bar): tune on whole semitones, the fm ratio on simple ratios (1, 1.5, 2, 3...), position on
   whole frames; the knob, its links and the lane alike.
 - **The node lane** (under the field): any per-node control across all 48 nodes, each bar in its node's colour. Draw what each node adds (a ramp, a scatter, one node pulled away; on tune, a chord from one key), or how
   much of the knob's modulation reaches each node. *bigger* opens it in the keyboard's row; shift-drag sets one node
   finely, and its value shows while you set it.
 - **Motion**: paths (orbit, figure 8, spiral, swing, wander), orbit direction, scatter, gravity towards the Observer,
-  repel, strobe (stop-frame motion). The trigger ring can wait for the song's grid (1/8, 1/16, triplets, dotted);
-  each hit is about as loud as a note, and rings on through the filter (a comb plucks).
+  repel, strobe (stop-frame motion).
+- **The Observer moves on its own** (*moves*): wander, orbit round where you put it, follow the swarm, keep away from
+  it, follow your playing (right for high notes, up for hard ones) or hunt (one node after another), at its *pace*. A
+  *beam* makes it hear one way only, pointing where it heads (still: at the swarm) or sweeping round in time.
+- **The Boundary**: shape, size and spin. Its walls can be the hits: a node sounds as it bounces off them, and a turning
+  triangle, square or star knocks the swarm in rhythm.
+- **Hits** (the rhythm section): off, from the ring (a node crossing it), the walls, or the **rhythm lanes**: four rows
+  of up to 16 steps (drawn, or Euclidean with hits and a turn), each with a chance and ratchets per step, each playing a
+  band of the swarm (all, or the nearest, near, far or farthest quarter from the Observer). *lanes…* opens them in the
+  keyboard's row; they show as rings round the Observer. Each hit is about as loud as a note, and rings on through the
+  filter (a comb plucks).
+- **In time** (the top bar): everything that moves follows the song's grid: motion, spin, the Observer's pace, the
+  LFOs, the sequencer, and hits wait for the next step. Each of those controls then picks a division instead of a
+  speed; right-click one to keep it free. The arrow beside it holds the feel (straight, triplets, dotted), swing (it
+  moves the lanes, the sequencer and hits) and where hits land. Sounds from before keep their timing (their own syncs
+  become in time).
 - **Modulation**: 31 sources (swarm, shapes, playing, controllers), among them drift (smooth random per node), a
   16-step sequencer (one for all, per note, or per node a step apart), an envelope follower and two MIDI CCs of your
   choice. Every link has a range with two ends and its own response curve (shapes or drawn). Drag a source onto any
@@ -48,6 +65,8 @@ its own fm, network coupling, fold and filter.
   **sala**: the room the swarm flies through. Nodes near the Observer sound close and dry, far ones darker, later and
   deeper in the room (depth, air); held notes open into it the longer you hold them, so quick notes stay clear (bloom).
   In the main chain it hears every node's distance; 6 presets (one of them, *kwiat*, only blooms).
+  Each send can listen **by place** (its switch on the effects page): it hears the nodes near its marker in the field
+  (drag it), each as much as it is close, so one corner of the swarm goes to the delay and another to the reverb.
   The chain is drawn plainly. Right-click an effect for its presets, copy, paste, duplicate, move to another chain,
   replace, reset or remove (or select it and use Delete, Ctrl+C, Ctrl+V, Ctrl+D).
 - **Effect presets**: every effect has its own presets, with a bar on its panel (previous, the list, next, save):
@@ -77,6 +96,8 @@ its own fm, network coupling, fold and filter.
   without a new attack, gliding from its pitch or bending toward it, over a crossfade; the swarm carries over, so the
   nodes stay where they were. 24 presets (majonez's own for synths and pads, and the SIPS legato script's). Glide can
   also be only between notes that overlap (fingered portamento).
+- **One swarm for the whole chord** (*swarm: shared* in the play settings): the notes of a chord fly as one swarm, and
+  a later note joins it where it is (its impact kicks the lot).
 - **A plain init**: one node, a saw, the filter open, nothing moving the sound. *save as init* makes the sound you have
   your init (and every new majonez starts with it); *plain init* forgets it.
 - MPE, poly / mono / legato / poly legato with glide, 56 presets, undo / redo, A / B, MIDI learn, quality setting.

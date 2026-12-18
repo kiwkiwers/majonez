@@ -58,7 +58,7 @@ void Swarm::init (uint32_t seed) noexcept
         d.rnd = r() * 2.f - 1.f;
         d.det = r() * 2.f - 1.f;
         d.phase0 = r();
-        d.vx = d.vy = 0.f; d.tx = d.ty = 0.f; d.d0 = -1.f; d.od = -1.f; d.vr = 0.f; d.w = 0.f; d.crossed = false; d.init = false;
+        d.vx = d.vy = 0.f; d.tx = d.ty = 0.f; d.d0 = -1.f; d.od = -1.f; d.vr = 0.f; d.w = 0.f; d.crossed = false; d.wall = false; d.wallGap = 0.f; d.corner = -1.f; d.spinSeen = 0.f; d.init = false;
         nb[(size_t) i] = i;
     }
     steps = 0;
@@ -198,6 +198,7 @@ void Swarm::step (const SwarmStep& s, int count) noexcept
         d.x += d.vx * dt; d.y += d.vy * dt;
         // inside the Boundary: pushed back to its edge, bouncing off it
         const float r = std::hypot (d.x, d.y);
+        bool bounced = false;
         if (r > 1e-6f)
         {
             const float rb = s.b.radius (std::atan2 (d.y, d.x)) * 0.985f;
@@ -207,8 +208,28 @@ void Swarm::step (const SwarmStep& s, int count) noexcept
                 d.x = ux * rb; d.y = uy * rb;
                 const float vr = d.vx * ux + d.vy * uy;
                 if (vr > 0.f) { d.vx -= 1.8f * vr * ux; d.vy -= 1.8f * vr * uy; }
+                // a hit if it really ran into it (not just resting against it), and not again straight away
+                bounced = vr > 0.05f && d.wallGap <= 0.f;
             }
         }
+        // ... or a corner of the turning Boundary sweeps past it (a triangle 3 times a turn, a square 4, a star 5)
+        {
+            static constexpr int kCorners[] = { 0, 3, 4, 5 };
+            const int nc = kCorners[juce::jlimit (0, 3, (int) std::lround (s.b.shape))];
+            if (nc > 0 && r > 0.3f * s.b.scale)
+            {
+                float a = (std::atan2 (d.y, d.x) - s.b.spinA) / kTwoPi;
+                a -= std::floor (a);
+                const float c = std::floor (a * (float) nc);
+                if (d.corner >= 0.f && c != d.corner && std::abs (s.b.spinA - d.spinSeen) > 1e-5f) bounced = bounced || d.wallGap <= 0.f;
+                d.corner = c;
+            }
+            else d.corner = -1.f;
+            d.spinSeen = s.b.spinA;
+        }
+        d.wallGap -= dt;
+        if (bounced) d.wallGap = 0.06f;
+        d.wall = bounced;
         if (! std::isfinite (d.x) || ! std::isfinite (d.y) || ! std::isfinite (d.vx) || ! std::isfinite (d.vy)) { d.x = d.tx = tx; d.y = d.ty = ty; d.vx = d.vy = 0.f; }
         if (frame) { d.sx = d.x; d.sy = d.y; }
         // what the rest hears: where it is seen
@@ -220,6 +241,16 @@ void Swarm::step (const SwarmStep& s, int count) noexcept
         d.od = od;
         const float w = std::max (0.f, 1.f - od / reach);
         d.w = w * w * (3.f - 2.f * w);
+        // a beam: only the nodes in its direction are heard (and the few right at the Observer)
+        if (s.beamHalf < kPi - 1.0e-3f && d.w > 0.f)
+        {
+            float df = std::atan2 (d.sy - oy, d.sx - ox) - s.beamDir;
+            df -= kTwoPi * std::floor ((df + kPi) / kTwoPi);
+            constexpr float soft = 0.22f;
+            const float in = clamp01 ((s.beamHalf + soft - std::abs (df)) / (2.f * soft));
+            const float core = clamp01 (2.f - od / (0.06f * reach + 0.02f));
+            d.w *= std::max (in * in * (3.f - 2.f * in), core);
+        }
     }
     if ((steps & 3) == 0) findNeighbours (count);
     ++steps;

@@ -190,9 +190,10 @@ int sectionOf (int p)
         case P::Table: case P::Position: case P::Fm: case P::Ratio: case P::Net: case P::NetMode: case P::Fold: case P::Anchor: return STimbre;
         case P::FMode: case P::FModel: case P::Cutoff: case P::Res: case P::KeyTrack: case P::Noise: case P::FQuant: return SFilter;
         case P::Att: case P::Dec: case P::Sus: case P::Rel: case P::VelSens: case P::Level: return SEnvelope;
-        case P::ObsX: case P::ObsY: case P::Reach: case P::Focus: case P::Shape: case P::Scale: case P::Spin: case P::Warp: case P::SeedLock: return SField;
-        case P::Speed: case P::Chaos: case P::Impact: case P::Path: case P::Orbit: case P::Scatter: case P::Gravity: case P::Repel: case P::Strobe: return SMotion;
-        case P::Trig: case P::Ring: case P::TrigSync:
+        case P::ObsX: case P::ObsY: case P::Reach: case P::Focus: case P::Shape: case P::Scale: case P::Spin: case P::Warp: case P::SpinGrid: case P::SpinFree:
+        case P::ObsMove: case P::ObsPace: case P::ObsGrid: case P::ObsFree: case P::Beam: case P::BeamSweep: return SField;
+        case P::Speed: case P::Chaos: case P::Impact: case P::Path: case P::Orbit: case P::Scatter: case P::Gravity: case P::Repel: case P::Strobe: case P::SpeedGrid: case P::SpeedFree: return SMotion;
+        case P::Trig: case P::Ring: case P::HitsGrid: case P::HitsFree:
         case P::RytmOn: case P::RytmDiv: case P::RytmTuning: case P::RytmFold: case P::RytmLen: case P::RytmDepth: return STrigger;
         default: return SNone;
     }

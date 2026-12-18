@@ -38,6 +38,7 @@ void Engine::prepare (double sampleRate, int block)
     limiter->prepare (sr);
     aL.assign ((size_t) 4096, 0.f); aR.assign ((size_t) 4096, 0.f);
     bL.assign ((size_t) 4096, 0.f); bR.assign ((size_t) 4096, 0.f);
+    for (auto& b : placeBuf) b.assign ((size_t) 4096, 0.f);
     readParams();
     std::array<int, kNumSlots> types {};
     for (int s = 0; s < kNumSlots; ++s) types[(size_t) s] = (int) real[(size_t) pSlot (s, 0)];
@@ -107,6 +108,19 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
     si.norm = norm.data(); si.real = real.data(); si.links = &ls; si.rain = &rain; si.sala = &sala;
     si.bpm = host.bpm; si.ppq = host.ppq; si.playing = host.playing; si.clock = clock;
     si.userTable = userTable.load();
+    si.intervals = intervals.load (std::memory_order_relaxed);
+    {
+        const juce::SpinLock::ScopedTryLockType l (rhythmLock);
+        if (l.isLocked() && rhythmNew) { rhythmLocal = rhythmIn; rhythmNew = false; }
+    }
+    si.rhythm = &rhythmLocal;
+    si.customScale = customScale.load (std::memory_order_relaxed);
+    // sends by place: the voices make what each send hears (while the send has an effect)
+    bool sendUsed[2] = { false, false };
+    for (int c = 1; c <= 2; ++c)
+        for (int s = chainFirstSlot (c); s < chainFirstSlot (c) + kSendSlots; ++s) sendUsed[c - 1] = sendUsed[c - 1] || (int) real[(size_t) pSlot (s, 0)] != 0;
+    const bool byPlace[2] = { real[P::PlaceA] > 0.5f && sendUsed[0], real[P::PlaceB] > 0.5f && sendUsed[1] };
+    for (int q = 0; q < 4; ++q) si.place[(size_t) q] = byPlace[q / 2] ? placeBuf[(size_t) q].data() : nullptr;
     synth.render (L, R, n, midi, si);
     {
         float pk = 0.f, z = 0.f;
@@ -164,12 +178,16 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
         for (int s = chainFirstSlot (2); s < chainFirstSlot (2) + kSendSlots; ++s) bUsed = bUsed || slots[(size_t) s].type != 0;
         if (aUsed)
         {
-            for (int i = 0; i < m; ++i) { const float g = sA0 + (sA - sA0) * (float) (i + 1) * inv; aL[(size_t) i] = l[i] * g; aR[(size_t) i] = r[i] * g; }
+            const float* inL = byPlace[0] ? placeBuf[0].data() + pos : l;
+            const float* inR = byPlace[0] ? placeBuf[1].data() + pos : r;
+            for (int i = 0; i < m; ++i) { const float g = sA0 + (sA - sA0) * (float) (i + 1) * inv; aL[(size_t) i] = inL[i] * g; aR[(size_t) i] = inR[i] * g; }
             rack.processChain (1, aL.data(), aR.data(), m, slots.data(), info);
         }
         if (bUsed)
         {
-            for (int i = 0; i < m; ++i) { const float g = sB0 + (sB - sB0) * (float) (i + 1) * inv; bL[(size_t) i] = l[i] * g; bR[(size_t) i] = r[i] * g; }
+            const float* inL = byPlace[1] ? placeBuf[2].data() + pos : l;
+            const float* inR = byPlace[1] ? placeBuf[3].data() + pos : r;
+            for (int i = 0; i < m; ++i) { const float g = sB0 + (sB - sB0) * (float) (i + 1) * inv; bL[(size_t) i] = inL[i] * g; bR[(size_t) i] = inR[i] * g; }
             rack.processChain (2, bL.data(), bR.data(), m, slots.data(), info);
         }
         for (int i = 0; i < m; ++i)

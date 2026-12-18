@@ -18,6 +18,10 @@ struct Node
     float w = 0.f;                                                    // the field: how close to the Observer (0..1)
     float rnd = 0.f, det = 0.f, phase0 = 0.f;                         // its own random values (-1..1), start phase (0..1)
     bool crossed = false;                                             // it crossed the trigger ring this step
+    bool wall = false;                                                // it bounced off the Boundary this step
+    float wallGap = 0.f;                                              // (no second wall hit for a moment)
+    float corner = -1.f;                                              // which of the Boundary's corners it is past (turning)
+    float spinSeen = 0.f;
     bool init = false;
 };
 
@@ -31,6 +35,7 @@ struct SwarmStep
 {
     SwarmShape b;
     float obsX = 0.64f, obsY = 0.4f, reach = 0.42f, ring = 0.56f;      // knob values (0..1)
+    float beamHalf = kPi, beamDir = 0.f;                              // the Observer's beam (half width; pi: round)
     const float* speed = nullptr;                                     // per node, 0..1 (knob units)
     const float* chaos = nullptr;
     float speedHz = -1.f;                                             // tempo sync: orbits per second (< 0: the speed knob)

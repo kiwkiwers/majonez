@@ -181,7 +181,8 @@ bool newFeatures()
         p->setValue (P::Speed, 0.75f); p->setValue (P::Chaos, 0.4f);
         p->setValue (P::Trig, 1.f); p->setValue (P::Sus, 0.f); p->setValue (P::Att, 0.f); p->setValue (P::Dec, 0.12f);
         auto onsets = [&] (int sync, double& nearGrid, int& count) {
-            p->setValue (P::TrigSync, (float) sync);
+            p->setValue (P::InTime, sync > 0 ? 1.f : 0.f); p->setValue (P::HitsGrid, 7.f);      // (on: sixteenths)
+            p->setValue (P::SpeedFree, 1.f);                    // (the swarm keeps its own speed: only the hits wait)
             Take t { *p };
             t.run (4.0, hold ({ 60 }, 0.0, 3.9));
             // where the sound jumps up: 48-sample windows, a rise of 4x over the one before
@@ -213,7 +214,7 @@ bool newFeatures()
         expect (nSync >= 6 && nearSync > 0.9, juce::String::formatted ("trigger sync: %d of %d hits start on a sixteenth", (int) std::lround (nearSync * nSync), nSync));
         expect (nFree >= 6 && nearFree < 0.6, juce::String::formatted ("trigger free: hits fall anywhere (%d of %d near the grid)", (int) std::lround (nearFree * nFree), nFree));
         // loudness: the trigger against the same sound held
-        p->setValue (P::TrigSync, 0.f);
+        p->setValue (P::InTime, 0.f);
         p->setValue (P::Dec, 0.45f);
         Take tr { *p };
         tr.run (3.0, hold ({ 60 }, 0.0, 2.9));
@@ -230,7 +231,7 @@ bool newFeatures()
     {
         auto p = fresh();
         plain (*p, 4);
-        p->setValue (P::SeqSync, 0.f);
+        p->setValue (P::InTime, 0.f);
         p->setValue (P::SeqRate, std::log (32.f) / std::log (160.f));     // 8 steps a second
         p->setValue (P::SeqSteps, 4.f);
         p->seqSteps = { 0.9f, -0.3f, 0.5f, -0.8f };

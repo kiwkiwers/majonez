@@ -81,7 +81,7 @@ juce::Colour UiHost::keyColour (int note) const
 }
 
 // ---------------------------------------------------------------- knob
-Knob::Knob (UiHost& h, int p, float size, juce::String l) : host (h), param (p), sz (size), label (std::move (l))
+Knob::Knob (UiHost& h, int p, float size, juce::String l) : host (h), param (p), base (p), sz (size), label (std::move (l))
 {
     if (label.isEmpty()) label = p < P::NumSynth ? synthParam (p).name : juce::String();
     if (p < P::NumSynth) help = synthParam (p).help;
@@ -89,6 +89,14 @@ Knob::Knob (UiHost& h, int p, float size, juce::String l) : host (h), param (p),
 }
 
 float Knob::normNow() const { return host.proc().norm (param); }
+
+void Knob::follow()
+{
+    const int g = gridParamOf (base), f = freeParamOf (base);
+    auto& pr = host.proc();
+    const int want = g >= 0 && pr.value (P::InTime) > 0.5f && pr.value (f) < 0.5f ? g : base;
+    if (want != param) { param = want; shownN = -1.f; repaint(); }
+}
 float Knob::defaultNorm() const
 {
     auto* prm = host.proc().param (param);
@@ -141,8 +149,8 @@ juce::String Knob::valueText() const
         }
         if (param == P::Position) return pr.frameName (pr.norm (P::Position));
         if (param == P::Table && (int) pr.value (P::Table) == Wavetables::userIndex()) return pr.userTable != nullptr ? pr.userTable->name : juce::String ("your own (none)");
-        if (param == P::Speed && pr.value (P::SpeedSync) > 0.5f) return syncNames()[(int) pr.value (P::SpeedSync) - 1];
-        if (param == P::Spin && pr.value (P::SpinSync) > 0.5f) return (pr.value (P::Spin) < 0.f ? "-" : "+") + syncNames()[(int) pr.value (P::SpinSync) - 1];
+        if (param == P::SpinGrid) return spinGridName ((int) pr.value (param), (int) pr.value (P::Feel));
+        if (isGridParam (param)) return gridName ((int) pr.value (param), (int) pr.value (P::Feel));
         return synthParam (param).format (pr.value (param));
     }
     if (isSlotParam (param) && fieldOfParam (param) >= 2) return pr.slotParamText (slotOfParam (param), fieldOfParam (param) - 2, pr.value (param));
@@ -151,6 +159,7 @@ juce::String Knob::valueText() const
 
 void Knob::tick()
 {
+    follow();
     const float n = normNow();
     float sig = flash + (hot ? 1.f : 0.f) + (float) host.selectedSource() * 0.01f;
     const bool live = hasLinks();
@@ -193,7 +202,8 @@ void Knob::choiceMenu()
     const int now = (int) pr.value (param);
     for (int i = 0; i < d.choices.size(); ++i)
     {
-        juce::String name = d.choices[i];
+        juce::String name = param == P::SpinGrid ? spinGridName (i, (int) pr.value (P::Feel))
+                          : isGridParam (param) ? gridName (i, (int) pr.value (P::Feel)) : d.choices[i];
         if (param == P::Table && i == Wavetables::userIndex() && pr.userTable != nullptr) name += ": " + pr.userTable->name;
         m.addItem (1 + i, name, true, i == now);
     }
@@ -253,6 +263,19 @@ void Knob::paintBar (juce::Graphics& g)
     g.drawText (label, juce::Rectangle<float> (x0, 3.f, lw + 2.f, 14.f), juce::Justification::centredLeft, false);
     {
         float tx = x0 + lw + 6.f;
+        // the one grid: "in time" while it picks a division; "free" when kept off a grid that is on
+        const int fp = freeParamOf (base);
+        if (fp >= 0 && pr.value (P::InTime) > 0.5f)
+        {
+            const bool kept = pr.value (fp) > 0.5f;
+            const juce::String t = kept ? "free" : "in time";
+            const float w = juce::GlyphArrangement::getStringWidth (sans (9.5f, 500), t) + 10.f;
+            const juce::Rectangle<float> tag (tx, 4.f, w, 13.f);
+            g.setColour (withA (kept ? C::quiet : C::gold, kept ? 0.12f : 0.16f)); g.fillRoundedRectangle (tag, 6.5f);
+            g.setFont (sans (9.5f, 500)); g.setColour (kept ? C::quiet : C::gold);
+            g.drawText (t, tag, juce::Justification::centred, false);
+            tx += w + 6.f;
+        }
         g.setFont (sans (10.f, 400));
         for (auto* l : mine)
         {
@@ -352,6 +375,7 @@ void Knob::paintBar (juce::Graphics& g)
 
 void Knob::paint (juce::Graphics& g)
 {
+    follow();
     if (bar) { paintBar (g); return; }
     const auto& Pl = pal();
     auto& pr = host.proc();
@@ -450,8 +474,9 @@ void Knob::paint (juce::Graphics& g)
 
 void Knob::mouseEnter (const juce::MouseEvent&)
 {
+    follow();
     hover = true;
-    auto h = help;
+    auto h = param != base ? synthParam (param).help + ". right-click: keep it free" : help;
     const int cc = host.proc().ccFor (param);
     if (cc >= 0) h += "  (MIDI CC " + juce::String (cc) + ")";
     if (host.selectedSource() >= 0 && canLink (host.selectedSource(), targetScope (param)))
@@ -463,6 +488,7 @@ void Knob::mouseExit (const juce::MouseEvent&) { hover = false; if (bar) repaint
 
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
+    follow();
     if (onTouch) onTouch (param);
     if (e.mods.isPopupMenu()) { menu(); return; }
     dragStart = (float) e.getScreenY();
@@ -582,15 +608,12 @@ void Knob::menu()
     if (pr.learning.load() == param) m.addItem (4, "stop waiting for a controller");
     else m.addItem (3, "learn MIDI controller");
     if (cc >= 0) m.addItem (5, "forget MIDI CC " + juce::String (cc));
-    juce::PopupMenu sync;
-    const bool canSync = param == P::Speed || param == P::Spin;
-    if (canSync)
+    // the one grid: keep this control free of it
+    const int fp = freeParamOf (base);
+    if (fp >= 0)
     {
-        const int sp = param == P::Speed ? P::SpeedSync : P::SpinSync;
-        const int now = (int) pr.value (sp);
-        sync.addItem (100, "free (the knob)", true, now == 0);
-        for (int i = 0; i < syncNames().size(); ++i) sync.addItem (101 + i, syncNames()[i], true, now == i + 1);
-        m.addSubMenu ("lock to the song's tempo", sync);
+        m.addSeparator();
+        m.addItem (100, base == P::Trig ? "keep hits free of the grid (in time)" : "keep free of the grid (in time)", true, pr.value (fp) > 0.5f);
     }
     int li = 0;
     bool any = false;
@@ -606,7 +629,7 @@ void Knob::menu()
     }
     const int p = param;
     juce::Component::SafePointer<Knob> safe (this);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe, p, canSync] (int r) {
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe, p, fp] (int r) {
         if (safe == nullptr || r == 0) return;
         auto& pr2 = safe->host.proc();
         if (r == 1) safe->typeValue();
@@ -615,7 +638,7 @@ void Knob::menu()
         else if (r == 4) pr2.learning.store (-1);
         else if (r == 5) pr2.forgetCc (p);
         else if (r == 6 && safe->stepsParam() >= 0) { const int sp = safe->stepsParam(); pr2.setValue (sp, pr2.value (sp) > 0.5f ? 0.f : 1.f); safe->repaint(); }
-        else if (canSync && r >= 100 && r < 200) pr2.setValue (p == P::Speed ? P::SpeedSync : P::SpinSync, (float) (r - 100));
+        else if (r == 100 && fp >= 0) pr2.setValue (fp, pr2.value (fp) > 0.5f ? 0.f : 1.f);
         else if (r >= 200) pr2.removeLink (r - 200);
         safe->repaint();
     });

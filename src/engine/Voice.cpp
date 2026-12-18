@@ -112,6 +112,7 @@ struct Voice::Lanes
     alignas (16) float ex[kMaxLanes], dex[kMaxLanes];          // trigger: each hit's envelope, before the filter
     alignas (16) float outA[kMaxLanes], outB[kMaxLanes];
     alignas (16) float fl[kMaxLanes], fr[kMaxLanes], dfl[kMaxLanes], dfr[kMaxLanes];     // sala: each node's far side
+    alignas (16) float pg[4][kMaxLanes], dpg[4][kMaxLanes];    // sends by place: each node into send A, B (left, right)
     // the formant filter: three band passes (TPT state variable) a lane, their settings moving across the block
     alignas (16) float fz1[3][kMaxLanes], fz2[3][kMaxLanes];
     alignas (16) float fa1[3][kMaxLanes], fa2[3][kMaxLanes], fa3[3][kMaxLanes], fgn[3][kMaxLanes];
@@ -120,6 +121,7 @@ struct Voice::Lanes
     alignas (16) float tsz[kMaxLanes];                          // samples per cycle of each lane's table level
     alignas (16) int32_t tmax[kMaxLanes];
     alignas (16) float vL[kCtl * 2], vR[kCtl * 2], vFL[kCtl * 2], vFR[kCtl * 2];
+    alignas (16) float vP[4][kCtl * 2];
     const float* ta[kMaxLanes];
     const float* tb[kMaxLanes];
     int nb[kMaxLanes];
@@ -193,6 +195,7 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
                 L->fg[i] = 1.f; L->dfg[i] = 0.f; L->fmix[i] = L->dfmix[i] = 0.f;
                 L->gl[i] = L->gr[i] = L->dgl[i] = L->dgr[i] = 0.f;
                 L->fl[i] = L->fr[i] = L->dfl[i] = L->dfr[i] = 0.f;
+                for (int q = 0; q < 4; ++q) L->pg[q][i] = L->dpg[q][i] = 0.f;
                 L->x1[i] = 0.f; L->wf[i] = 0.f;
                 L->nz[i] = L->dnz[i] = 0.f;
                 L->ex[i] = 1.f; L->dex[i] = 0.f;
@@ -328,10 +331,11 @@ float Voice::noteOffset (int i, float up, float down, float w, float tune, const
     if (i >= 0) { const float dir = sw.n[(size_t) i].dir; o = (dir > 0.f ? up : down) * 24.f * w * dir; }
     if (c.snap == 1)
     {
-        static const float H[] = { 0.f, 12.f, 19.02f, 24.f };
+        // intervals: the nearest one picked, up or down as the node goes (the note itself is always there)
         const float a = std::abs (o);
         float b = 0.f;
-        for (float x : H) if (std::abs (x - a) < std::abs (b - a)) b = x;
+        for (int k = 1; k <= 24; ++k)
+            if ((c.intervals >> k) & 1u) { const float x = (float) k + (k == 19 ? 0.02f : 0.f); if (std::abs (x - a) < std::abs (b - a)) b = x; }
         o = (o < 0.f ? -b : b) + std::round (tune);
     }
     else if (c.snap == 2)
@@ -388,9 +392,10 @@ float Voice::lfoValue (int l, float ph, int shape) noexcept
     }
 }
 
-void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, float* farR) noexcept
+void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, float* farR, float* const* place) noexcept
 {
     const bool farOn = farL != nullptr && farR != nullptr;
+    const bool placeOn = place != nullptr && (place[0] != nullptr || place[2] != nullptr);
     if (! active) return;
     const int N = juce::jlimit (1, kMaxNodes, c.nodes);
     const float* base = c.norm;
@@ -482,10 +487,10 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
 
     // ---------------------------------------------------------------- the Boundary
     const float spin = V (P::Spin);
-    if (c.spinSync) spinA += dt * c.spinHz * kTwoPi * (spin < 0.f ? -1.f : 1.f);
+    if (c.spinSync) spinA += dt * c.spinHz * kTwoPi;                // (in time: the way round is in spinHz)
     else spinA += dt * spin * 1.3f;
     if (spinA > 1000.f || spinA < -1000.f) spinA = std::fmod (spinA, kTwoPi);
-    shapeNow.shape = V (P::Shape); shapeNow.scale = V (P::Scale); shapeNow.warp = V (P::Warp);
+    shapeNow.shape = V (P::Shape); shapeNow.scale = V (P::Scale); shapeNow.warp = 0.f;     // (warp is gone)
     shapeNow.spinA = spinA; shapeNow.t = (float) std::fmod (c.time, 10000.0);
 
     // ---------------------------------------------------------------- the nodes' own random sources
@@ -551,7 +556,8 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     // ---------------------------------------------------------------- the swarm
     SwarmStep st;
     st.b = shapeNow;
-    st.obsX = clamp01 (base[P::ObsX] + off[P::ObsX]); st.obsY = clamp01 (base[P::ObsY] + off[P::ObsY]);
+    st.obsX = clamp01 (base[P::ObsX] + off[P::ObsX] + c.obsDX); st.obsY = clamp01 (base[P::ObsY] + off[P::ObsY] + c.obsDY);
+    st.beamHalf = c.beamHalf; st.beamDir = c.beamDir;
     st.reach = V (P::Reach); st.ring = V (P::Ring);
     st.speed = spd.data(); st.chaos = chs.data(); st.speedHz = c.speedHz;
     st.path = c.path;
@@ -567,20 +573,47 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     }
     nodesNow = N;
 
+    // rhythm lanes: a step strikes its band of the swarm (by distance from the Observer: nearest quarter ... farthest)
+    std::array<float, kMaxNodes> laneStrike {};
+    if (c.hitsFrom == 3 && ! fresh)
+    {
+        bool any = false;
+        for (float x : c.laneHit) any = any || x > 0.f;
+        if (any)
+        {
+            std::array<int, kMaxNodes> order {};
+            for (int i = 0; i < N; ++i) order[(size_t) i] = i;
+            std::sort (order.begin(), order.begin() + N, [this] (int a, int b) { return sw.n[(size_t) a].od < sw.n[(size_t) b].od; });
+            for (int l = 0; l < 4; ++l)
+            {
+                if (c.laneHit[(size_t) l] <= 0.f) continue;
+                const int band = c.laneBand[(size_t) l];
+                for (int r = 0; r < N; ++r)
+                {
+                    const int q = juce::jlimit (1, 4, 1 + r * 4 / std::max (1, N));
+                    if (band == 0 || band == q) laneStrike[(size_t) order[(size_t) r]] = std::max (laneStrike[(size_t) order[(size_t) r]], c.laneHit[(size_t) l]);
+                }
+            }
+        }
+    }
+
     // hits: a node crossing the ring (with trigger sync, on the next step of the grid)
     const float hitA = std::min (tAtt (V (P::Att)), 0.08f), hitD = tDec (V (P::Dec));
     const float hitK = std::exp (-dt * 4.6f / std::max (0.005f, hitD));
     for (int i = 0; i < N; ++i)
     {
         float& h = hit[(size_t) i];
-        if (sw.n[(size_t) i].crossed && ! fresh)
+        const bool struck = c.hitsFrom == 2 ? sw.n[(size_t) i].wall : (c.hitsFrom == 3 ? false : sw.n[(size_t) i].crossed);
+        if (struck && ! fresh)
         {
             if (c.trigDiv > 0) pending[(size_t) i] = true;
-            else hitAtt[(size_t) i] = 1.f;
+            else { hitAtt[(size_t) i] = 1.f; hitTop[(size_t) i] = 1.f; }
         }
         if (c.trigDiv <= 0) pending[(size_t) i] = false;
-        else if (c.gridStep && pending[(size_t) i]) { pending[(size_t) i] = false; hitAtt[(size_t) i] = 1.f; }
-        if (hitAtt[(size_t) i] > 0.f) { h += dt / std::max (0.0005f, hitA); if (h >= 1.f) { h = 1.f; hitAtt[(size_t) i] = 0.f; } }
+        else if (c.gridStep && pending[(size_t) i]) { pending[(size_t) i] = false; hitAtt[(size_t) i] = 1.f; hitTop[(size_t) i] = 1.f; }
+        if (laneStrike[(size_t) i] > 0.f) { hitAtt[(size_t) i] = 1.f; hitTop[(size_t) i] = laneStrike[(size_t) i]; }
+        const float top = hitTop[(size_t) i] > 0.f ? hitTop[(size_t) i] : 1.f;
+        if (hitAtt[(size_t) i] > 0.f) { h += dt / std::max (0.0005f, hitA); if (h >= top) { h = top; hitAtt[(size_t) i] = 0.f; } }
         else h *= hitK;
     }
 
@@ -638,6 +671,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         {
             L->inc[i] = L->minc[i] = 0.f; L->dgl[i] = -L->gl[i] * invNS; L->dgr[i] = -L->gr[i] * invNS;
             L->dfl[i] = -L->fl[i] * invNS; L->dfr[i] = -L->fr[i] * invNS;
+            for (int q = 0; q < 4; ++q) L->dpg[q][i] = -L->pg[q][i] * invNS;
             L->dpm[i] = L->dnet[i] = L->dfg[i] = L->dfmix[i] = 0.f; L->dnz[i] = 0.f; L->dex[i] = 0.f;
             // (a spare lane still reads its table: never one that may go away, a table of your own)
             L->ta[i] = L->tb[i] = Wavetables::get()[0].frame (0, 0);
@@ -741,6 +775,19 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         L->dgr[i] = (gT * nearG * std::sin (th) - L->gr[i]) * invNS;
         L->dfl[i] = (gT * farG * std::cos (th) - L->fl[i]) * invNS;
         L->dfr[i] = (gT * farG * std::sin (th) - L->fr[i]) * invNS;
+        // sends by place: as much as it is close to the send's marker
+        if (placeOn)
+            for (int k = 0; k < 2; ++k)
+            {
+                float cl = 0.f;
+                if (c.place[(size_t) k])
+                {
+                    cl = clamp01 (1.f - std::hypot (nd.sx - c.markX[(size_t) k], nd.sy - c.markY[(size_t) k]) / kPlaceReach);
+                    cl = cl * cl * (3.f - 2.f * cl);
+                }
+                L->dpg[k * 2][i] = (gT * cl * std::cos (th) - L->pg[k * 2][i]) * invNS;
+                L->dpg[k * 2 + 1][i] = (gT * cl * std::sin (th) - L->pg[k * 2 + 1][i]) * invNS;
+            }
     }
 
     // the spare lanes of the last group run too (four at a time): give their filters the settings of the last
@@ -781,6 +828,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     for (int s = 0; s < nS; ++s)
     {
         __m128 accL = _mm_setzero_ps(), accR = _mm_setzero_ps(), accFL = _mm_setzero_ps(), accFR = _mm_setzero_ps();
+        __m128 accP[4] = { _mm_setzero_ps(), _mm_setzero_ps(), _mm_setzero_ps(), _mm_setzero_ps() };
         for (int g = 0; g < groups; ++g)
         {
             const int b = g * 4;
@@ -903,6 +951,13 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
                 _mm_store_ps (L->fl + b, _mm_add_ps (fl, _mm_load_ps (L->dfl + b)));
                 _mm_store_ps (L->fr + b, _mm_add_ps (fr, _mm_load_ps (L->dfr + b)));
             }
+            if (placeOn)
+                for (int q = 0; q < 4; ++q)
+                {
+                    const __m128 pg = _mm_load_ps (L->pg[q] + b);
+                    accP[q] = _mm_add_ps (accP[q], _mm_mul_ps (y, pg));
+                    _mm_store_ps (L->pg[q] + b, _mm_add_ps (pg, _mm_load_ps (L->dpg[q] + b)));
+                }
             _mm_store_ps (L->gl + b, _mm_add_ps (gl, _mm_load_ps (L->dgl + b)));
             _mm_store_ps (L->gr + b, _mm_add_ps (gr, _mm_load_ps (L->dgr + b)));
             _mm_store_ps (L->net + b, _mm_add_ps (net, _mm_load_ps (L->dnet + b)));
@@ -912,11 +967,13 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         vR[s] = hsum (accR);
         L->vFL[s] = hsum (accFL);
         L->vFR[s] = hsum (accFR);
+        if (placeOn) for (int q = 0; q < 4; ++q) L->vP[q][s] = hsum (accP[q]);
         std::swap (prev, cur);
     }
     if (prev != L->outA) std::memcpy (L->outA, prev, sizeof (float) * (size_t) (groups * 4));
     for (int s = 0; s < nS; ++s) { outL[s] += vL[s]; outR[s] += vR[s]; }
     if (farOn) for (int s = 0; s < nS; ++s) { farL[s] += L->vFL[s]; farR[s] += L->vFR[s]; }
+    if (placeOn) for (int q = 0; q < 4; ++q) if (place[q] != nullptr) for (int s = 0; s < nS; ++s) place[q][s] += L->vP[q][s];
 
     // the rain hears every note on its own
     if (cap >= 0 && c.rain != nullptr)
@@ -967,5 +1024,20 @@ void Voice::fillLaneValues (std::array<std::array<float, kMaxNodes>, kNodeTarget
 {
     for (int t = 0; t < kNodeTargets; ++t)
         for (int i = 0; i < kMaxNodes; ++i) dst[(size_t) t][(size_t) i] = i < nodesNow ? clamp01 (nv[(size_t) t][(size_t) i]) : 0.f;
+}
+// the middle of the swarm (as heard), and where one node is: for the Observer's own movement
+bool Voice::swarmCentre (float& x, float& y) const noexcept
+{
+    if (! active || nodesNow <= 0) return false;
+    float sx = 0.f, sy = 0.f;
+    for (int i = 0; i < nodesNow; ++i) { sx += sw.n[(size_t) i].sx; sy += sw.n[(size_t) i].sy; }
+    x = sx / (float) nodesNow; y = sy / (float) nodesNow;
+    return std::isfinite (x) && std::isfinite (y);
+}
+bool Voice::nodeAt (int i, float& x, float& y) const noexcept
+{
+    if (! active || i < 0 || i >= nodesNow) return false;
+    x = sw.n[(size_t) i].sx; y = sw.n[(size_t) i].sy;
+    return std::isfinite (x) && std::isfinite (y);
 }
 } // namespace mz

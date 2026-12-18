@@ -608,12 +608,9 @@ void ModEditor::rebuildSource()
     if (src >= Src::Lfo1 && src <= Src::Lfo3)
     {
         const int l = src - Src::Lfo1;
-        knob (lfoParam (l, 0), 32.f, "rate");
-        knob (lfoParam (l, 3), 32.f, "division")->setHelp ("division: how long one cycle takes when sync is on");
+        knob (lfoParam (l, 0), 32.f, "rate")->setHelp ("rate: how fast it moves. in time (the top bar), how long one cycle takes on the song's grid; right-click to keep it free");
         auto* sh = sourcePills.add (new ChoicePills (host, lfoParam (l, 1), { "sine", "tri", "saw", "sq", "rnd", "smooth" }));
         addAndMakeVisible (sh);
-        auto* sy = sourcePills.add (new ChoicePills (host, lfoParam (l, 2), { "free", "sync" }, { "free: its own rate", "sync: follows the song's tempo" }));
-        addAndMakeVisible (sy);
         auto* rt = sourcePills.add (new ChoicePills (host, lfoParam (l, 4), { "one for all", "per note" },
                                                      { "one wave for everything (locked to the song while it plays)", "retrigger: every note starts its own wave" }));
         addAndMakeVisible (rt);
@@ -628,18 +625,16 @@ void ModEditor::rebuildSource()
     else if (src == Src::Hit)
     {
         knob (P::Ring, 32.f);
-        auto* tp = sourcePills.add (new ChoicePills (host, P::Trig, { "always", "trigger" }, { "the nodes sound all the time", "trigger: nodes sound as they cross the ring" }));
+        auto* tp = sourcePills.add (new ChoicePills (host, P::Trig, { "always", "ring", "walls", "lanes" }, { "the nodes sound all the time", "hits as nodes cross the ring",
+                                                                       "hits as nodes bounce off the Boundary", "hits on the rhythm lanes' steps" }));
         addAndMakeVisible (tp);
     }
     else if (src == Src::Seq || src == Src::NodeSeq)
     {
         knob (P::SeqRate, 28.f)->setCell (48);
-        knob (P::SeqDiv, 28.f)->setCell (48);
         knob (P::SeqSteps, 28.f)->setCell (48);
         knob (P::SeqGlide, 28.f)->setCell (48);
         if (src == Src::NodeSeq) knob (P::SeqShift, 28.f)->setCell (48);
-        auto* sy = sourcePills.add (new ChoicePills (host, P::SeqSync, { "free", "sync" }, { "free: its own rate", "sync: one step every division of the song" }));
-        addAndMakeVisible (sy);
         auto* rt = sourcePills.add (new ChoicePills (host, P::SeqRetrig, { "one for all", "per note" },
                                                      { "one sequence for everything (on the song's grid while it plays)", "retrigger: every note starts its own from the first step" }));
         addAndMakeVisible (rt);
