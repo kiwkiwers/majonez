@@ -14,7 +14,7 @@ FramesView::FramesView (UiHost& h)
     : Canvas (h, "the wavetable: its frames from first (front) to last (back). the bright one is the position you set; each dot under it is a node, where it reads")
 {
     load = std::make_unique<Pill> (h, juce::String (juce::CharPointer_UTF8 ("tables\xe2\x80\xa6")), [this] { if (onLoad) onLoad(); });
-    load->setHelp ("the tables: majonez's own and your library (Documents/majonez/Tables), by what they sound like, with a picture of each. or drop a file anywhere on the window");
+    load->setHelp ("the tables: majonez's own and your library (Documents/majonez/Tables), by what they sound like, with a picture of each. or drop a file on the right of the window");
     load->setFontSize (10.f);
     addAndMakeVisible (*load);
 }
@@ -311,17 +311,25 @@ void TriggerView::paint (juce::Graphics& g)
 // ---------------------------------------------------------------- the sections
 namespace
 {
-// two controls that share one cell, half each
-bool pairFirst (int p) noexcept { return p == P::Spread || p == P::ObsX || p == P::Beam; }
-bool pairSecond (int p) noexcept { return p == P::SpreadDn || p == P::ObsY || p == P::BeamSweep; }
+// two controls that share one cell, half each: the first, the second
+constexpr int kPairs[][2] = { { P::Spread, P::SpreadDn }, { P::ObsX, P::ObsY }, { P::Beam, P::BeamSweep },
+                              { P::SmpTune, P::SmpFine }, { P::SmpStart, P::SmpEnd }, { P::SmpLoopA, P::SmpLoopB }, { P::SmpSpot, P::SmpPlace }, { P::SmpGrain, P::SmpDensity },
+                              { P::FEnvAmt, P::FEnvVel }, { P::FEnvA, P::FEnvD }, { P::FEnvS, P::FEnvR } };
 }
+
+// (with one of the two not shown, the other takes the whole cell)
+bool Sections::halfFirst (int p) const { for (const auto& q : kPairs) if (q[0] == p) return shown (p) && shown (q[1]); return false; }
+bool Sections::halfSecond (int p) const { for (const auto& q : kPairs) if (q[1] == p) return shown (p) && shown (q[0]); return false; }
 
 Sections::Sections (UiHost& h, FieldView& field) : host (h)
 {
     pitch = std::make_unique<PitchView> (h, "each dot is a node's pitch around the note you play, in its colour. the faint lines are where they snap");
     frames = std::make_unique<FramesView> (h);
     frames->onLoad = [this] { if (onLoadTable) onLoadTable(); };
-    filter = std::make_unique<FilterView> (h, "the filter on every node: the bright curve is what you set; the faint ones, nodes whose cutoff something moves");
+    sample = std::make_unique<SampleView> (h);
+    sample->onLoad = [this] { if (onLoadSample) onLoadSample(); };
+    sample->onEdit = [this] { if (onEditSample) onEditSample(); };
+    filter = std::make_unique<FilterView> (h, "the filter on every node: the bright curve is what you set; the faint ones, nodes whose cutoff something moves. on the right, the filter's own envelope: each dot a note");
     amp = std::make_unique<AmpView> (h, "the amp envelope. each dot is a note you hold, in its colour, travelling along it");
     reach = std::make_unique<ReachView> (h, "how much the Observer hears at each distance: reach is how far, focus how much less the far ones get. each dot is a node");
     motion = std::make_unique<MotionView> (h, "the path the nodes take, at their speed. chaos shakes them; strobe holds them still between frames");
@@ -333,7 +341,9 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
     const Def defs[] = {
         { SVoices, { P::Nodes, P::Snap, P::Spread, P::SpreadDn, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
         { STimbre, { P::Table, P::Position, P::Fm, P::Ratio, P::Net, P::NetMode, P::Fold, P::Anchor }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
-        { SFilter, { P::FMode, P::FModel, P::Cutoff, P::Res, P::KeyTrack, P::Noise, P::FQuant }, filter.get(), "M2 6H30Q38 6 42 3Q46 12 54 14" },
+        { SSample, { P::SmpMix, P::SmpMode, P::SmpRoot, P::SmpTune, P::SmpFine, P::SmpTrack, P::SmpLoop, P::SmpSpot, P::SmpPlace, P::SmpSpeed, P::SmpGrain, P::SmpDensity, P::SmpJitter,
+                     P::SmpStart, P::SmpEnd, P::SmpLoopA, P::SmpLoopB, P::SmpFade, P::SmpStagger }, sample.get(), "M4 8V8.1M9 5V11M14 2V14M19 6V10M24 3V13M29 6.5V9.5M34 5V11M39 7V9M44 6V10M49 7.5V8.5M53 8V8.1" },
+        { SFilter, { P::FMode, P::FModel, P::Cutoff, P::Res, P::KeyTrack, P::Noise, P::FQuant, P::FEnvAmt, P::FEnvVel, P::FEnvA, P::FEnvD, P::FEnvS, P::FEnvR }, filter.get(), "M2 6H30Q38 6 42 3Q46 12 54 14" },
         { SEnvelope, { P::Att, P::Dec, P::Sus, P::Rel, P::NodeAtt, P::NodeRel, P::VelSens, P::Level }, amp.get(), "M2 14L8 2L18 8H40L54 14" },
         { SField, { P::ObsX, P::ObsY, P::Reach, P::Focus, P::ObsMove, P::ObsPace, P::Beam, P::BeamSweep, P::Bound, P::Shape, P::Scale, P::Spin }, reach.get(), "" },
         { SMotion, { P::Speed, P::Chaos, P::Impact, P::Path, P::Orbit, P::Scatter, P::Gravity, P::Repel, P::Strobe }, motion.get(), "M4 8C12 -2 20 18 28 8S44 -2 52 8" },
@@ -364,6 +374,9 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
             if (p == P::ObsPace) kn->setHelp (synthParam (p).help + ". in time (the top bar), a round takes a step of the song's grid");
             if (p == P::GlideFinger) kn->setLabel ("overlap only");
             if (p == P::Bound) kn->setLabel ("boundary");
+            if (p == P::SmpLoopA) kn->setLabel ("from");
+            if (p == P::SmpLoopB) kn->setLabel ("to");
+            if (p == P::FEnvAmt) kn->setLabel ("env");
             kn->onTouch = [this] (int prm) { if (onTouch) onTouch (prm); };
             s->holder.addAndMakeVisible (*kn);
             s->bars.push_back (std::move (kn));
@@ -386,6 +399,18 @@ bool Sections::shown (int p) const
     if (p == P::Shape || p == P::Scale || p == P::Spin) return pr.value (P::Bound) > 0.5f;       // (no Boundary: nothing to shape)
     if (p == P::Voices) return mode == 0 || mode == 3;                                           // (mono and legato: one voice)
     if (p == P::LegStyle || p == P::LegTime || p == P::LegXfade || p == P::LegWindow) return mode == 3;
+    if (p >= P::SmpMix && p <= P::SmpJitter)
+    {
+        // the recording: none, no controls; else what its way of playing uses
+        if (pr.sample == nullptr) return false;
+        const int way = (int) pr.value (P::SmpMode), loop = (int) pr.value (P::SmpLoop);
+        if (p == P::SmpStagger) return way == 0;
+        if (p == P::SmpFade) return way == 0 && (loop == 1 || loop == 3);
+        if (p == P::SmpLoopA || p == P::SmpLoopB) return way == 0 && loop != 0;          // (grains and partials: the handles in the picture)
+        if (p == P::SmpStart || p == P::SmpEnd) return way != 1;
+        if (p == P::SmpSpot || p == P::SmpSpeed) return way != 0;
+        if (p == P::SmpPlace || p == P::SmpGrain || p == P::SmpDensity || p == P::SmpJitter) return way == 1;
+    }
     return true;
 }
 juce::String Sections::shownNow() const
@@ -397,7 +422,7 @@ juce::String Sections::shownNow() const
 int Sections::heightOf (const Sec& s) const
 {
     int cells = 0;
-    for (int p : s.params) if (! pairFirst (p) && shown (p)) ++cells;     // a pair shares a cell
+    for (int p : s.params) if (shown (p) && ! halfFirst (p)) ++cells;     // a pair shares a cell
     const int rows = (cells + 1) / 2;
     return kViz + 6 + rows * Knob::kBarH + 4;
 }
@@ -449,8 +474,8 @@ void Sections::resized()
             const int p = s.params[j];
             s.bars[j]->setVisible (shown (p));
             if (! shown (p)) continue;
-            if (pairFirst (p)) { s.bars[j]->setBounds (x, yy, (colW - 4) / 2, Knob::kBarH); continue; }
-            if (pairSecond (p)) { s.bars[j]->setBounds (x + (colW + 4) / 2, yy, colW - (colW + 4) / 2, Knob::kBarH); ++cell; continue; }
+            if (halfFirst (p)) { s.bars[j]->setBounds (x, yy, (colW - 4) / 2, Knob::kBarH); continue; }
+            if (halfSecond (p)) { s.bars[j]->setBounds (x + (colW + 4) / 2, yy, colW - (colW + 4) / 2, Knob::kBarH); ++cell; continue; }
             s.bars[j]->setBounds (x, yy, colW, Knob::kBarH);
             ++cell;
         }
@@ -527,7 +552,19 @@ juce::String Sections::mainValue (int k) const
             if (t.length() > 26) t = t.substring (0, 25) + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
             return t;
         }
-        case SFilter: return fmt (P::FMode) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::Cutoff);
+        case SSample:
+        {
+            if (pr.sample == nullptr) return pr.sampleLoading() ? juce::String (juce::CharPointer_UTF8 ("listening\xe2\x80\xa6")) : juce::String ("none");
+            const juce::String dot (juce::CharPointer_UTF8 (" \xc2\xb7 "));
+            const bool heard = pr.value (P::SmpMix) > 0.004f || ! pr.lanes[NT::SmpMix].isFlat();
+            const auto how = dot + fmt (P::SmpMode) + (heard ? (pr.value (P::SmpMix) < 0.995f && pr.value (P::SmpMix) > 0.004f ? dot + fmt (P::SmpMix) : juce::String()) : dot + "silent");
+            auto t = pr.sample->name;
+            const int room = std::max (6, 29 - how.length());
+            if (t.length() > room) t = t.substring (0, room - 1) + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
+            return t + how;
+        }
+        case SFilter: return fmt (P::FMode) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::Cutoff)
+                             + (std::abs (pr.value (P::FEnvAmt)) < 0.005f ? juce::String() : juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 env ")) + fmt (P::FEnvAmt));
         case SEnvelope: return fmt (P::Att) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::Rel);
         case SField: return (int) pr.value (P::ObsMove) != 0 ? fmt (P::ObsMove) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 reach ")) + fmt (P::Reach)
                                                          : "reach " + fmt (P::Reach);
@@ -603,7 +640,7 @@ void Sections::mouseMove (const juce::MouseEvent& e)
         {
             const int id = secs[(size_t) k]->id;
             static const char* what[] = { "how many nodes, and how each is tuned", "the wavetable, fm, the network and the fold",
-                                          "the filter on every node: its mode, character and steps", "how each note starts and ends",
+                                          "a recording of your own, beside the wave or in its place: in keys, in grains, or its overtones", "the filter on every node: its mode, character and steps, and its own envelope", "how each note starts and ends",
                                           "the Observer and the Boundary", "how the nodes move, and the forces on them",
                                           "hits (from the walls or the rhythm lanes), what the Observer sees, and rytmikon (each note pulses, the chord's ratios as rhythm)",
                                           "how notes play: many at once or one, gliding or not, taking over from each other (poly legato), one swarm each or one for all" };

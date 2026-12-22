@@ -43,6 +43,7 @@ const int kOffered[] = { chimera::FXRain, chimera::FXAmbient, chimera::FXSpring,
 }
 
 // both threads at once; returns false if anything went wrong
+std::shared_ptr<const Sample> anySample (juce::Random& r);      // (Samples.cpp)
 bool stressThreads (double seconds, int cores)
 {
     auto pOwner = std::make_unique<MajonezProcessor>();   // (on the heap: it is big, and a thread's stack is 1 MB on Windows)
@@ -80,7 +81,7 @@ bool stressThreads (double seconds, int cores)
     int ops = 0;
     while (juce::Time::getMillisecondCounterHiRes() < until)
     {
-        switch (r.nextInt (12))
+        switch (r.nextInt (13))
         {
             case 0: p.loadPreset (r.nextInt ((int) p.presets.size())); break;
             case 1: p.setSlotType (r.nextInt (kNumSlots), kOffered[r.nextInt ((int) std::size (kOffered))]); break;
@@ -105,6 +106,7 @@ bool stressThreads (double seconds, int cores)
             }
             case 9: p.setQuality (r.nextInt (3)); break;
             case 10: p.setCores (1 + r.nextInt (4)); break;
+            case 11: p.setSample (r.nextInt (5) == 0 ? nullptr : anySample (r)); p.fitSample(); p.setValue (P::SmpMode, (float) r.nextInt (3)); p.freeRetired(); break;
             default:
             {
                 const int prm = r.nextInt (kNumParams);
@@ -160,6 +162,7 @@ bool fuzzSettings (double secondsPerRate, int cores)
                 }
                 p.setValue (P::Limiter, 0.f);
                 p.setValue (P::Master, 0.f);
+                if (r.nextInt (8) == 0) p.setSample (r.nextInt (6) == 0 ? nullptr : anySample (r));
                 if (r.nextInt (5) == 0)
                 {
                     const int i = p.addLink (r.nextInt (Src::Count), r.nextInt (kNumParams));
@@ -442,7 +445,7 @@ bool editorWhilePlaying (double seconds)
                 case 2: e->openPopoverForTests (r.nextInt (3) - 1); break;
                 case 3: p.loadPreset (r.nextInt ((int) p.presets.size())); break;
                 case 4: e->setLaneForTests (r.nextInt (kNodeTargets)); break;
-                case 5: e->openSectionForTests (r.nextInt (7)); break;
+                case 5: e->openSectionForTests (r.nextInt (ui::Sections::kNum)); break;
                 case 6: e->setColourModeForTests (r.nextInt (3)); e->hoverSourceForTests (r.nextInt (Src::Count + 1) - 1); break;
                 case 7:
                 {

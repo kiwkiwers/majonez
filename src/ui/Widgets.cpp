@@ -34,11 +34,29 @@ float parseTyped (int p, const juce::String& t)
     switch (p)
     {
         case P::Cutoff: return inv (khz ? v * 1000.f : v, 20.f, 1000.f);
-        case P::Att: case P::E2A: case P::E3A: return inv (secs(), 0.002f, 2000.f);
-        case P::Dec: case P::E2D: case P::E3D: return inv (secs(), 0.01f, 500.f);
-        case P::Rel: case P::E2R: case P::E3R: return inv (secs(), 0.01f, 1000.f);
+        case P::Att: case P::E2A: case P::E3A: case P::FEnvA: return inv (secs(), 0.002f, 2000.f);
+        case P::Dec: case P::E2D: case P::E3D: case P::FEnvD: return inv (secs(), 0.01f, 500.f);
+        case P::Rel: case P::E2R: case P::E3R: case P::FEnvR: return inv (secs(), 0.01f, 1000.f);
         case P::L1Rate: case P::L2Rate: case P::L3Rate: return inv (v, 0.02f, 1000.f);
         case P::Glide: return std::sqrt (std::max (0.f, secs()) / 2.f);
+        case P::NodeAtt: return vNodeAtt (secs());
+        case P::NodeRel: return vNodeRel (secs());
+        case P::FEnvAmt: return t.contains ("%") ? v * 0.01f : v / kFEnvOct;
+        case P::SmpStagger: return std::sqrt (std::max (0.f, secs()) / 0.25f);
+        case P::SmpGrain: return inv (secs(), 0.01f, 50.f);
+        case P::SmpDensity: return inv (v, 0.25f, 16.f);
+        case P::SmpJitter: return std::sqrt (std::max (0.f, secs()) / 0.5f);
+        case P::SmpSpeed: return t.contains ("%") || std::abs (v) > 2.f ? v * 0.01f : v;
+        case P::SmpRoot:
+        {
+            // a note by its name (a3, f#2, eb4), or its MIDI number
+            static const char* names = "c d ef g a b";
+            const auto low = t.toLowerCase();
+            const int pc = low.isEmpty() ? -1 : juce::String (names).indexOfChar (low[0]);
+            if (pc < 0 || low[0] == ' ') return v;
+            const int sharp = low.contains ("#") ? 1 : (low.length() > 1 && low[1] == 'b' ? -1 : 0);
+            return (float) ((low.containsAnyOf ("0123456789") ? (int) low.retainCharacters ("-0123456789").getIntValue() + 1 : 5) * 12 + pc + sharp);
+        }
         default: break;
     }
     if (d.kind == PKind::Float && d.max <= 1.f && d.min >= -1.f && (t.contains ("%") || std::abs (v) > 1.f)) return v * 0.01f;
@@ -149,6 +167,7 @@ juce::String Knob::valueText() const
         }
         if (param == P::Position) return pr.frameName (pr.norm (P::Position));
         if (param == P::Table && (int) pr.value (P::Table) == Wavetables::userIndex()) return pr.userTable != nullptr ? pr.userTable->name : juce::String ("your own (none)");
+        if (param == P::SmpStart || param == P::SmpEnd || param == P::SmpLoopA || param == P::SmpLoopB) return pr.secondsText (param);
         if (param == P::SpinGrid) return spinGridName ((int) pr.value (param), (int) pr.value (P::Feel));
         if (isGridParam (param)) return gridName ((int) pr.value (param), (int) pr.value (P::Feel));
         return synthParam (param).format (pr.value (param));
@@ -673,7 +692,10 @@ void Knob::typeValue()
             if (p < P::NumSynth)
             {
                 const auto& d = synthParam (p);
-                pr.setValue (p, juce::jlimit (d.min, d.max, parseTyped (p, t)));
+                const bool place = p == P::SmpStart || p == P::SmpEnd || p == P::SmpLoopA || p == P::SmpLoopB;
+                if (place && pr.sample != nullptr && ! t.contains ("%")) v = (float) ((t.containsIgnoreCase ("ms") ? 0.001 : 1.0) * (double) v / pr.sample->seconds());
+                else v = parseTyped (p, t);
+                pr.setValue (p, juce::jlimit (d.min, d.max, v));
             }
             else if (isSlotParam (p) && fieldOfParam (p) >= 2)
             {

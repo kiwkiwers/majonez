@@ -123,6 +123,7 @@ void Synth::startVoice (Voice& v, const juce::MPENote& n, bool legato, float fro
     Voice::Start s;
     s.note = n.initialNote; s.vel = std::max (0.01f, n.noteOnVelocity.asUnsignedFloat()); s.noteId = n.noteID;
     s.legato = legato; s.fromPitch = fromPitch; s.order = ++order;
+    s.carryOn = legato && mode == 3;
     const bool lock = in != nullptr && in->real[P::SeedLock] > 0.5f;
     s.seed = lock ? (uint32_t) (427 + n.initialNote) : rng.next();
     v.start (s, ctx);
@@ -485,6 +486,31 @@ double Synth::songBeatsAt (int at) const noexcept
     return (time + (double) (at - segOffset) / sr) * in->bpm / 60.0;
 }
 
+// the recording: where it ends and loops, in its own samples
+void Synth::placeSample() noexcept
+{
+    auto& r = ctx.smp;
+    r.sample = in->sample;
+    if (r.sample == nullptr) return;
+    const float* rv = in->real;
+    const double len = (double) r.sample->length;
+    r.mode = (int) rv[P::SmpMode]; r.loop = (int) rv[P::SmpLoop]; r.root = (int) rv[P::SmpRoot];
+    r.end = juce::jlimit (std::min (len, (double) rv[P::SmpStart] * len + 32.0), len, (double) rv[P::SmpEnd] * len);
+    double a = (double) rv[P::SmpLoopA] * len, b = (double) rv[P::SmpLoopB] * len;
+    if (b < a) std::swap (a, b);
+    b = juce::jlimit (std::min (16.0, len), r.end, b);
+    a = juce::jlimit (0.0, std::max (0.0, b - 16.0), a);
+    r.loopA = a; r.loopB = b;
+    r.fade = r.loop == 1 || r.loop == 3 ? std::min (0.5 * (double) rv[P::SmpFade] * (b - a), a) : 0.0;
+    auto& j = joinSeen;
+    if (j.hash != r.sample->hash || j.a != a || j.b != b || j.fade != r.fade)
+    {
+        j.hash = r.sample->hash; j.a = a; j.b = b; j.fade = r.fade;
+        j.like = juce::jlimit (-0.5f, 1.f, r.sample->joinLikeness (a, b, r.fade));
+    }
+    r.likeness = j.like;
+}
+
 void Synth::fillCtx (int m) noexcept
 {
     const float* rv = in->real;
@@ -560,6 +586,7 @@ void Synth::fillCtx (int m) noexcept
         const auto& tables = Wavetables::get();
         ctx.table = ti >= tables.count() ? (in->userTable != nullptr ? in->userTable : &tables[0]) : &tables[ti];
     }
+    placeSample();
     ctx.path = (int) rv[P::Path];
     ctx.trig = rv[P::Trig] > 0.5f;
     ctx.hitsFrom = (int) rv[P::Trig];
@@ -593,7 +620,7 @@ void Synth::fillCtx (int m) noexcept
             const int s = (int) (((n % ln.steps) + ln.steps) % ln.steps);
             const int rat = std::max (1, (int) ln.ratchet[(size_t) s]);
             const int sub = juce::jlimit (0, rat - 1, (int) ((w - (double) n) * rat));
-            const int at = s * 8 + sub;
+            const int at = (int) ((n * 8 + sub) & 0x3fffffff);      // (which step of all time: a lane of one step plays every time)
             uiLaneStep[(size_t) l].store (s);
             if (at == laneAt[(size_t) l]) continue;
             laneAt[(size_t) l] = at;

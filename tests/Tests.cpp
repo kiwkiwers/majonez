@@ -23,6 +23,9 @@ bool envelopeTests();
 bool fixTests();
 bool batch3Tests();
 bool batch4Tests();
+bool sampleTests();
+bool filterEnvelopeTests();
+void sampleShots (const juce::File& dir);
 
 namespace
 {
@@ -123,6 +126,9 @@ int main (int argc, char** argv)
         if (only == "fixes") return fixTests() ? 0 : 1;
         if (only == "batch3") return batch3Tests() ? 0 : 1;
         if (only == "batch4") return batch4Tests() ? 0 : 1;
+        if (only == "samples") return sampleTests() ? 0 : 1;
+        if (only == "fenv") return filterEnvelopeTests() ? 0 : 1;
+        if (only == "sampleshots") { sampleShots (out); return 0; }
         if (only.startsWith ("shots")) goto window;
         if (only.startsWith ("swarm"))
         {
@@ -267,6 +273,8 @@ int main (int argc, char** argv)
     if (! fixTests()) ++fails;
     if (! batch3Tests()) ++fails;
     if (! batch4Tests()) ++fails;
+    if (! sampleTests()) ++fails;
+    if (! filterEnvelopeTests()) ++fails;
     // ---- rough handling: two threads at once, random settings, every sample rate, one core and many
     {
         const bool longRun = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_LONG", {}).isNotEmpty();
@@ -282,6 +290,7 @@ int main (int argc, char** argv)
     }
     // ---- the window
 window:
+    if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty()) sampleShots (out);
     if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty())
     {
         auto pOwner = std::make_unique<MajonezProcessor>();
@@ -346,16 +355,16 @@ window:
             shot (*e, out.getChildFile ("10 scaled 150.png"));
             e->setScale (1.f);
             // the sections one by one, each with something to show
-            for (int k = 0; k < 7; ++k)
+            for (int k = 0; k < ui::Sections::kNum; ++k)
             {
                 e->openSectionForTests (k);
-                if (k == 5) { p.setValue (P::Gravity, 0.6f); p.setValue (P::Path, 1.f); }
-                if (k == 6) p.setValue (P::Trig, 1.f);
+                if (k == ui::SMotion) { p.setValue (P::Gravity, 0.6f); p.setValue (P::Path, 1.f); }
+                if (k == ui::STrigger) p.setValue (P::Trig, 1.f);
                 drive (0.6, {});
                 shot (*e, out.getChildFile ("11 section " + juce::String (k) + ".png"));
             }
             p.setValue (P::Trig, 0.f);
-            e->openSectionForTests (2);
+            e->openSectionForTests (ui::SFilter);
             p.setValue (P::FMode, 5.f);
             drive (0.3, {});
             shot (*e, out.getChildFile ("12 formant.png"));
@@ -368,7 +377,7 @@ window:
             p.lanes[(size_t) NT::Cut].offset[3] = 0.3f;
             p.linksChanged();
             e->setLaneForTests (NT::Tune);
-            e->openSectionForTests (0);
+            e->openSectionForTests (ui::SVoices);
             bool again = false;
             drive (0.8, [&again] (juce::MidiBuffer& m, int) { if (again) return; again = true; m.addEvent (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100), 0); });
             shot (*e, out.getChildFile ("14 lane chord by note.png"));
@@ -382,7 +391,7 @@ window:
             e->setColourModeForTests (0);
             // a source under the pointer lights what it moves
             p.addLink (Src::Lfo1, P::Cutoff);
-            e->openSectionForTests (2);
+            e->openSectionForTests (ui::SFilter);
             e->hoverSourceForTests (Src::Lfo1);
             drive (0.5, {});
             shot (*e, out.getChildFile ("17 lfo lights what it moves.png"));
@@ -400,7 +409,7 @@ window:
                 p.setUserTable (std::shared_ptr<const WaveTable> (std::move (tb)));
                 p.setValue (P::Table, (float) Wavetables::userIndex());
                 p.addLink (Src::Field, P::Position);
-                e->openSectionForTests (1);
+                e->openSectionForTests (ui::STimbre);
                 drive (0.6, {});
                 shot (*e, out.getChildFile ("19 your own wavetable.png"));
             }
@@ -514,7 +523,7 @@ window:
                 p.loadPreset (1);
                 p.setValue (P::InTime, 1.f); p.setValue (P::Feel, 1.f); p.setValue (P::Swing, 0.35f);
                 p.setValue (P::SpinFree, 1.f);
-                e->openSectionForTests (5);
+                e->openSectionForTests (ui::SMotion);
                 drive (0.6, hold (57));
                 check (e->barParamForTests (P::Speed) == P::SpeedGrid, "in time: the speed bar picks a division");
                 e->openGrid();
@@ -530,7 +539,7 @@ window:
             {
                 p.loadPreset (1);
                 p.setValue (P::ObsMove, 2.f); p.setValue (P::ObsPace, 0.55f); p.setValue (P::Beam, 0.55f);
-                e->openSectionForTests (4);
+                e->openSectionForTests (ui::SField);
                 drive (1.6, hold (57));
                 shot (*e, out.getChildFile ("33 observer.png"));
                 p.setValue (P::ObsMove, 0.f); p.setValue (P::Beam, 0.f);

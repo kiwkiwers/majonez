@@ -47,7 +47,11 @@ namespace P { enum : int {
     Table, Position, Snap, Spread, SpreadDn, Octave, Fine, Root, ScaleType,
     Tune, Detune, Doppler, Level, Pan, Width,
     Fm, Ratio, Net, NetMode, Fold, Anchor,
+    // a recording of your own, beside the wave or in its place
+    SmpMix, SmpMode, SmpRoot, SmpTune, SmpFine, SmpTrack, SmpStart, SmpEnd, SmpLoop, SmpLoopA, SmpLoopB, SmpFade,
+    SmpStagger, SmpSpot, SmpPlace, SmpSpeed, SmpGrain, SmpDensity, SmpJitter,
     FMode, FModel, Cutoff, Res, KeyTrack, Noise, FQuant,
+    FEnvAmt, FEnvVel, FEnvA, FEnvD, FEnvS, FEnvR,            // the filter's own envelope
     // envelopes
     Att, Dec, Sus, Rel, NodeAtt, NodeRel, VelSens,
     E2A, E2D, E2S, E2R, E3A, E3D, E3S, E3R,
@@ -83,10 +87,11 @@ constexpr int lfoParam (int lfo, int k) noexcept { return P::L1Rate + lfo * 5 + 
 enum class Scope : uint8_t { None, Node, Voice, Global };
 
 // the controls every node has its own value of (in this order: the node lanes, Voice's per-node values)
-constexpr int kNodeTargets = 18;
+constexpr int kNodeTargets = 20;
 constexpr int kNodeTarget[kNodeTargets] = { P::Speed, P::Chaos, P::Position, P::Spread, P::Fine, P::Fm, P::Ratio, P::Net, P::Fold,
-                                            P::Cutoff, P::Res, P::Tune, P::Detune, P::Doppler, P::Level, P::Pan, P::Noise, P::SpreadDn };
-namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn }; }
+                                            P::Cutoff, P::Res, P::Tune, P::Detune, P::Doppler, P::Level, P::Pan, P::Noise, P::SpreadDn,
+                                            P::SmpMix, P::SmpSpot };
+namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn, SmpMix, SmpSpot }; }
 // the one grid: the division a control takes when in time (-1: none) and its keep-free switch (-1: none)
 inline int gridParamOf (int p) noexcept
 {
@@ -150,6 +155,7 @@ int srcFromId (const juce::String& id); // -1 if none
 bool canLink (int src, Scope target) noexcept;
 
 // ---------------------------------------------------------------- small helpers
+inline juce::String noteText (int n) { static const char* k[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }; return juce::String (k[(n % 12 + 12) % 12]) + juce::String (n / 12 - 1); }
 inline float clamp01 (float x) noexcept { return x > 0.f ? (x < 1.f ? x : 1.f) : 0.f; }
 inline float clampf (float x, float lo, float hi) noexcept { return x < lo ? lo : (x > hi ? hi : x); }
 inline float lerpf (float a, float b, float t) noexcept { return a + (b - a) * t; }
@@ -166,6 +172,12 @@ inline float vNodeAtt (float t) noexcept { return t < 0.001f ? 0.f : juce::jlimi
 inline float vNodeRel (float t) noexcept { return t < 0.002f ? 0.f : juce::jlimit (0.f, 1.f, std::log (t / 0.002f) / std::log (2500.f)); }
 // sees: how long the Observer holds what it heard (0: all the time)
 inline double seesBeats (int i) noexcept { static const double b[] = { 0, 4, 2, 1, 0.5, 0.25, 0.125 }; return b[juce::jlimit (0, 6, i)]; }
+// the recording: how far apart the nodes start, how long a grain is, how many at once, how far a grain strays
+inline float smpStagger (float v) noexcept { return 0.25f * v * v; }                              // 0 .. 250 ms
+inline float smpGrain (float v) noexcept { return 0.01f * std::pow (50.f, v); }                   // 10 .. 500 ms
+inline float smpDensity (float v) noexcept { return 0.25f * std::pow (16.f, v); }                 // 0.25 .. 4
+inline float smpJitter (float v) noexcept { return 0.5f * v * v; }                                // up to half a second
+constexpr float kFEnvOct = 10.f;        // the filter envelope's amount all the way up: the cutoff knob's whole way
 inline float tDec (float v) noexcept { return 0.01f * std::pow (500.f, v); }
 inline float tRel (float v) noexcept { return 0.01f * std::pow (1000.f, v); }
 inline float cutoffHz (float v) noexcept { return 20.f * std::pow (1000.f, v); }

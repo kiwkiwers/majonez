@@ -11,6 +11,7 @@
 #include "ui/NodeViews.h"
 #include "ui/Sections.h"
 #include "ui/TableBrowser.h"
+#include "ui/SampleViews.h"
 #include "ui/RhythmViews.h"
 #include "UserSettings.h"
 
@@ -51,11 +52,13 @@ public:
     int hoverSource() const override { return hoverSrc; }
     void setHoverSource (int s) override { hoverSrc = s; }
 
-    // ---- files dropped on the window: a wavetable of your own
+    // ---- files dropped on the window: a recording (on the left), a wavetable of your own (on the right)
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void fileDragEnter (const juce::StringArray&, int, int) override;
-    void fileDragExit (const juce::StringArray&) override { dropping = false; content.repaint(); }
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override { setDropping (false); }
     void filesDropped (const juce::StringArray& files, int, int) override;
+    void showDropForTests (int side) { dropSide = side; setDropping (side >= 0); }
 
     void setScale (float s);
     void dragOperationStarted (const juce::DragAndDropTarget::SourceDetails& d) override { dragSource = d.sourceComponent.get(); }
@@ -84,6 +87,9 @@ private:
     bool testClock = false;             // (tests: one frame is a 60th of a second, however fast they run)
     int selSource = -1, hoverSrc = -1, colourBy = 0;
     bool fxPage = false, dropping = false;
+    int dropSide = 0;                   // a file over the window: 0 it would be the recording, 1 the wavetable
+    int dropSideAt (int x) const;
+    void setDropping (bool on);
     juce::String help, defaultHelp;
     juce::Colour helpColour { ui::C::sub };
     double helpAt = 0.0;
@@ -114,7 +120,14 @@ public:
     void openTableBrowser();
     void closeTableBrowser();
     ui::TableBrowser* tableBrowserForTests() noexcept { return tableBrowser.get(); }
+    void openSampleEditor();
+    void closeSampleEditor();
+    ui::SampleEditor* sampleEditorForTests() noexcept { return sampleEd.get(); }
 private:
+    std::unique_ptr<ui::SampleEditor> sampleEd;          // the recording, big, over the field
+    void loadSampleFile();
+    void sampleChosen (const juce::File& f);
+    void sampleSaid (bool ok, const juce::String& error);
     std::unique_ptr<ui::LaneEditor> lane, bigLane;     // the slim lane under the field; the bigger one in the keyboard's row
     bool bigLaneOpen = false;
 public:

@@ -33,6 +33,8 @@ void UserSettings::setScale (float s) { if (props != nullptr && s >= 0.75f && s 
 int UserSettings::colourBy() const { return props != nullptr ? juce::jlimit (0, 2, props->getIntValue ("colourBy", 0)) : 0; }
 void UserSettings::setColourBy (int m) { if (props != nullptr) { props->setValue ("colourBy", juce::jlimit (0, 2, m)); changed(); } }
 juce::String UserSettings::tableFolder() const { return props != nullptr ? props->getValue ("tableFolder", {}) : juce::String(); }
+juce::String UserSettings::sampleFolder() const { return props != nullptr ? props->getValue ("sampleFolder", {}) : juce::String(); }
+void UserSettings::setSampleFolder (const juce::String& f) { if (props != nullptr) { props->setValue ("sampleFolder", f); changed(); } }
 void UserSettings::setTableFolder (const juce::String& f) { if (props != nullptr) { props->setValue ("tableFolder", f); changed(); } }
 juce::String UserSettings::libraryFolder() const { return props != nullptr ? props->getValue ("libraryFolder", {}) : juce::String(); }
 void UserSettings::setLibraryFolder (const juce::String& f) { if (props != nullptr) { props->setValue ("libraryFolder", f); changed(); } }

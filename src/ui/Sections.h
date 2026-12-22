@@ -1,8 +1,9 @@
-// majonez: the eight sections (voices, timbre, filter, envelope, field, motion, rhythm, play), one line each with its
+// majonez: the nine sections (voices, timbre, sample, filter, envelope, field, motion, rhythm, play), one line each with its
 // main value; one open at a time (or none), with its picture and its values as bars in the section's colour. A bar that
 // does nothing in the present setting is not shown (shape, size and spin with no Boundary; the poly legato controls).
 #pragma once
 #include "SoundViews.h"
+#include "SampleViews.h"
 
 namespace mz::ui
 {
@@ -75,11 +76,12 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     std::function<void (int)> onTouch;              // a value grabbed (the lane follows the node controls)
     std::function<void()> onLoadTable;
+    std::function<void()> onLoadSample, onEditSample;   // the recording: a file, the editor
     std::function<void()> onLanes;               // the rhythm lanes' editor
     std::function<void()> onLegato;              // the poly legato pop-up (its presets and finer controls)
     std::vector<Knob*> allBars() const;
-    static constexpr int kHead = 32, kViz = 52;
-    static constexpr int kNum = 8;
+    static constexpr int kHead = 28, kViz = 52;
+    static constexpr int kNum = 9;
 private:
     UiHost& host;
     struct Sec
@@ -95,6 +97,7 @@ private:
     std::array<std::unique_ptr<Sec>, kNum> secs;
     std::unique_ptr<PitchView> pitch;
     std::unique_ptr<FramesView> frames;
+    std::unique_ptr<SampleView> sample;
     std::unique_ptr<FilterView> filter;
     std::unique_ptr<AmpView> amp;
     std::unique_ptr<ReachView> reach;
@@ -107,6 +110,8 @@ private:
     std::array<float, kNum> shownH {};
     juce::String shownSig;                       // which bars are shown (they come and go with the setting)
     bool shown (int p) const;
+    bool halfFirst (int p) const;                // it shares its cell with the one after it
+    bool halfSecond (int p) const;
     juce::String shownNow() const;
     int heightOf (const Sec& s) const;
     juce::String mainValue (int k) const;

@@ -4,6 +4,7 @@
 #include "engine/Params.h"
 #include "engine/Mod.h"
 #include "engine/Wavetable.h"
+#include "engine/Sample.h"
 #include "fx/FXPresets.h"
 #include "TableLibrary.h"
 #include "fx/IRLibrary.h"
@@ -139,6 +140,20 @@ public:
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
     void setUserTable (std::shared_ptr<const WaveTable> t, const juce::String& path = {});
     static bool isAudioFile (const juce::File& f);
+
+    // ---- a recording of your own (message thread). Loading one sets its note, its ends and its loop to what was found
+    // in it, and lets it be heard (blend) if it wasn't
+    std::shared_ptr<const Sample> sample;
+    juce::String samplePath;
+    bool loadSample (const juce::File& file, juce::String& error);                     // (made ready here: a second at most)
+    void chooseSample (const juce::File& file, std::function<void (bool, const juce::String&)> onDone);   // ... on a thread of its own
+    bool sampleLoading() const noexcept { return samplePending; }
+    juce::ThreadPool samplePool { 1 };
+    void stepSample (int by, std::function<void (bool, const juce::String&)> onDone);   // the next (or last) sound in its folder
+    void setSample (std::shared_ptr<const Sample> s, const juce::String& path = {});
+    void fitSample();                                                                  // the controls as found in it
+    static std::shared_ptr<const Sample> readSample (const juce::File& file, juce::String& error);
+    juce::String secondsText (int p) const;                                            // start, end and the loop points in seconds
     // the table the nodes read now (message thread), and what to call the place pos (0..1) in it
     const WaveTable& tableNow() const;
     juce::String frameName (float pos01) const;
@@ -183,9 +198,12 @@ private:
     // tables of your own seen lately (undo and A / B find them by fingerprint), and old ones waiting for the audio
     // thread to finish a block without them before they are let go
     std::vector<std::shared_ptr<const WaveTable>> tableCache;
-    struct Retired { std::shared_ptr<const WaveTable> t; uint64_t at; };
-    std::vector<Retired> retiredTables;
-    void retire (std::shared_ptr<const WaveTable> t);
+    struct Retired { std::shared_ptr<const void> t; uint64_t at; };
+    std::vector<Retired> retiredTables;                                  // (recordings too)
+    void retire (std::shared_ptr<const void> t);
+    std::vector<std::shared_ptr<const Sample>> sampleCache;
+    bool samplePending = false;
+    juce::String sampleWanted;
 public:
     void freeRetired (bool all = false);     // (the timer does this; tests too)
 private:

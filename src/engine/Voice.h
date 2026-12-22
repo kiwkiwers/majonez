@@ -5,6 +5,7 @@
 #include "Defs.h"
 #include "Mod.h"
 #include "Swarm.h"
+#include "SamplePlayer.h"
 #include <memory>
 
 namespace mz
@@ -22,6 +23,7 @@ struct BlockCtx
     const LinkSet* links = nullptr;
     const WaveTable* table = nullptr;     // the wavetable the nodes read
     const float* gsrc = nullptr;          // global sources [kSrcSlots] (lfos: the free-running waves)
+    SampleRegion smp;                     // the recording, and where it loops
     float srBase = 48000.f, srInt = 48000.f;
     int os = 1;                           // node audio runs at srBase * os
     int m = kCtl;                         // samples (at srBase) in this block, at most kCtl
@@ -73,10 +75,10 @@ struct BlockCtx
 struct VoiceView
 {
     int note = -1, nodes = 0;
-    float amp = 0.f, env2 = 0.f, env3 = 0.f, vel = 0.f, age = 0.f, relAge = 0.f;
+    float amp = 0.f, env2 = 0.f, env3 = 0.f, fenv = 0.f, vel = 0.f, age = 0.f, relAge = 0.f;
     int stage = 0;
     bool released = false;
-    std::array<float, kMaxNodes> x {}, y {}, w {}, hit {}, pos {}, pitch {}, cut {}, level {}, drift {}, nseq {};
+    std::array<float, kMaxNodes> x {}, y {}, w {}, hit {}, pos {}, pitch {}, cut {}, level {}, drift {}, nseq {}, smp {};   // smp: where in the recording (below 0: nowhere)
     float spinA = 0.f, shape = 0.f, scale = 1.f, warp = 0.f, warpT = 0.f;
     bool open = false;                    // no Boundary: the whole field
 };
@@ -99,6 +101,7 @@ public:
     {
         int note = 60; float vel = 0.8f; int noteId = -1;
         bool legato = false;            // keep the swarm and the envelopes going (mono / legato)
+        bool carryOn = false;           // ... and the recording where it is (poly legato)
         float fromPitch = -1.f;         // glide from here (semitones), < 0: no glide
         uint32_t seed = 1;
         long long order = 0;
@@ -154,7 +157,12 @@ private:
     struct Lanes;
     std::unique_ptr<Lanes> L;
     Swarm sw;
-    Env amp, env2, env3;
+    Env amp, env2, env3, fenv;
+    std::array<Env, kMaxNodes> fenvN {};              // the filter's envelope, one a node: with hits on, each hit starts it
+    std::array<float, kMaxNodes> fenvHit {};         // ... as strong as the hit
+    SamplePlayer player;                             // the recording
+    bool smpAgain = false, blending = false;         // start it over; some of it is heard (or still fading)
+    int histAt = 0;
     std::array<float, kNumLFOs> lfoPh {}, lfoHold {}, lfoPrev {};
     std::array<float, kMaxNodes> hit {}, hitAtt {}, hitTop {};
     std::array<float, kMaxNodes> held {}, heard {};   // what the Observer took in (sees), and as each node fades in and out of it
@@ -186,6 +194,7 @@ private:
     float impactPending = 0.f;
     float noteOffset (int i, float up, float down, float w, float tune, const BlockCtx& c) const noexcept;
     float lfoValue (int l, float ph, int shape) noexcept;
+    void strike (int i, float top, bool hitsOn) noexcept;
     void setFormant (int i, float cut01, float res01, float ktMul, bool jumpNow, float invNS, float srInt) noexcept;
 };
 } // namespace mz

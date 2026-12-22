@@ -170,16 +170,16 @@ juce::Colour heatColour (float w)
 
 juce::Colour sectionHue (int s)
 {
-    static const juce::Colour c[] = { juce::Colour (0xff9DB4FF), juce::Colour (0xffFFB892), juce::Colour (0xff86E0D0), juce::Colour (0xffC7B3FF),
+    static const juce::Colour c[] = { juce::Colour (0xff9DB4FF), juce::Colour (0xffFFB892), juce::Colour (0xff6FC8F2), juce::Colour (0xff86E0D0), juce::Colour (0xffC7B3FF),
                                       juce::Colour (0xffFFD60A), juce::Colour (0xffFF9FCF), juce::Colour (0xffC6E98A), juce::Colour (0xffFF8F7A),
                                       juce::Colour (0xffAEB1C9) };
-    return c[juce::jlimit (0, 8, s)];
+    return c[juce::jlimit (0, 9, s)];
 }
 
 juce::String sectionName (int s)
 {
-    static const char* n[] = { "voices", "timbre", "filter", "envelope", "field", "motion", "rhythm", "play", "" };
-    return n[juce::jlimit (0, 8, s)];
+    static const char* n[] = { "voices", "timbre", "sample", "filter", "envelope", "field", "motion", "rhythm", "play", "" };
+    return n[juce::jlimit (0, 9, s)];
 }
 
 int sectionOf (int p)
@@ -189,7 +189,11 @@ int sectionOf (int p)
         case P::Nodes: case P::Spread: case P::SpreadDn: case P::Snap: case P::Tune: case P::Detune: case P::Octave: case P::Fine: case P::Doppler:
         case P::Pan: case P::Width: case P::Root: case P::ScaleType: return SVoices;
         case P::Table: case P::Position: case P::Fm: case P::Ratio: case P::Net: case P::NetMode: case P::Fold: case P::Anchor: return STimbre;
-        case P::FMode: case P::FModel: case P::Cutoff: case P::Res: case P::KeyTrack: case P::Noise: case P::FQuant: return SFilter;
+        case P::SmpMix: case P::SmpMode: case P::SmpRoot: case P::SmpTune: case P::SmpFine: case P::SmpTrack: case P::SmpStart: case P::SmpEnd:
+        case P::SmpLoop: case P::SmpLoopA: case P::SmpLoopB: case P::SmpFade: case P::SmpStagger: case P::SmpSpot: case P::SmpPlace: case P::SmpSpeed:
+        case P::SmpGrain: case P::SmpDensity: case P::SmpJitter: return SSample;
+        case P::FMode: case P::FModel: case P::Cutoff: case P::Res: case P::KeyTrack: case P::Noise: case P::FQuant:
+        case P::FEnvAmt: case P::FEnvVel: case P::FEnvA: case P::FEnvD: case P::FEnvS: case P::FEnvR: return SFilter;
         case P::Att: case P::Dec: case P::Sus: case P::Rel: case P::NodeAtt: case P::NodeRel: case P::VelSens: case P::Level: return SEnvelope;
         case P::ObsX: case P::ObsY: case P::Reach: case P::Focus: case P::Shape: case P::Scale: case P::Spin: case P::Warp: case P::Bound: case P::SpinGrid: case P::SpinFree:
         case P::ObsMove: case P::ObsPace: case P::ObsGrid: case P::ObsFree: case P::Beam: case P::BeamSweep: return SField;

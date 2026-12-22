@@ -1,15 +1,33 @@
 # majonez
 
 A swarm synthesizer (VST3, Windows), for personal use. Every note you play is a swarm of up to 48 nodes moving inside a
-Boundary; an Observer you drag around decides which nodes the field reaches. Each node is a wavetable oscillator with
-its own fm, network coupling, fold and filter.
+Boundary; an Observer you drag around decides which nodes the field reaches. Each node is a wavetable oscillator, a
+recording of yours, or both, with its own fm, network coupling, fold and filter.
 
 - **Wavetables**: 14 tables, band-limited per octave. *classic* is the first majonez's 18 shapes (unchanged);
   *basic, pulse width, hard sync, vowels, brightness, odd / even, organ, fm, fold, glass, digital, spectra* and
   *harmonics* morph smoothly through 32 frames each (hard sync through 128). Or load your own (the timbre section's
-  load button, or drop a file anywhere on the window): a Serum wavetable, any file of 2048-sample frames, a single
+  load button, or drop a file on the right of the window): a Serum wavetable, any file of 2048-sample frames, a single
   cycle, or any sound at all (majonez finds its pitch and slices up to 32 cycles, lined up, out of it; a sound without
   a pitch is cut into looped windows). Your table is kept with the sound: in the session and in presets you save.
+- **Samples** (the sample section; *load…*, or drop a file on the left of the window): a recording of your own, up to a
+  minute, summed to mono (the swarm makes the width). majonez hears which note it is and tunes it to your keys, finds
+  where the sound begins and ends, and gives a held one a loop (a loop saved in the file is kept). *blend* says how much
+  of each node is the recording and how much the wave; draw it on the node lane and some nodes play one, some the
+  other. Both go through the same fm, network, fold, filter and envelopes. Played as:
+  - **keys**: every node plays it at its own pitch, from its start; *stagger* starts them a little apart, like players
+    in a section. With hits on, each hit plays it from the start; poly legato carries on in the middle of it.
+  - **grains**: short overlapping slices, each node from its own spot (*by place*: across the field, left the beginning,
+    right the end, so the Observer picks which part you hear). *speed* moves through it whatever the pitch: 100% as
+    recorded, 0 held still, below 0 backwards. On a recording with a note, slices join in step, so a held note stays whole.
+  - **partials**: its strongest overtones, one a node, each as loud and as bent as in the recording at every moment.
+    Spread, detune, fold, the lane and the Observer then work on the recording's own harmonics; time and pitch are apart.
+  *edit…* opens it big, over the field, with the keys still in reach: drag start, end and the loop (the ends land on
+  crossings, the loop end where it joins its start; alt: anywhere), zoom with the wheel, see the seam as it sounds, step
+  through the files in its folder. Tune it by hand with *recorded note*, *tune* and *fine* (right-click to type A3 or
+  0.512 s); *find its note* and *find a loop* set them again. *follows keys* down to 0 plays it the same on every key.
+  *loop*: round, back and forth, or while held (let go and it plays to its end), with a crossfade. The recording is kept
+  with the sound, packed (FLAC, 16 bit), in the session and in presets you save.
 - **The table library**: put your wavetable folders in `Documents\majonez\Tables` (or choose another folder) and the
   *tables…* button opens a browser: majonez's own tables, your favourites and majonez's picks, then categories by what
   the tables sound like (basic shapes, vintage synths, soft & evolving, voices & choirs, keys & mallets, plucked, bowed
@@ -23,6 +41,9 @@ its own fm, network coupling, fold and filter.
 - **Sound**: fm, network (fm / ring / drive between neighbours), an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
   [sst-filters](https://github.com/surge-synthesizer/sst-filters)), comb and formant, with noise, key tracking and
   cutoff steps (notes or the scale). An anchor oscillator, impact, seed lock (in the play section).
+- **The filter's own envelope** (in the filter section): how far the filter opens (or, below 0, closes) as a note
+  starts, in octaves, less when you play softly, with its attack, decay, sustain and release. With hits on, each hit
+  opens its own node's filter; the cutoff's lane says how much of it each node takes.
 - **Each node its own**: tune (in semitones, on the scale if you like), detune, doppler (pitch bends as a node moves to
   or from the Observer), level and pan, plus width for the swarm. Spread has two ranges, up and down: at 0 down, the
   nodes that would go down stay on the note, so the swarm only rises.
@@ -87,8 +108,8 @@ its own fm, network coupling, fold and filter.
 - **Effect presets**: every effect has its own presets, with a bar on its panel (previous, the list, next, save):
   173 factory presets from świeżo plus 7 for rain, and yours, saved to `Documents\majonez\Effect Presets` (świeżo's
   preset files load too). A star marks a preset you have changed.
-- **One calm screen**: the field is the big thing, the node lane under it; eight sections on the right (voices,
-  timbre, filter, envelope, field, motion, rhythm, play), one line each with its main value, one open at a time (click
+- **One calm screen**: the field is the big thing, the node lane under it; nine sections on the right (voices,
+  timbre, sample, filter, envelope, field, motion, rhythm, play), one line each with its main value, one open at a time (click
   it again to close it) with its picture and its values as bars; a bar that does nothing in the present setting is not
   shown. The sources live in a row under them, moving; the keys under that; one line at the
   bottom says what you are pointing at.
@@ -100,7 +121,7 @@ its own fm, network coupling, fold and filter.
   shows its card (its note and cents, how much the Observer hears it, its cutoff and its frame).
 - **The keyboard** shows all 88 keys, A0 to C8, and can be hidden in the settings (the window gets shorter).
 - **Settings that stay with you**, in every project: the keyboard shown or hidden, the window size, "colour by", the
-  folder you load tables from, and drawing: *steady* (the default, drawn by the processor, which survives Ableton being
+  folders you load tables and samples from, and drawing: *steady* (the default, drawn by the processor, which survives Ableton being
   minimised) or *graphics card*. They live in `%APPDATA%\majonez\majonez.settings`.
 - **Envelope with hits on**: attack fades the note in, sustain is how much the nodes sound between hits, and release
   ends the note; each hit rises and rings by the node attack and release.

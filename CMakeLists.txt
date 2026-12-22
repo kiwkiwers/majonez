@@ -105,7 +105,7 @@ endif()
 if(MAJONEZ_TESTS AND EXISTS "${CMAKE_SOURCE_DIR}/tests/Tests.cpp")
   juce_add_console_app(majonez_tests PRODUCT_NAME "majonez_tests")
   file(GLOB MAJONEZ_UI_ONLY CONFIGURE_DEPENDS src/ui/*.cpp)
-  target_sources(majonez_tests PRIVATE tests/Tests.cpp tests/Stress.cpp tests/Features.cpp tests/Tables.cpp tests/Envelope.cpp tests/Fixes.cpp tests/Batch3.cpp tests/Batch4.cpp src/PluginProcessor.cpp src/Presets.cpp src/LegatoPresets.cpp src/TableLibrary.cpp src/TableCatalogue.cpp src/PluginEditor.cpp src/UserSettings.cpp ${MAJONEZ_UI_ONLY})
+  target_sources(majonez_tests PRIVATE tests/Tests.cpp tests/Stress.cpp tests/Features.cpp tests/Tables.cpp tests/Envelope.cpp tests/Fixes.cpp tests/Batch3.cpp tests/Batch4.cpp tests/Samples.cpp src/PluginProcessor.cpp src/Presets.cpp src/LegatoPresets.cpp src/TableLibrary.cpp src/TableCatalogue.cpp src/PluginEditor.cpp src/UserSettings.cpp ${MAJONEZ_UI_ONLY})
   target_compile_definitions(majonez_tests PRIVATE JucePlugin_Name="majonez" JucePlugin_VersionString="${PROJECT_VERSION}"
     JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0 JucePlugin_IsMidiEffect=0
     JucePlugin_Build_Standalone=0 JUCE_STANDALONE_APPLICATION=1)

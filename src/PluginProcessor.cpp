@@ -30,28 +30,36 @@ juce::String MajonezProcessor::slotParamText (int slot, int k, float n) const
 juce::AudioProcessorValueTreeState::ParameterLayout MajonezProcessor::layout (MajonezProcessor& self)
 {
     juce::AudioProcessorValueTreeState::ParameterLayout l;
+    // the host's list has no sections: a name several controls share says which it is ("filter attack", "sample tune")
+    auto hostName = [] (int p) {
+        const auto& d = synthParam (p);
+        int same = 0;
+        for (const auto& o : synthParams()) same += o.name == d.name ? 1 : 0;
+        return same > 1 && d.group != d.name ? d.group + " " + d.name : d.name;
+    };
     for (int p = 0; p < P::NumSynth; ++p)
     {
         const auto& d = synthParam (p);
+        const auto name = hostName (p);
         const juce::ParameterID id { d.id, 1 };
         auto text = [p] (float v, int) { return synthParam (p).format (v); };
         switch (d.kind)
         {
             case PKind::Float:
-                l.add (std::make_unique<juce::AudioParameterFloat> (id, d.name, juce::NormalisableRange<float> (d.min, d.max), d.def,
+                l.add (std::make_unique<juce::AudioParameterFloat> (id, name, juce::NormalisableRange<float> (d.min, d.max), d.def,
                          juce::AudioParameterFloatAttributes().withStringFromValueFunction (text).withAutomatable (d.automatable)));
                 break;
             case PKind::Int:
-                l.add (std::make_unique<juce::AudioParameterInt> (id, d.name, (int) d.min, (int) d.max, (int) d.def,
+                l.add (std::make_unique<juce::AudioParameterInt> (id, name, (int) d.min, (int) d.max, (int) d.def,
                          juce::AudioParameterIntAttributes().withStringFromValueFunction ([p] (int v, int) { return synthParam (p).format ((float) v); })
                                                             .withAutomatable (d.automatable)));
                 break;
             case PKind::Choice:
-                l.add (std::make_unique<juce::AudioParameterChoice> (id, d.name, d.choices, (int) d.def,
+                l.add (std::make_unique<juce::AudioParameterChoice> (id, name, d.choices, (int) d.def,
                          juce::AudioParameterChoiceAttributes().withAutomatable (d.automatable)));
                 break;
             case PKind::Bool:
-                l.add (std::make_unique<juce::AudioParameterBool> (id, d.name, d.def > 0.5f, juce::AudioParameterBoolAttributes().withAutomatable (d.automatable)));
+                l.add (std::make_unique<juce::AudioParameterBool> (id, name, d.def > 0.5f, juce::AudioParameterBoolAttributes().withAutomatable (d.automatable)));
                 break;
         }
     }
@@ -99,7 +107,9 @@ MajonezProcessor::~MajonezProcessor()
     stopTimer();
     alive->store (false);
     libPool.removeAllJobs (true, 4000);
+    samplePool.removeAllJobs (true, 8000);
     engine.userTable.store (nullptr);
+    engine.sample.store (nullptr);
 }
 
 // ---------------------------------------------------------------- a wavetable of your own
@@ -132,7 +142,7 @@ juce::String MajonezProcessor::frameName (float pos01) const
     return juce::String (a + 1) + " / " + juce::String (n);
 }
 
-void MajonezProcessor::retire (std::shared_ptr<const WaveTable> t)
+void MajonezProcessor::retire (std::shared_ptr<const void> t)
 {
     if (t == nullptr) return;
     retiredTables.push_back ({ std::move (t), engine.blocksDone.load() });
@@ -141,12 +151,13 @@ void MajonezProcessor::retire (std::shared_ptr<const WaveTable> t)
 void MajonezProcessor::freeRetired (bool all)
 {
     const uint64_t now = engine.blocksDone.load();
-    const auto* live = engine.userTable.load();
+    const void* live = engine.userTable.load();
+    const void* rec = engine.sample.load();
     retiredTables.erase (std::remove_if (retiredTables.begin(), retiredTables.end(), [&] (const Retired& r) {
         // a table swapped out while block k+1 was running is read by no block after it: every atomic here is
         // seq_cst, so a block that begins after k+1 ended sees the new table. Two blocks ended since: let it go
         // (unless it is the live one again)
-        return r.t.get() != live && (all || now >= r.at + 2);
+        return r.t.get() != live && r.t.get() != rec && (all || now >= r.at + 2);
     }), retiredTables.end());
 }
 
@@ -207,19 +218,138 @@ bool MajonezProcessor::useLibraryTableNow (const LibEntry& e, juce::String& erro
     return useLibraryTable (e, std::shared_ptr<const WaveTable> (TableLibrary::build (e, error)));
 }
 
-bool MajonezProcessor::loadTable (const juce::File& file, juce::String& error)
+namespace
+{
+// a sound file as one channel; what the file says of itself in meta. false and why, if it can't be read
+bool readMono (const juce::File& file, double maxSeconds, juce::int64 maxSamples, std::vector<float>& mono, double& rate, juce::StringPairArray& meta, juce::String& error)
 {
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (file));
     if (r == nullptr) { error = "majonez can't read " + file.getFileName(); return false; }
-    const int n = (int) std::min<juce::int64> (r->lengthInSamples, 1 << 21);
-    if (n < 8) { error = file.getFileName() + " is empty"; return false; }
+    rate = r->sampleRate;
+    juce::int64 most = maxSamples;
+    if (maxSeconds > 0.0) most = std::min (most, (juce::int64) (rate * maxSeconds));
+    const int n = (int) std::min<juce::int64> (r->lengthInSamples, most);
+    if (n < 8 || r->numChannels < 1) { error = file.getFileName() + " is empty"; return false; }
     juce::AudioBuffer<float> buf ((int) r->numChannels, n);
     r->read (&buf, 0, n, 0, true, true);
-    std::vector<float> mono ((size_t) n, 0.f);
+    mono.assign ((size_t) n, 0.f);
     for (int c = 0; c < buf.getNumChannels(); ++c)
         for (int i = 0; i < n; ++i) mono[(size_t) i] += buf.getSample (c, i) / (float) buf.getNumChannels();
+    meta = r->metadataValues;
+    return true;
+}
+}
+
+// ---------------------------------------------------------------- a recording of your own
+std::shared_ptr<const Sample> MajonezProcessor::readSample (const juce::File& file, juce::String& error)
+{
+    std::vector<float> mono;
+    double rate = 48000.0;
+    juce::StringPairArray meta;
+    if (! readMono (file, Sample::kMaxSeconds, (juce::int64) 1 << 24, mono, rate, meta, error)) return nullptr;
+    // a loop the file brings (a sampler's own files do)
+    float la = -1.f, lb = -1.f;
+    if (meta.getValue ("NumSampleLoops", "0").getIntValue() > 0 && meta.containsKey ("Loop0Start"))
+    {
+        la = (float) (meta["Loop0Start"].getDoubleValue() / (double) mono.size());
+        lb = (float) ((meta["Loop0End"].getDoubleValue() + 1.0) / (double) mono.size());
+    }
+    juce::String why;
+    auto s = Sample::make (file.getFileNameWithoutExtension(), mono.data(), (int) mono.size(), rate, &why, la, lb);
+    if (s == nullptr) error = file.getFileName() + ": " + why;
+    return s;
+}
+
+void MajonezProcessor::setSample (std::shared_ptr<const Sample> s, const juce::String& path)
+{
+    if (s == sample) { if (s != nullptr && path.isNotEmpty()) samplePath = path; return; }
+    auto old = sample;
+    sample = s;
+    samplePath = s != nullptr ? path : juce::String();
+    engine.sample.store (s.get());        // (seq_cst: see freeRetired)
+    if (s != nullptr)
+    {
+        // kept for undo and A / B: a few, and not more than a few minutes of them
+        sampleCache.erase (std::remove (sampleCache.begin(), sampleCache.end(), s), sampleCache.end());
+        sampleCache.push_back (s);
+        auto minutes = [this] { double t = 0.0; for (const auto& c : sampleCache) t += c->seconds(); return t / 60.0; };
+        while (sampleCache.size() > 1 && (sampleCache.size() > 12 || minutes() > 3.0)) { retire (sampleCache.front()); sampleCache.erase (sampleCache.begin()); }
+    }
+    retire (old);
+}
+
+void MajonezProcessor::fitSample()
+{
+    if (sample == nullptr) return;
+    const int note = juce::jlimit (0, 127, juce::roundToInt (sample->rootMidi));
+    setValue (P::SmpRoot, (float) note);
+    setValue (P::SmpFine, juce::jlimit (-100.f, 100.f, ((float) note - sample->rootMidi) * 100.f));      // onto the note
+    setValue (P::SmpTune, 0.f);
+    setValue (P::SmpStart, sample->startAt);
+    setValue (P::SmpEnd, sample->endAt);
+    setValue (P::SmpLoopA, sample->loopA);
+    setValue (P::SmpLoopB, sample->loopB);
+    setValue (P::SmpLoop, sample->loops ? 1.f : 0.f);
+    if (value (P::SmpMix) < 0.005f && lanes[NT::SmpMix].isFlat()) setValue (P::SmpMix, 1.f);
+}
+
+bool MajonezProcessor::loadSample (const juce::File& file, juce::String& error)
+{
+    auto s = readSample (file, error);
+    if (s == nullptr) return false;
+    setSample (s, file.getFullPathName());
+    fitSample();
+    return true;
+}
+
+void MajonezProcessor::chooseSample (const juce::File& file, std::function<void (bool, const juce::String&)> onDone)
+{
+    // the newest choice wins
+    sampleWanted = file.getFullPathName();
+    samplePending = true;
+    samplePool.removeAllJobs (false, 0);
+    auto token = alive;
+    samplePool.addJob ([this, token, file, onDone] {
+        juce::String err;
+        auto s = readSample (file, err);
+        juce::MessageManager::callAsync ([this, token, file, s, err, onDone] {
+            if (! token->load()) return;
+            if (sampleWanted != file.getFullPathName()) return;
+            samplePending = false;
+            if (s != nullptr) { setSample (s, file.getFullPathName()); fitSample(); }
+            if (onDone) onDone (s != nullptr, err);
+        });
+    });
+}
+
+void MajonezProcessor::stepSample (int by, std::function<void (bool, const juce::String&)> onDone)
+{
+    const juce::File now (samplePending ? sampleWanted : samplePath);
+    if (! now.getParentDirectory().isDirectory()) { if (onDone) onDone (false, "its folder is not here any more"); return; }
+    juce::Array<juce::File> files;
+    for (const auto& f : now.getParentDirectory().findChildFiles (juce::File::findFiles, false)) if (isAudioFile (f)) files.add (f);
+    if (files.isEmpty()) { if (onDone) onDone (false, "no other sounds in its folder"); return; }
+    files.sort();
+    const int at = std::max (0, files.indexOf (now));
+    chooseSample (files[((at + by) % files.size() + files.size()) % files.size()], std::move (onDone));
+}
+
+juce::String MajonezProcessor::secondsText (int p) const
+{
+    if (sample == nullptr) return synthParam (p).format (value (p));
+    const double s = (double) value (p) * sample->seconds();
+    return juce::String (s, s < 10.0 ? 3 : 2) + " s";
+}
+
+bool MajonezProcessor::loadTable (const juce::File& file, juce::String& error)
+{
+    std::vector<float> mono;
+    double rate = 48000.0;
+    juce::StringPairArray meta;
+    if (! readMono (file, 0.0, 1 << 21, mono, rate, meta, error)) return false;
+    const int n = (int) mono.size();
     // a Serum table says how long its frames are, in a "clm " chunk: "<!>2048 ..."
     int frameLen = 0;
     if (file.hasFileExtension ("wav;wave"))
@@ -811,6 +941,16 @@ juce::ValueTree MajonezProcessor::captureSound (bool withData) const
         }
         t.appendChild (w, nullptr);
     }
+    if (sample != nullptr)
+    {
+        juce::ValueTree w ("sample");
+        w.setProperty ("name", sample->name, nullptr);
+        w.setProperty ("hash", juce::String::toHexString ((juce::int64) sample->hash), nullptr);
+        w.setProperty ("rate", sample->rate, nullptr);
+        if (samplePath.isNotEmpty()) w.setProperty ("path", samplePath, nullptr);
+        if (withData) w.setProperty ("data", sample->packed(), nullptr);
+        t.appendChild (w, nullptr);
+    }
     return t;
 }
 
@@ -903,6 +1043,25 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
                 setValue (P::Table, tableNow);
             }
         }
+    }
+    {
+        // the recording: the one in use, one seen lately, the one the sound brings, or the file it came from
+        const auto w = t.getChildWithName ("sample");
+        std::shared_ptr<const Sample> found;
+        if (w.isValid())
+        {
+            const auto hash = (uint64_t) w["hash"].toString().getHexValue64();
+            for (const auto& c : sampleCache) if (c->hash == hash) found = c;
+            if (found == nullptr)
+                if (const auto* mb = w["data"].getBinaryData()) found = Sample::fromPacked (w["name"].toString(), *mb, (double) w.getProperty ("rate", 48000.0));
+            if (found == nullptr)
+            {
+                juce::String err;
+                const auto path = w["path"].toString();
+                if (juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile()) found = readSample (juce::File (path), err);
+            }
+        }
+        setSample (found, w["path"].toString());
     }
     linksFromTree (t.getChildWithName ("links"));
     soundFromOld (p);

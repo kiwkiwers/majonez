@@ -701,6 +701,8 @@ void MajonezProcessor::initSound()
     engine.setRhythm (RhythmLanes());
     engine.setObsPath (ObsPath());
     setUserTable (nullptr);
+    setSample (nullptr);
+    sampleWanted.clear(); samplePending = false;            // (one still being read is for the sound before)
     for (auto& ln : lanes) ln = NodeLane();
     seqSteps = defaultSeq();
     linksChanged();

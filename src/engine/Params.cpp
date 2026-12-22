@@ -190,6 +190,42 @@ std::vector<ParamInfo> build()
     b.f ("anchor", "anchor", "fold", 0.f, 1.f, 0.f, Scope::Voice, pct,
          "anchor: a steady oscillator right on the note, under the swarm, that the field never moves");
 
+    const auto cents = [] (float v) { const int c = juce::roundToInt (v); return (c > 0 ? "+" : "") + juce::String (c) + " ct"; };
+    b.f ("smpMix", "blend", "sample", 0.f, 1.f, 0.f, Scope::Node, [] (float v) { return v < 0.005f ? juce::String ("synth only") : v > 0.995f ? juce::String ("sample only") : pctText (v); },
+         "blend: how much of each node is your recording and how much the wave. draw it across the nodes and some play one, some the other");
+    b.c ("smpMode", "played as", "sample", { "keys", "grains", "partials" }, 0,
+         "played as: keys plays the recording at each node's pitch; grains plays short slices, each node from its own spot; partials gives each node one of its overtones");
+    b.i ("smpRoot", "recorded note", "sample", 0, 127, 60, [] (float v) { return noteText (juce::roundToInt (v)); },
+         "recorded note: the note the recording is. found when you load it; set it by hand if it is another (one lower: it plays one higher)").automatable = false;
+    {
+        auto& t = b.i ("smpTune", "tune", "sample", -48, 48, 0, [] (float v) { const int n = juce::roundToInt (v); return (n > 0 ? "+" : "") + juce::String (n) + " st"; },
+                       "tune: moves the recording up or down in semitones, on its own (the wave stays)");
+        t.scope = Scope::Voice; t.bipolar = true;
+    }
+    b.f ("smpFine", "fine", "sample", -100.f, 100.f, 0.f, Scope::Voice, cents,
+         "fine: tunes the recording by hand, in cents. loading one sets it to what brings it onto the note").bipolar = true;
+    b.f ("smpTrack", "follows keys", "sample", 0.f, 1.f, 1.f, Scope::None, pct,
+         "follows keys: all the way up the recording plays the note you play; at 0 every key plays it as it was recorded (drums, noises)");
+    b.f ("smpStart", "start", "sample", 0.f, 1.f, 0.f, Scope::Voice, pct, "start: where the recording begins to play. drag its handle in the picture; move it with velocity or note random for a different start each time");
+    b.f ("smpEnd", "end", "sample", 0.f, 1.f, 1.f, Scope::None, pct, "end: where it stops");
+    b.c ("smpLoop", "loop", "sample", { "off", "loop", "back and forth", "while held" }, 0,
+         "loop: off plays it once; loop goes round between the loop points; back and forth turns at each; while held goes round until you let go, then plays on to the end");
+    b.f ("smpLoopA", "loop start", "sample", 0.f, 1.f, 0.f, Scope::None, pct, "loop start: where the loop begins. drag its handle in the picture");
+    b.f ("smpLoopB", "loop end", "sample", 0.f, 1.f, 1.f, Scope::None, pct, "loop end: where the loop goes back. dragged in the picture it lands where it matches the loop start (alt: anywhere)");
+    b.f ("smpFade", "crossfade", "sample", 0.f, 1.f, 0.2f, Scope::None, pct, "crossfade: how much of the loop fades into its own beginning, so you don't hear it go round (100%: half of it)");
+    b.f ("smpStagger", "stagger", "sample", 0.f, 1.f, 0.22f, Scope::Voice, [] (float v) { return timeText (smpStagger (v)); },
+         "stagger: how far apart the nodes start, like players in a section. 0: all at the same moment");
+    b.f ("smpSpot", "spot", "sample", 0.f, 1.f, 0.f, Scope::Node, pct, "spot: where in the recording (from start to end) it is read from");
+    b.f ("smpPlace", "by place", "sample", 0.f, 1.f, 1.f, Scope::Voice, pct,
+         "by place: how much a node's place in the field picks its spot: nodes on the left read the beginning, on the right the end, so the Observer picks which part you hear");
+    b.f ("smpSpeed", "speed", "sample", -2.f, 2.f, 1.f, Scope::Voice, [] (float v) { return std::abs (v) < 0.005f ? juce::String ("held still") : pctText (v); },
+         "speed: how fast it moves through the recording, whatever the pitch. 100% as recorded, 0 held still, below 0 backwards").bipolar = true;
+    b.f ("smpGrain", "grain", "sample", 0.f, 1.f, 0.53f, Scope::Voice, [] (float v) { return timeText (smpGrain (v)); }, "grain: how long each slice is");
+    b.f ("smpDensity", "density", "sample", 0.f, 1.f, 0.75f, Scope::Voice, [] (float v) { return juce::String (smpDensity (v), 1) + juce::String (juce::CharPointer_UTF8 ("\xc3\x97")); },
+         "density: how many slices sound at once in each node. below 1 there are gaps between them");
+    b.f ("smpJitter", "stray", "sample", 0.f, 1.f, 0.1f, Scope::Voice, [] (float v) { return juce::String (juce::CharPointer_UTF8 ("\xc2\xb1")) + timeText (smpJitter (v)); },
+         "stray: how far from its spot each slice may be taken");
+
     b.c ("fmode", "filter mode", "filter", { "lp", "bp", "hp", "notch", "comb", "formant" }, 0,
          "filter mode: low pass, band pass, high pass, notch, comb (a ringing echo tuned by the cutoff) or formant (a voice: the cutoff picks the vowel)");
     b.c ("fmodel", "character", "filter", { "svf", "ladder", "ob-xd", "diode" }, 0,
@@ -203,6 +239,14 @@ std::vector<ParamInfo> build()
          "noise: breath mixed into every node before the filter. through band pass or formant it whispers; through comb it rings");
     b.c ("fquant", "cutoff steps", "filter", { "free", "notes", "scale" }, 0,
          "cutoff steps: the cutoff lands only on notes (or the scale\xe2\x80\x99s notes), so resonance, comb and formant stay in tune");
+    b.f ("fenvAmt", "envelope", "filter", -1.f, 1.f, 0.f, Scope::Voice,
+         [] (float v) { return std::abs (v) < 0.005f ? juce::String ("off") : (v > 0.f ? "+" : "") + juce::String (v * kFEnvOct, 1) + " oct"; },
+         "filter envelope: how far each note opens the filter (right) or closes it (left) as it starts, in octaves of the cutoff").bipolar = true;
+    b.f ("fenvVel", "velocity", "filter", 0.f, 1.f, 0.6f, Scope::None, pct, "velocity: how much less the filter envelope opens when you play softly. harder is brighter");
+    b.f ("fenvA", "attack", "filter", 0.f, 1.f, 0.05f, Scope::Voice, [] (float v) { return timeText (tAtt (v)); }, "filter attack: how quickly the filter opens");
+    b.f ("fenvD", "decay", "filter", 0.f, 1.f, 0.55f, Scope::Voice, [] (float v) { return timeText (tDec (v)); }, "filter decay: how quickly it falls to its sustain. short: a pluck");
+    b.f ("fenvS", "sustain", "filter", 0.f, 1.f, 0.15f, Scope::Voice, pct, "filter sustain: how open it stays while you hold the key");
+    b.f ("fenvR", "release", "filter", 0.f, 1.f, 0.5f, Scope::Voice, [] (float v) { return timeText (tRel (v)); }, "filter release: how it closes after you let go");
 
     b.f ("att", "attack", "amp", 0.f, 1.f, 0.22f, Scope::Voice, [] (float v) { return timeText (tAtt (v)); }, "attack: how quickly a note fades in");
     b.f ("dec", "decay", "amp", 0.f, 1.f, 0.42f, Scope::Voice, [] (float v) { return timeText (tDec (v)); }, "decay: how quickly it falls to the sustain level");

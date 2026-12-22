@@ -936,7 +936,7 @@ void FilterView::paint (juce::Graphics& g)
     const auto& Pl = pal();
     auto& pr = host.proc();
     const auto& v = host.view();
-    const float w = (float) getWidth(), h = (float) getHeight();
+    const float full = (float) getWidth(), h = (float) getHeight(), w = std::floor (full * 0.63f);       // (the curve on the left, the envelope on the right)
     if (! bare) surface (g, getLocalBounds().toFloat());
     const float res = liveNorm (P::Res);
     const float q = 0.55f + res * 9.f;
@@ -997,6 +997,39 @@ void FilterView::paint (juce::Graphics& g)
     }
     curve (liveNorm (P::Cutoff), accent, 1.6f, ! bare);
     juce::ignoreUnused (Pl);
+    // the filter's own envelope: up from the cutoff (or down, below 0) as far as the amount, each note a dot on it
+    {
+        const float amt = synthParam (P::FEnvAmt).fromNorm (liveNorm (P::FEnvAmt));
+        const bool on = std::abs (amt) > 0.004f;
+        const float x0 = w + 14.f, x1 = full - 5.f, y0 = amt < 0.f ? 7.f : h - 7.f, top = amt < 0.f ? h - 7.f : 7.f, tall = on ? 0.35f + 0.65f * std::min (1.f, std::abs (amt) * 1.6f) : 0.35f;
+        auto Y = [&] (float u) { return y0 + (top - y0) * u * tall; };
+        const float A = tAtt (liveNorm (P::FEnvA)), D = tDec (liveNorm (P::FEnvD)), S = liveNorm (P::FEnvS), R = tRel (liveNorm (P::FEnvR));
+        auto sc = [] (float x) { return std::log (1.f + x * 8.f) / std::log (1.f + 40.f * 8.f); };
+        const float W = x1 - x0, wa = 3.f + sc (A) * W * 0.6f, wd = 4.f + sc (D) * W * 0.6f, ws = W * 0.16f, wr = 4.f + sc (R) * W * 0.6f, k = W / (wa + wd + ws + wr);
+        juce::Path p;
+        p.startNewSubPath (x0, Y (0.f)); p.lineTo (x0 + wa * k, Y (1.f));
+        for (int i = 1; i <= 8; ++i) { const float u = (float) i / 8.f; p.lineTo (x0 + (wa + wd * u) * k, Y (S + (1.f - S) * std::exp (-u * 4.6f))); }
+        p.lineTo (x0 + (wa + wd + ws) * k, Y (S)); p.lineTo (x1, Y (0.f));
+        g.setColour (withA (C::sub, 0.18f)); g.fillRect (x0, Y (0.f) - 0.5f, W, 1.f);
+        if (on) { juce::Path f (p); f.closeSubPath(); g.setColour (withA (accent, 0.08f)); g.fillPath (f); }
+        g.setColour (withA (accent, on ? 1.f : 0.3f)); g.strokePath (p, juce::PathStrokeType (on ? 1.6f : 1.1f));
+        g.setFont (sans (10.f, 400));
+        if (! on) { g.setColour (C::quiet); g.drawText ("envelope off", juce::Rectangle<float> (x0, 2.f, W, 12.f), juce::Justification::centredRight, false); }
+        else if (pr.value (P::Trig) > 0.5f) { g.setColour (C::quiet); g.drawText ("each hit", juce::Rectangle<float> (x0, amt < 0.f ? h - 13.f : 2.f, W, 12.f), juce::Justification::centredRight, false); }
+        if (on && pr.value (P::Trig) < 0.5f)
+            for (const auto& vv : v.voices)
+            {
+                if (vv.note < 0) continue;
+                float x;
+                if (vv.released) x = x0 + (wa + wd + ws + wr * std::min (1.f, vv.relAge / R)) * k;
+                else if (vv.age < A) x = x0 + wa * k * vv.age / A;
+                else if (vv.age < A + D) x = x0 + (wa + wd * (vv.age - A) / D) * k;
+                else x = x0 + (wa + wd + ws * std::min (1.f, (vv.age - A - D) / 3.f)) * k;
+                const auto dc = host.keyColour (vv.note);
+                g.setColour (withA (dc, 0.18f)); g.fillEllipse (x - 6.f, Y (vv.fenv) - 6.f, 12.f, 12.f);
+                g.setColour (dc); g.fillEllipse (x - 3.f, Y (vv.fenv) - 3.f, 6.f, 6.f);
+            }
+    }
 }
 
 // ---------------------------------------------------------------- amp

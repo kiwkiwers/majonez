@@ -22,6 +22,8 @@ public:
     void setColourBy (int m);
     juce::String tableFolder() const;
     void setTableFolder (const juce::String& f);
+    juce::String sampleFolder() const;                  // where you last loaded a recording from
+    void setSampleFolder (const juce::String& f);
     juce::String libraryFolder() const;                 // where the table library is (empty: Documents/majonez/Tables)
     void setLibraryFolder (const juce::String& f);
     juce::StringArray tableFavourites() const;

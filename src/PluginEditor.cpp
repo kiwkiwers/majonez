@@ -126,6 +126,26 @@ public:
             g.setColour (withA (f.c, fade)); g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             g.fillEllipse (m.x - 3.f, m.y - 3.f, 6.f, 6.f);
         }
+        if (ed.dropping)
+        {
+            // a file on its way in: what it would become, on either side of the window
+            const float W = 1200.f, H = (float) ed.baseHeight();
+            g.setColour (withA (C::win, 0.82f)); g.fillRect (0.f, 0.f, W, H);
+            const bool only = ed.sampleEd != nullptr;                // (the recording's editor is open: that is what you want)
+            for (int k = 0; k < (only ? 1 : 2); ++k)
+            {
+                const auto r = only ? juce::Rectangle<float> (24.f, 24.f, W - 48.f, H - 48.f) : juce::Rectangle<float> (24.f + (float) k * (W - 36.f) * 0.5f, 24.f, (W - 60.f) * 0.5f, H - 48.f);
+                const auto c = sectionHue (k == 0 ? SSample : STimbre);
+                const bool on = ed.dropSide == k;
+                g.setColour (withA (c, on ? 0.16f : 0.04f)); g.fillRoundedRectangle (r, 18.f);
+                g.setColour (withA (c, on ? 1.f : 0.35f)); g.drawRoundedRectangle (r.reduced (1.f), 18.f, on ? 2.f : 1.f);
+                g.setFont (sans (24.f, 500)); g.setColour (on ? C::cream : C::sub);
+                g.drawText (k == 0 ? "a sample" : "a wavetable", r.withTrimmedBottom (26.f), juce::Justification::centred, false);
+                g.setFont (sans (13.f, 400)); g.setColour (on ? C::body : C::quiet);
+                g.drawText (k == 0 ? "the recording itself: in keys, in grains, or its overtones" : "its cycles become the wave every node reads", r.withTrimmedTop (34.f), juce::Justification::centred, false);
+            }
+            return;
+        }
         if (! ed.isDragAndDropActive()) return;
         const auto desc = ed.getCurrentDragDescription().toString();
         if (! desc.startsWith ("src:")) return;
@@ -231,6 +251,8 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     sections->setBounds (774, 64, 402, 500);
     sections->onTouch = [this] (int prm) { const int t = nodeTargetOf (prm); if (t >= 0) { lane->setTarget (t); bigLane->setTarget (t); } };
     sections->onLoadTable = [this] { openTableBrowser(); };
+    sections->onLoadSample = [this] { loadSampleFile(); };
+    sections->onEditSample = [this] { openSampleEditor(); };
     sections->onLanes = [this] { setRhythmEditor (! rhythmOpen); };
     sections->onLegato = [this] { openLegato(); };
     // the sources (on both pages: effects can be moved by them too), and the editor that opens over the field
@@ -354,6 +376,7 @@ void MajonezEditor::openTableBrowser()
 {
     if (tableBrowser != nullptr) { closeTableBrowser(); return; }
     closePopovers();
+    closeSampleEditor();
     setBigLane (false);
     if (fxPage) setPage (false);
     tableBrowser = std::make_unique<TableBrowser> (*this);
@@ -373,6 +396,67 @@ void MajonezEditor::closeTableBrowser()
     tableBrowser.reset();
     showHelp ({});
     grabKeyboardFocus();
+}
+
+// ---------------------------------------------------------------- the recording
+void MajonezEditor::openSampleEditor()
+{
+    if (sampleEd != nullptr) { closeSampleEditor(); return; }
+    closePopovers();
+    closeTableBrowser();
+    if (fxPage) setPage (false);
+    auto later = [this] (void (MajonezEditor::*f)()) {
+        return [safe = juce::Component::SafePointer<MajonezEditor> (this), f] { juce::MessageManager::callAsync ([safe, f] { if (safe != nullptr) (safe.getComponent()->*f)(); }); };
+    };
+    sampleEd = std::make_unique<SampleEditor> (*this);
+    sampleEd->onClose = later (&MajonezEditor::closeSampleEditor);
+    sampleEd->onLoad = later (&MajonezEditor::loadSampleFile);
+    sampleEd->onStep = [this] (int by) {
+        processor.stepSample (by, [safe = juce::Component::SafePointer<MajonezEditor> (this)] (bool ok, const juce::String& err) { if (safe != nullptr) safe->sampleSaid (ok, err); });
+    };
+    sampleEd->onTouch = [this] (int prm) { const int t = nodeTargetOf (prm); if (t >= 0) { lane->setTarget (t); bigLane->setTarget (t); } };
+    content.addAndMakeVisible (*sampleEd);
+    sampleEd->setBounds (24, 64, 722, 420);              // (the lane stays in reach under it, and the keys)
+    sampleEd->toFront (false);
+    overlay->toFront (false);
+    sampleEd->tick();
+    showHelpIn ("the recording: play it while you set it. drag its handles; the wheel zooms", sectionHue (SSample));
+}
+
+void MajonezEditor::closeSampleEditor()
+{
+    if (sampleEd == nullptr) return;
+    sampleEd.reset();
+    showHelp ({});
+}
+
+void MajonezEditor::loadSampleFile()
+{
+    const juce::File last (processor.samplePath);
+    const auto start = last.existsAsFile() ? last : (settings->sampleFolder().isNotEmpty() ? juce::File (settings->sampleFolder()) : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
+    chooser = std::make_unique<juce::FileChooser> ("a recording: a note, a drum, a voice, anything", start, "*.wav;*.wave;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    juce::Component::SafePointer<MajonezEditor> safe (this);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc) {
+        if (safe == nullptr) return;
+        const auto f = fc.getResult();
+        if (f.existsAsFile()) safe->sampleChosen (f);
+    });
+}
+
+void MajonezEditor::sampleChosen (const juce::File& f)
+{
+    settings->setSampleFolder (f.getParentDirectory().getFullPathName());
+    sections->open (SSample);
+    processor.chooseSample (f, [safe = juce::Component::SafePointer<MajonezEditor> (this)] (bool ok, const juce::String& err) { if (safe != nullptr) safe->sampleSaid (ok, err); });
+}
+
+void MajonezEditor::sampleSaid (bool ok, const juce::String& error)
+{
+    if (! ok) { showHelpIn (error, C::hot); return; }
+    const auto s = processor.sample;
+    if (s == nullptr) return;
+    showHelpIn (s->name + ": " + (s->pitched ? "heard as " + noteText (juce::roundToInt (s->rootMidi)) + ", tuned to your keys" : juce::String ("no clear note, so C4 plays it as it was recorded"))
+                + (s->loops ? ". it loops" : juce::String()) + ". it is kept with the sound", sectionHue (SSample));
 }
 
 void MajonezEditor::setRhythmEditor (bool open)
@@ -464,7 +548,7 @@ void MajonezEditor::openPopoverForTests (int which)
 
 void MajonezEditor::setPage (bool effects)
 {
-    if (effects) { setBigLane (false); setRhythmEditor (false); closeTableBrowser(); }
+    if (effects) { setBigLane (false); setRhythmEditor (false); closeTableBrowser(); closeSampleEditor(); }
     fxPage = effects;
     if (! fxPage) fxPanel->stopListening();             // (the open effect's picture stops listening)
     soundPage.setVisible (! fxPage);
@@ -523,18 +607,32 @@ bool MajonezEditor::isInterestedInFileDrag (const juce::StringArray& files)
     return false;
 }
 
-void MajonezEditor::fileDragEnter (const juce::StringArray&, int, int)
+int MajonezEditor::dropSideAt (int x) const { return sampleEd != nullptr || x < getWidth() / 2 ? 0 : 1; }
+void MajonezEditor::setDropping (bool on)
 {
-    dropping = true;
-    showHelpIn ("drop it: the sound becomes your wavetable (a Serum table, one cycle, or the cycles found in any sound)", sectionHue (STimbre));
-    content.repaint();
+    dropping = on;
+    overlay->toFront (false);
+    overlay->repaint();
 }
 
-void MajonezEditor::filesDropped (const juce::StringArray& files, int, int)
+void MajonezEditor::fileDragEnter (const juce::StringArray&, int x, int)
 {
-    dropping = false;
-    content.repaint();
-    for (const auto& f : files) if (MajonezProcessor::isAudioFile (juce::File (f))) { tableLoaded (juce::File (f)); return; }
+    dropSide = dropSideAt (x);
+    setDropping (true);
+}
+
+void MajonezEditor::fileDragMove (const juce::StringArray&, int x, int)
+{
+    const int s = dropSideAt (x);
+    if (s != dropSide) { dropSide = s; overlay->repaint(); }
+}
+
+void MajonezEditor::filesDropped (const juce::StringArray& files, int x, int)
+{
+    setDropping (false);
+    const int side = dropSideAt (x);
+    for (const auto& f : files)
+        if (MajonezProcessor::isAudioFile (juce::File (f))) { if (side == 0) sampleChosen (juce::File (f)); else tableLoaded (juce::File (f)); return; }
 }
 
 // ---------------------------------------------------------------- painting the frame
@@ -548,12 +646,6 @@ void MajonezEditor::paintContent (juce::Graphics& g)
     g.setColour (C::gold); g.fillEllipse (24.f, 22.f, 12.f, 12.f);
     g.setFont (sans (18.f, 500)); g.setColour (C::cream);
     g.drawSingleLineText ("majonez", 45, 35);
-    // a file on its way in
-    if (dropping)
-    {
-        g.setColour (withA (sectionHue (STimbre), 0.8f));
-        g.drawRoundedRectangle (4.f, 4.f, 1192.f, (float) baseHeight() - 8.f, 14.f, 2.f);
-    }
     // the line that says what you are pointing at
     const float hy = (float) helpTop();
     g.setColour (C::line); g.fillRect (24.f, hy, 1152.f, 1.f);
@@ -655,7 +747,7 @@ juce::Rectangle<int> MajonezEditor::anchorFor (juce::Component& c) { return cont
 bool MajonezEditor::keyPressed (const juce::KeyPress& k)
 {
     const auto mods = k.getModifiers();
-    if (k.getKeyCode() == juce::KeyPress::escapeKey) { closePopovers(); selectSource (-1); setBigLane (false); setRhythmEditor (false); closeTableBrowser(); return true; }
+    if (k.getKeyCode() == juce::KeyPress::escapeKey) { closePopovers(); selectSource (-1); setBigLane (false); setRhythmEditor (false); closeTableBrowser(); closeSampleEditor(); return true; }
     if (mods.isCommandDown() && (k.getKeyCode() == 'Z' || k.getKeyCode() == 'z'))
     {
         if (mods.isShiftDown()) processor.redo(); else processor.undo();
@@ -691,6 +783,7 @@ void MajonezEditor::timerCallback()
         lane->tick();
         if (bigLaneOpen) bigLane->tick();
         sections->tick();
+        if (sampleEd != nullptr) sampleEd->tick();
     }
     else
     {

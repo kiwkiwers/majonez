@@ -21,6 +21,7 @@ struct SynthIn
     bool playing = false;
     long long clock = 0;                  // the engine's sample clock at the block start
     const WaveTable* userTable = nullptr; // a table of your own (lives at least to the end of this block)
+    const Sample* sample = nullptr;       // a recording of your own (likewise)
     uint32_t intervals = kHarmonicIntervals;   // snap = intervals: which
     uint16_t customScale = kMajorMask;          // scale = custom: which notes
     const RhythmLanes* rhythm = nullptr;        // the rhythm lanes
@@ -116,6 +117,8 @@ private:
     float huntSince = 0.f;
     juce::Random obsDice { 11 };
     void moveObserver (float dt) noexcept;
+    void placeSample() noexcept;
+    struct { uint64_t hash = 0; double a = -1.0, b = -1.0, fade = -1.0; float like = 1.f; } joinSeen;   // the loop's crossfade, measured when it changes
     Voice* leader (const Voice* not_) noexcept;
 public:
     std::array<std::atomic<int>, 4> uiLaneStep {};          // (the editor's playheads)
