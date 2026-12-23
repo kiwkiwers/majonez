@@ -11,7 +11,7 @@ float c01 (double x) { return (float) juce::jlimit (0.0, 1.0, x); }
 
 // ---------------------------------------------------------------- the wavetable's frames
 FramesView::FramesView (UiHost& h)
-    : Canvas (h, "the wavetable: its frames from first (front) to last (back). the bright one is the position you set; each dot under it is a node, where it reads")
+    : Canvas (h, "the wavetable: its frames from first (front) to last (back). the bright one is the position you set, as soft and fm shape it; each dot under it is a node, where it reads")
 {
     load = std::make_unique<Pill> (h, juce::String (juce::CharPointer_UTF8 ("tables\xe2\x80\xa6")), [this] { if (onLoad) onLoad(); });
     load->setHelp ("the tables: majonez's own and your library (Documents/majonez/Tables), by what they sound like, with a picture of each. or drop a file on the right of the window");
@@ -163,7 +163,33 @@ void FramesView::paint (juce::Graphics& g)
         }
         if (differs) for (size_t k = 0; k < marks.size(); k += 3) frameAt (marks[k].first, marks[k].first * depthOf, withA (marks[k].second, 0.45f), 1.f);
     }
-    frameAt (pos, pos * depthOf, accent, 1.7f);
+    // the position you set: the wave as it is, and over it what soft and the fm make of it now (the newest note's, as its fm
+    // fades), one cycle on a note in the middle
+    const float soft = liveNorm (P::FmSoft);
+    const float k = liveNorm (P::Fm) * (v.newest >= 0 ? v.voices[(size_t) v.newest].fmFade : 1.f);
+    const bool made = soft > 0.004f || k > 0.004f;
+    frameAt (pos, pos * depthOf, made ? withA (accent, 0.38f) : accent, made ? 1.f : 1.7f);
+    if (made)
+    {
+        float r = synthParam (P::Ratio).fromNorm (liveNorm (P::Ratio));
+        if (pr.value (P::RatioSteps) > 0.5f) r = stepRatio (r);
+        const bool first = pr.value (P::FmFirst) > 0.5f;
+        const float deep = first ? 0.f : fmDepth (k, r, 200.f);
+        constexpr int M = 240;
+        float wv[M + 1];
+        tb.shaped (pos, soft, deep * (1.f - kFmBite), first ? k * k * 1.2f : deep * kFmBite / kTwoPi, r, first ? 0.f : 0.125f, wv, M);
+        wv[M] = r == std::floor (r) ? wv[0] : wv[M - 1];
+        float top = 1.f;
+        for (float y : wv) top = std::max (top, std::abs (y));
+        const float ox = x0 + pos * depthOf * dx, oy = base - amp - pos * depthOf * dy;
+        juce::Path p;
+        for (int i = 0; i <= M; ++i)
+        {
+            const float x = ox + (float) i / (float) M * fw, y = oy - wv[i] / top * amp;
+            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+        }
+        g.setColour (accent); g.strokePath (p, juce::PathStrokeType (1.7f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
     // the frame axis under the stack, a dot per node on it
     const float ax0 = x0 + fw * 0.5f, ay0 = base + 5.f;
     g.setColour (withA (C::sub, 0.2f));
@@ -340,7 +366,7 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
     struct Def { int id; std::vector<int> params; Canvas* viz; const char* glyph; };
     const Def defs[] = {
         { SVoices, { P::Nodes, P::Snap, P::Spread, P::SpreadDn, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
-        { STimbre, { P::Table, P::Position, P::Fm, P::Ratio, P::Net, P::NetMode, P::Fold, P::Anchor }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
+        { STimbre, { P::Table, P::Position, P::Fm, P::Ratio, P::FmSoft, P::FmFade, P::Net, P::NetMode, P::Fold, P::Anchor }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
         { SSample, { P::SmpMix, P::SmpMode, P::SmpRoot, P::SmpTune, P::SmpFine, P::SmpTrack, P::SmpLoop, P::SmpSpot, P::SmpPlace, P::SmpSpeed, P::SmpGrain, P::SmpDensity, P::SmpJitter,
                      P::SmpStart, P::SmpEnd, P::SmpLoopA, P::SmpLoopB, P::SmpFade, P::SmpStagger }, sample.get(), "M4 8V8.1M9 5V11M14 2V14M19 6V10M24 3V13M29 6.5V9.5M34 5V11M39 7V9M44 6V10M49 7.5V8.5M53 8V8.1" },
         { SFilter, { P::FMode, P::FModel, P::Cutoff, P::Res, P::KeyTrack, P::Noise, P::FQuant, P::FEnvAmt, P::FEnvVel, P::FEnvA, P::FEnvD, P::FEnvS, P::FEnvR }, filter.get(), "M2 6H30Q38 6 42 3Q46 12 54 14" },
@@ -511,6 +537,20 @@ void Sections::tick()
             shownSig = sig;
             for (auto& sc : secs) sc->contentH = heightOf (*sc);
             moved = true;
+        }
+    }
+    // the first fm: said on its bar
+    {
+        const bool first = host.proc().value (P::FmFirst) > 0.5f;
+        if (first != fmFirst)
+        {
+            fmFirst = first;
+            for (auto& b : secs[(size_t) STimbre]->bars)
+                if (b->getParam() == P::Fm)
+                {
+                    b->setLabel (first ? juce::String ("fm (first)") : synthParam (P::Fm).name);
+                    b->setHelp (first ? juce::String ("fm amount: this sound has the first fm, as it was made with. right-click for the new one: smoother, and even along the knob") : synthParam (P::Fm).help);
+                }
         }
     }
     // the envelope with the trigger on: what each control does then

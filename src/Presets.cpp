@@ -727,6 +727,14 @@ void MajonezProcessor::loadPreset (int index)
         Builder b { *this };
         kFactory[pi.factoryIndex].build (b);
         soundFromOld (b.legacy);
+        // (a factory sound with only a touch of fm, and nothing moving it, takes the new fm at the same depth: it sounds the
+        // same, and its fm knob is the good one. The ones made of fm keep the first)
+        if (value (P::FmFirst) > 0.5f && value (P::Fm) <= 0.2f)
+        {
+            bool moved = ! lanes[NT::Fm].isFlat();
+            for (const auto& l : links) moved = moved || l.target == P::Fm;
+            if (! moved) setFmFirst (false);
+        }
     }
     else
     {

@@ -105,7 +105,7 @@ private:
     std::unique_ptr<TriggerView> trigger;
     std::unique_ptr<PlayView> play;
     int openK = 1, closingK = -1, hoverK = -1;
-    bool envTrig = false;
+    bool envTrig = false, fmFirst = false;
     double openAt = -9.0, closeAt = -9.0;
     std::array<float, kNum> shownH {};
     juce::String shownSig;                       // which bars are shown (they come and go with the setting)

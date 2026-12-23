@@ -174,7 +174,7 @@ inline float semis (float v) { return std::round (v * 48.f) / 48.f; }
 juce::String targetLabel (int t)
 {
     const auto& d = synthParam (kNodeTarget[t]);
-    return kNodeTarget[t] == P::SmpMix || kNodeTarget[t] == P::SmpSpot ? "sample " + d.name : d.name;
+    return kNodeTarget[t] == P::SmpMix || kNodeTarget[t] == P::SmpSpot ? "sample " + d.name : kNodeTarget[t] == P::FmSoft ? juce::String ("fm soft") : d.name;
 }
 }
 
@@ -185,7 +185,7 @@ LaneEditor::LaneEditor (UiHost& h, bool w) : host (h), wide (w)
             auto& pr = host.proc();
             m.addSectionHeader ("which control the lane draws");
             // in the order of the panels: motion, timbre, pitch, mix, filter
-            const int order[] = { NT::Tune, NT::Detune, NT::Doppler, NT::Spread, NT::SpreadDn, NT::Fine, NT::Level, NT::Pan, NT::Pos, NT::Fm, NT::Ratio,
+            const int order[] = { NT::Tune, NT::Detune, NT::Doppler, NT::Spread, NT::SpreadDn, NT::Fine, NT::Level, NT::Pan, NT::Pos, NT::Fm, NT::Ratio, NT::FmSoft,
                                   NT::Net, NT::Fold, NT::SmpMix, NT::SmpSpot, NT::Cut, NT::Res, NT::Noise, NT::Speed, NT::Chaos };
             for (int t : order)
             {

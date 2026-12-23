@@ -27,10 +27,18 @@ public:
     int frames() const noexcept { return nFrames; }
     // frame f at level m: sizeOf (m) + 1 samples (the last repeats the first, for interpolation)
     const float* frame (int f, int m) const noexcept { return data.data() + (size_t) f * perFrame + offsets[(size_t) m]; }
+    // the same frame with every harmonic a quarter turn back: with it any amount of turn can be had, the same for all
+    // harmonics (w cos a - turned sin a)
+    const float* turned (int f, int m) const noexcept { return quarter.data() + (size_t) f * perFrame + offsets[(size_t) m]; }
+    // how strong frame f is at level m (rms), and the highest level that still has its lowest harmonic (soft stops there)
+    float rmsOf (int f, int m) const noexcept { return rms[(size_t) (f * kMips + m)]; }
+    int purest (int f) const noexcept { return (int) pure[(size_t) f]; }
     // the highest harmonic of a frame that still counts (within 60 dB of its strongest)
     int topOf (int f) const noexcept { return (int) tops[(size_t) f]; }
     // a small picture of the table at pos (0..1 across the frames): n points of the shape
     void preview (float pos01, float* out, int n) const noexcept;
+    // ... as it sounds: softened, then bent (turn: radians, every harmonic alike; bend: cycles, the first way) by a sine at ratio
+    void shaped (float pos01, float soft, float turn, float bend, float ratio, float offset, float* out, int n) const noexcept;
     // the full-band frames, kSize each (for saving a table of your own)
     std::vector<float> fullFrames() const;
     juce::String name;
@@ -58,7 +66,8 @@ private:
     int nFrames = 0;
     size_t perFrame = 0;
     std::array<size_t, kMips> offsets {};
-    std::vector<float> data;
+    std::vector<float> data, quarter, rms;
+    std::vector<uint8_t> pure;
     std::vector<uint16_t> tops;
 };
 

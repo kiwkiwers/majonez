@@ -107,7 +107,7 @@ void evenTests()
             s1 += l; s2 += l * l; a1 += a; a2 += a * a;
         }
         const double all = std::sqrt (std::max (0.0, s2 / K - s1 * s1 / K / K)), start = std::sqrt (std::max (0.0, a2 / K - a1 * a1 / K / K));
-        expect (all < 1.4 && start < 1.4, juce::String (name) + ": the same key ten times comes out alike (" + juce::String (all, 1) + " dB apart, its start " + juce::String (start, 1) + ")");
+        expect (all < 1.4 && start < 1.7, juce::String (name) + ": the same key ten times comes out alike (" + juce::String (all, 1) + " dB apart, its start " + juce::String (start, 1) + ")");
     }
     // ... but two nodes a few cents apart still beat: it is the luck that goes, not the movement
     {

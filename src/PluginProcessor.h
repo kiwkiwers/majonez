@@ -117,6 +117,10 @@ public:
     void selectAB (int which);                               // 0 A, 1 B
     int abNow = 0;
 
+    // the first fm (sounds from before) or the new one; the knob moves to where it bends as deep
+    void setFmFirst (bool first);
+    bool usesFm() const;                                     // the knob is up, or a link or the node lane moves it
+
     // ---- MIDI learn
     std::array<std::atomic<int>, 128> ccMap;                 // cc -> parameter (-1 none)
     std::atomic<int> learning { -1 };                        // the parameter waiting for a controller

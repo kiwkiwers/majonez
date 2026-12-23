@@ -46,7 +46,8 @@ namespace P { enum : int {
     // the sound of each node
     Table, Position, Snap, Spread, SpreadDn, Octave, Fine, Root, ScaleType,
     Tune, Detune, Doppler, Level, Pan, Width,
-    Fm, Ratio, Net, NetMode, Fold, Anchor,
+    Fm, Ratio, FmSoft, FmFade, FmFirst,                      // soft: the wave made smoother before it is bent; fade: the fm's own time; the first fm
+    Net, NetMode, Fold, Anchor,
     // a recording of your own, beside the wave or in its place
     SmpMix, SmpMode, SmpRoot, SmpTune, SmpFine, SmpTrack, SmpStart, SmpEnd, SmpLoop, SmpLoopA, SmpLoopB, SmpFade,
     SmpStagger, SmpSpot, SmpPlace, SmpSpeed, SmpGrain, SmpDensity, SmpJitter,
@@ -87,11 +88,11 @@ constexpr int lfoParam (int lfo, int k) noexcept { return P::L1Rate + lfo * 5 + 
 enum class Scope : uint8_t { None, Node, Voice, Global };
 
 // the controls every node has its own value of (in this order: the node lanes, Voice's per-node values)
-constexpr int kNodeTargets = 20;
+constexpr int kNodeTargets = 21;
 constexpr int kNodeTarget[kNodeTargets] = { P::Speed, P::Chaos, P::Position, P::Spread, P::Fine, P::Fm, P::Ratio, P::Net, P::Fold,
                                             P::Cutoff, P::Res, P::Tune, P::Detune, P::Doppler, P::Level, P::Pan, P::Noise, P::SpreadDn,
-                                            P::SmpMix, P::SmpSpot };
-namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn, SmpMix, SmpSpot }; }
+                                            P::SmpMix, P::SmpSpot, P::FmSoft };
+namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn, SmpMix, SmpSpot, FmSoft }; }
 // the one grid: the division a control takes when in time (-1: none) and its keep-free switch (-1: none)
 inline int gridParamOf (int p) noexcept
 {
@@ -185,6 +186,27 @@ inline float obsPeriod (float v) noexcept { return 24.f * std::pow (1.f / 48.f, 
 constexpr float kPlaceReach = 1.f;    // sends by place: how far (field units) a marker hears
 inline float lfoHz (float v) noexcept { return 0.02f * std::pow (1000.f, v); }
 inline float glideSec (float v) noexcept { return v * v * 2.f; }
+// ---------------------------------------------------------------- fm
+// The first fm moved the wave's phase, so harmonic h was bent h times as far: on anything brighter than a sine the top
+// turned to noise long before the bottom did anything. Now every harmonic is bent alike (all but a little of it), less
+// for high notes and high ratios, evenly along the knob. How deep, in radians, for amount k at ratio r on a note of hz
+// (the most it bends is kept short of where the note itself would drop out, at a ratio of 1)
+constexpr float kFmBite = 0.15f;                       // how much of it still goes the first way
+inline float fmDepth (float k, float r, float hz) noexcept
+{
+    if (k <= 0.f) return 0.f;
+    return 5.5f * std::pow (k, 1.3f) / std::sqrt (std::max (1.5f, r)) * (hz > 261.6256f ? std::pow (261.6256f / hz, 0.4f) : 1.f);
+}
+// the amount that bends a note in the middle as deep as the first fm did at k, and back
+inline float fmFromFirst (float k, float r) noexcept { return clamp01 (std::pow (2.4f * kPi * k * k * std::sqrt (std::max (1.5f, r)) / 5.5f, 1.f / 1.3f)); }
+inline float fmToFirst (float k, float r) noexcept { return clamp01 (std::sqrt (fmDepth (k, r, 200.f) / (2.4f * kPi))); }
+// fade: right, the fm is at its most as a note starts and settles (to an eighth), sooner the further; left, it comes in,
+// later the further. 0: it holds. How long most of it takes, in seconds
+constexpr float kFadeStays = 0.12f;
+inline bool fadeHeld (float v) noexcept { return std::abs (v) < 0.01f; }
+inline float fadeSec (float v) noexcept { return v > 0.f ? 12.f * std::pow (0.04f / 12.f, v) : 0.04f * std::pow (12.f / 0.04f, -v); }
+// where it is: z goes from 1 as the note starts to 0
+inline float fadeAt (float v, float z) noexcept { return fadeHeld (v) ? 1.f : v > 0.f ? kFadeStays + (1.f - kFadeStays) * z : 1.f - z; }
 // steps: the fm ratio on whole numbers and simple ratios (nearest, by how far apart they sound)
 inline float stepRatio (float r) noexcept
 {

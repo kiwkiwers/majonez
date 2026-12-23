@@ -171,6 +171,11 @@ struct Voice::Lanes
     const float* ta1[kMaxLanes]; const float* tb1[kMaxLanes]; const float* ta2[kMaxLanes]; const float* tb2[kMaxLanes];
     alignas (16) float tsz1[kMaxLanes], tsz2[kMaxLanes], soft[kMaxLanes], nbWas[kMaxLanes], x1was[kMaxLanes];
     alignas (16) int32_t tmax1[kMaxLanes], tmax2[kMaxLanes];
+    // soft: how far down the table's levels, and what that costs in strength (made up). Its frames a quarter turn on (for
+    // the fm that bends every harmonic alike)
+    float lev[kMaxLanes];
+    alignas (16) float make[kMaxLanes];
+    const float* qa1[kMaxLanes]; const float* qb1[kMaxLanes]; const float* qa2[kMaxLanes]; const float* qb2[kMaxLanes];
     __m128 turnS[kMaxLanes / 4][4], turnC[kMaxLanes / 4][4], turnS2[kMaxLanes / 4][4], turnC2[kMaxLanes / 4][4];      // the modulator from this sample to each place inside it
     alignas (16) float vL[kCtl * 2], vR[kCtl * 2], vFL[kCtl * 2], vFR[kCtl * 2];
     alignas (16) float vP[4][kCtl * 2];
@@ -276,6 +281,7 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
         jump = ! stolen;
         env2.v = env3.v = fenv.v = 0.f;
         for (auto& e : fenvN) { e.v = 0.f; e.stage = 0; }
+        fmZ = 1.f; fmZN.fill (1.f);
         spinA = c.spinA;
         fresh = true;
         block = 0;
@@ -294,7 +300,7 @@ void Voice::start (const Start& s, const BlockCtx& c) noexcept
 void Voice::retarget (int newNote, float v, int newId, bool retrigger) noexcept
 {
     note = newNote; noteId = newId; pitchTarget = (float) newNote;
-    if (retrigger) { vel = v; amp.on(); env2.on(); env3.on(); fenv.on(); smpAgain = true; age = 0.f; }
+    if (retrigger) { vel = v; amp.on(); env2.on(); env3.on(); fenv.on(); fmZ = 1.f; fmZN.fill (1.f); smpAgain = true; age = 0.f; }
     relAge = 0.f;
     released = false;
 }
@@ -358,7 +364,7 @@ void Voice::connectFrom (Voice& old, bool bendStyle, float timeSec, float xfadeS
     hit = old.hit; hitAtt = old.hitAtt;
     // the filter as open as it was, and the recording where it was (its middle, not its attack again)
     fenv = old.fenv; if (fenv.stage == 3 || fenv.stage == 0) fenv.stage = 2;
-    fenvN = old.fenvN; fenvHit = old.fenvHit;
+    fenvN = old.fenvN; fenvHit = old.fenvHit; fmZ = old.fmZ; fmZN = old.fmZN;
     player.carryOn (old.player);
     for (int i = 0; i < kMaxLanes; ++i) { L->phase[i] = old.L->phase[i]; L->mph[i] = old.L->mph[i]; }
     // the old one: fades under the new one if it is let go within the window (or already was); bends toward it
@@ -419,7 +425,7 @@ float Voice::noteOffset (int i, float up, float down, float w, float tune, const
 // drift through that as their tuning differs. Picked blind, the same key came out 4 dB apart from one time to the next.
 // Here they join one at a time, loudest first, each trying a few places and keeping the one where every harmonic of all
 // of them so far has the power it would have by chance on average, now and over the next half second
-void Voice::settle (int lanes, const WaveTable& wt) noexcept
+void Voice::settle (int lanes, const WaveTable& wt, bool fmFirst) noexcept
 {
     constexpr int kH = 4, kT = 6, kTry = 12, kPts = 32, kMaxC = 96;
     static constexpr float kWhen[kT] = { 0.f, 0.04f, 0.1f, 0.2f, 0.35f, 0.55f };
@@ -440,19 +446,24 @@ void Voice::settle (int lanes, const WaveTable& wt) noexcept
         const int i = order[o];
         if (loud[i] < top * 1.0e-4f) break;
         // one cycle of its wave as it will sound (fm and fold and all), and its first harmonics
-        const int m = std::max (6, WaveTable::mipFor (L->hz[i], 48000.f));
+        const int m = std::max (std::max (6, WaveTable::mipFor (L->hz[i], 48000.f)), (int) (L->lev[i] + 0.5f));
         const float* A = wt.frame (L->wa[i], m);
         const float* B = wt.frame (std::min (wt.frames() - 1, L->wa[i] + 1), m);
         const float size = (float) WaveTable::sizeOf (m), ratio = L->inc[i] > 0.f ? L->minc[i] / L->inc[i] : 1.f;
-        const float bend = L->pm[i], fg = L->fg[i], fm = L->fmix[i], wf = L->wf[i];
+        const float *Aq = wt.turned (L->wa[i], m), *Bq = wt.turned (std::min (wt.frames() - 1, L->wa[i] + 1), m);
+        const float bend = fmFirst ? L->pm[i] : L->pm[i] * kFmBite, spin = fmFirst ? 0.f : L->pm[i] * (1.f - kFmBite) * 2.f * kPi;
+        const float fg = L->fg[i], fm = L->fmix[i], wf = L->wf[i];
         float hr[kH] = {}, hi[kH] = {};
         for (int k = 0; k < kPts; ++k)
         {
             float ph = L->phase[i] + (float) k / (float) kPts;
-            if (bend > 1.0e-4f) ph += bend * std::sin (2.f * kPi * (L->mph[i] + ratio * (float) k / (float) kPts));
+            const float mod = L->pm[i] > 1.0e-4f ? std::sin (2.f * kPi * (L->mph[i] + ratio * (float) k / (float) kPts)) : 0.f;
+            ph += bend * mod;
             ph -= std::floor (ph);
             const int at = std::min (WaveTable::sizeOf (m) - 1, (int) (ph * size));
             float x = A[at] + (B[at] - A[at]) * wf;
+            if (spin > 0.f) x = x * std::cos (spin * mod) - (Aq[at] + (Bq[at] - Aq[at]) * wf) * std::sin (spin * mod);
+            x *= L->make[i];
             if (fm > 0.f) x += (std::sin (fg * x) - x) * fm;
             for (int h = 0; h < kH; ++h) { const auto& t = turn[(size_t) ((k * (h + 1)) & (kPts - 1))]; hr[h] += x * t[0]; hi[h] -= x * t[1]; }
         }
@@ -537,6 +548,7 @@ void Voice::strike (int i, float top, bool hitsOn) noexcept
 {
     hitAtt[(size_t) i] = 1.f; hitTop[(size_t) i] = top;
     fenvN[(size_t) i].on(); fenvHit[(size_t) i] = top;
+    fmZN[(size_t) i] = 1.f;
     if (hitsOn) player.strike (i);
 }
 
@@ -663,6 +675,13 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     fenv.step (dt, fA, fD, fS, tRel (V (P::FEnvR)));
     const float fDepth = std::abs (fAmt) < 0.003f ? 0.f : fAmt * (1.f - clamp01 (base[P::FEnvVel]) * (1.f - vel));
     if (fDepth != 0.f && ! c.trig) off[P::Cutoff] += fDepth * fenv.v;
+    // the fm's fade: from the note's start, or each node's from its own hits
+    const float fmFade = V (P::FmFade);
+    const float fmZ0 = fmZ;
+    const float fmK = fadeHeld (fmFade) ? 1.f : std::exp (-dt * 4.6f / fadeSec (fmFade));
+    if (! fadeHeld (fmFade)) fmZ *= fmK;
+    fmNow = fadeAt (fmFade, fmZ0);
+    if (c.trig) { float z = fadeHeld (fmFade) ? 1.f : 0.f; for (int i = 0; i < N; ++i) z = std::max (z, fmZN[(size_t) i]); fmNow = fadeAt (fmFade, z); }
 
     // poly legato's clocks: a note taken over but still held past the window stays (a chord), its bend undone
     if (handedFor >= 0.f)
@@ -831,6 +850,8 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         else h *= hitK;
     }
 
+    if (c.trig && fmK < 1.f) for (int i = 0; i < N; ++i) if (! (hitAtt[(size_t) i] > 0.f && fmZN[(size_t) i] >= 1.f)) fmZN[(size_t) i] *= fmK;
+
     // the network's neighbours (the swarm finds them)
     for (int i = 0; i < N; ++i) L->nb[i] = sw.nb[(size_t) i];
 
@@ -913,6 +934,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
             L->dfl[i] = -L->fl[i] * invNS; L->dfr[i] = -L->fr[i] * invNS;
             for (int q = 0; q < 4; ++q) L->dpg[q][i] = -L->pg[q][i] * invNS;
             L->dpm[i] = L->dnet[i] = L->dfg[i] = L->dfmix[i] = 0.f; L->dnz[i] = 0.f; L->dex[i] = 0.f;
+            L->lev[i] = 0.f; L->make[i] = 1.f;
             L->reach[i] = L->reachMin[i] = 1.f; L->side[i] = L->tail[i] = 0.f; L->bright[i] = 1.f; L->hz[i] = 100.f; L->wa[i] = 0; L->wf[i] = 0.f;
             // (a spare lane still reads its table: never one that may go away, a table of your own)
             L->ta[i] = L->tb[i] = Wavetables::get()[0].frame (0, 0);
@@ -963,12 +985,36 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         L->tb[i] = wt.frame (std::min (nFrames - 1, wa + 1), mip);
         L->tsz[i] = (float) WaveTable::sizeOf (mip);
         L->tmax[i] = WaveTable::sizeOf (mip) - 1;
-        const float fmA = node (NT::Fm);
-        const float pmT = fmA * fmA * 1.2f * std::min (1.f, 2500.f / hz);
+        // soft: down the table's levels, each half the harmonics of the last, to the one that has only the lowest left;
+        // as strong as it was
+        const float softT = node (NT::FmSoft);
+        L->lev[i] = (float) mip; L->make[i] = 1.f;
+        if (softT > 0.f)
+        {
+            const int wb = std::min (nFrames - 1, wa + 1);
+            const float wf = L->wf[i], end = std::max ((float) mip, lerpf ((float) wt.purest (wa), (float) wt.purest (wb), wf));
+            const float level = (float) mip + softT * (end - (float) mip);
+            const int m = std::min (WaveTable::kMips - 2, (int) level);
+            float o = level - (float) m; o *= 2.f - o;
+            auto rmsAt = [&] (int l) { return lerpf (wt.rmsOf (wa, l), wt.rmsOf (wb, l), wf); };
+            const float r1 = rmsAt (m), r2 = rmsAt (m + 1), left = std::sqrt (r2 * r2 + (1.f - o) * (1.f - o) * std::max (0.f, r1 * r1 - r2 * r2));
+            L->lev[i] = level;
+            L->make[i] = std::min (16.f, rmsAt (mip) / std::max (1.0e-6f, left));
+        }
+        const float ratio = real (P::Ratio, node (NT::Ratio));
+        const float rNow = c.ratioSteps ? stepRatio (ratio) : ratio;
+        L->minc[i] = std::min (0.49f, hz * rNow / c.srInt);
+        const float fmA = node (NT::Fm) * (c.trig && ! isAnchor ? fadeAt (fmFade, fmZN[(size_t) std::min (i, kMaxNodes - 1)]) : fadeAt (fmFade, fmZ0));
+        const float pmT = c.fmFirst ? fmA * fmA * 1.2f * std::min (1.f, 2500.f / hz) : fmDepth (fmA, rNow, hz) / (2.f * kPi);
+        // where the fm's own wave starts against the node's: an eighth of a turn on. In step with it (as the first fm was),
+        // at a ratio of 1 the bent wave loses the note itself half way up
+        if (! c.fmFirst && (jump || (L->pm[i] <= 0.f && L->dpm[i] == 0.f && pmT > 0.f)))
+        {
+            const float p = L->phase[i] * (L->minc[i] / L->inc[i]) + 0.125f;
+            L->mph[i] = p - std::floor (p);
+        }
         L->dpm[i] = jump ? 0.f : (pmT - L->pm[i]) * invNS;
         if (jump) L->pm[i] = pmT;
-        const float ratio = real (P::Ratio, node (NT::Ratio));
-        L->minc[i] = std::min (0.49f, hz * (c.ratioSteps ? stepRatio (ratio) : ratio) / c.srInt);
         const float netT = isAnchor ? 0.f : node (NT::Net);
         L->dnet[i] = jump ? 0.f : (netT - L->net[i]) * invNS;
         if (jump) L->net[i] = netT;
@@ -988,6 +1034,13 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
             L->reachMin[i] = 1.f + 2.f * kPi * (d * r + byNet * 0.1f);
             L->side[i] = d > 1.0e-4f ? 2.f * r : 0.f;
             L->tail[i] = d > 1.0e-4f ? 3.f * r * std::cbrt (2.f * kPi * d) : 0.f;
+            if (! c.fmFirst && d > 1.0e-4f)
+            {
+                // (bent alike: every harmonic spreads as far as the first does, whatever its number)
+                L->reach[i] -= 2.f * kPi * d * r * (1.f - kFmBite); L->reachMin[i] -= 2.f * kPi * d * r * (1.f - kFmBite);
+                L->side[i] = r * (2.f + (1.f - kFmBite) * 2.f * kPi * d) + L->tail[i];
+                L->tail[i] *= std::cbrt (kFmBite);
+            }
             const float some = std::max (fmT, L->fmix[i]);
             float g = 1.f + some * some * (std::max (fgT, L->fg[i]) - 1.5707963f) * 1.1f;
             if (c.netMode == 1) g += nt * 0.5f; else if (c.netMode == 2) g += nt * 3.f;
@@ -1075,19 +1128,22 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     // fm and fold make overtones past what the sample rate can hold, and those come back down as notes that aren't there.
     // Where a group's would be heard it runs 2 or 4 times faster inside, and its table is softened to what fits even then.
     // Quiet settings and low notes stay as they were, at no cost
+    bool turns[kMaxLanes / 4] = {}, rich[kMaxLanes / 4] = {}, makes[kMaxLanes / 4] = {}, slight[kMaxLanes / 4] = {};    // the new fm, or a softened wave: read the long way
     for (int g = 0; g < groups; ++g)
     {
         int want = 1;
         for (int i = g * 4; i < std::min (lanes, g * 4 + 4); ++i)
         {
-            if (L->reachMin[i] < 1.01f && L->bright[i] < 1.01f) continue;
+            if (L->reachMin[i] < 1.01f && L->bright[i] < 1.01f && (c.fmFirst || L->side[i] == 0.f)) continue;
             const float tableTop = (float) std::max (wt.topOf (L->wa[i]), wt.topOf (std::min (nFrames - 1, L->wa[i] + 1)));
-            const float need = std::min (tableTop, (float) (1024 >> WaveTable::mipFor (L->hz[i], c.srInt)));
+            const int mip = WaveTable::mipFor (L->hz[i], c.srInt);
+            float need = std::min (tableTop, (float) (1024 >> mip));
+            if (L->lev[i] > (float) mip) need = std::min (need, std::exp2 (10.f - std::floor (L->lev[i])));
             while (want < c.over)
             {
                 // twice is worth it when overtones would reach most of the way round (they fold back loud enough to hear);
                 // four times only when twice would cost the wave most of an octave. Down again only when well inside
-                const float rate = (float) want * c.srInt * (L->over[g] > want ? 0.85f : 1.f) - 3000.f;
+                const float rate = (float) want * c.srInt * (L->over[g] > want ? 0.85f : 1.f) - (c.fmFirst || L->side[i] == 0.f ? 3000.f : 15000.f);
                 const float most = rate / (L->hz[i] * L->bright[i]) * (want > 1 ? 1.8f : 1.f);
                 if (most >= need * L->reachMin[i] + L->side[i] + L->tail[i] * std::cbrt (need)) break;
                 want *= 2;
@@ -1098,7 +1154,18 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         if (want != L->overWas[g]) { L->overSet[g] ^= 1; for (auto& z : L->down[g][L->overSet[g]]) z = _mm_setzero_ps(); }
         L->over[g] = want;
         const int most = std::max (want, L->overWas[g]);
-        if (most == 1) continue;
+        turns[g] = false; rich[g] = false; makes[g] = false;
+        float far = 0.f;
+        for (int i = g * 4; i < g * 4 + 4; ++i)
+        {
+            turns[g] = turns[g] || (! c.fmFirst && (L->pm[i] > 0.f || L->dpm[i] > 0.f));
+            far = std::max (far, std::max (L->pm[i], L->pm[i] + L->dpm[i] * (float) nS));
+            makes[g] = makes[g] || L->make[i] != 1.f;
+            rich[g] = rich[g] || makes[g] || (i < lanes && L->lev[i] > (float) WaveTable::mipFor (L->hz[i], c.srInt));
+        }
+        rich[g] = rich[g] || turns[g];
+        slight[g] = far * kTwoPi < 0.8f;
+        if (most == 1 && ! rich[g]) continue;
         for (int i = g * 4; i < g * 4 + 4; ++i)
         {
             // (what folds back must land above 18.5 kHz; deep fm spreads far past its rule of thumb, so it gets more room)
@@ -1107,12 +1174,14 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
             const float all = ((float) most * c.srInt - keep) / (L->hz[i] * L->bright[i]) - L->side[i];
             float fits = std::max (1.f, all / L->reach[i]);
             for (int k = 0; k < 2; ++k) fits = std::max (1.f, (all - L->tail[i] * std::cbrt (fits)) / L->reach[i]);
-            const float level = i < lanes ? clampf (std::log2 (1024.f / std::max (1.f, fits)), (float) m0, (float) (WaveTable::kMips - 1)) : (float) (WaveTable::kMips - 1);
+            const float from = std::max ((float) m0, L->lev[i]);
+            const float level = i < lanes ? (most == 1 ? from : clampf (std::log2 (1024.f / std::max (1.f, fits)), from, (float) (WaveTable::kMips - 1))) : (float) (WaveTable::kMips - 1);
             const int m = std::min (WaveTable::kMips - 2, (int) level), a = i < lanes ? L->wa[i] : 0, b = i < lanes ? std::min (nFrames - 1, a + 1) : 0;
             const WaveTable& w = i < lanes ? wt : Wavetables::get()[0];
             const float o = level - (float) m;
             L->soft[i] = o * (2.f - o);
             L->ta1[i] = w.frame (a, m); L->tb1[i] = w.frame (b, m); L->ta2[i] = w.frame (a, m + 1); L->tb2[i] = w.frame (b, m + 1);
+            L->qa1[i] = w.turned (a, m); L->qb1[i] = w.turned (b, m); L->qa2[i] = w.turned (a, m + 1); L->qb2[i] = w.turned (b, m + 1);
             L->tsz1[i] = (float) WaveTable::sizeOf (m); L->tmax1[i] = WaveTable::sizeOf (m) - 1;
             L->tsz2[i] = (float) WaveTable::sizeOf (m + 1); L->tmax2[i] = WaveTable::sizeOf (m + 1) - 1;
         }
@@ -1133,7 +1202,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         }
     }
 
-    if (jump) settle (lanes, wt);
+    if (jump) settle (lanes, wt, c.fmFirst);
 
     // ---------------------------------------------------------------- audio
     float* vL = L->vL;
@@ -1307,41 +1376,68 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
             {
                 const __m128 inc = _mm_load_ps (L->inc + b), wf = _mm_load_ps (L->wf + b), soft = _mm_load_ps (L->soft + b);
                 const __m128 was = _mm_load_ps (L->nbWas + b), move = _mm_sub_ps (nbv, was), stepNet = _mm_mul_ps (net, half);
+                const bool turning = turns[g] && fmOn[g];
                 __m128 sub[4], ms = _mm_setzero_ps(), mc = ms;
                 // (the plain fold is half a sample late: so is this one, or the wave would step as one takes over)
-                const __m128 late = foldIt && ! blend ? _mm_mul_ps (fmix, half) : _mm_setzero_ps();
+                const __m128 late = r > 1 && foldIt && ! blend ? _mm_mul_ps (fmix, half) : _mm_setzero_ps();
                 const __m128 from = _mm_sub_ps (ph, _mm_mul_ps (inc, late));
-                if (fmOn[g]) sincos4 (_mm_mul_ps (_mm_sub_ps (mph, _mm_mul_ps (_mm_load_ps (L->minc + b), late)), _mm_set1_ps (kTwoPi)), ms, mc);
+                if (r == 1) { if (fmOn[g]) ms = sin2pi4 (mph); }
+                else if (fmOn[g]) sincos4 (_mm_mul_ps (_mm_sub_ps (mph, _mm_mul_ps (_mm_load_ps (L->minc + b), late)), _mm_set1_ps (kTwoPi)), ms, mc);
                 const __m128 *tS = L->turnS[g], *tC = L->turnC[g];
                 if (r != over) { tS = L->turnS2[g]; tC = L->turnC2[g]; }
                 for (int k = 0; k < r; ++k)
                 {
-                    const __m128 off = _mm_set1_ps (ahead[r >> 1][k]);
-                    const __m128 other = _mm_add_ps (was, _mm_mul_ps (move, _mm_set1_ps (between[r >> 1][k])));
-                    __m128 q = _mm_add_ps (from, _mm_mul_ps (inc, off));
-                    if (fmOn[g]) q = _mm_add_ps (q, _mm_mul_ps (pmNow, _mm_add_ps (_mm_mul_ps (ms, tC[k]), _mm_mul_ps (mc, tS[k]))));
+                    const __m128 off = _mm_set1_ps (r == 1 ? 0.f : ahead[r >> 1][k]);
+                    const __m128 other = r == 1 ? nbv : _mm_add_ps (was, _mm_mul_ps (move, _mm_set1_ps (between[r >> 1][k])));
+                    __m128 q = _mm_add_ps (from, _mm_mul_ps (inc, off)), bent = _mm_setzero_ps();
+                    if (fmOn[g])
+                    {
+                        bent = _mm_mul_ps (pmNow, r == 1 ? ms : _mm_add_ps (_mm_mul_ps (ms, tC[k]), _mm_mul_ps (mc, tS[k])));
+                        q = _mm_add_ps (q, turning ? _mm_mul_ps (bent, _mm_set1_ps (kFmBite)) : bent);
+                    }
                     if (nm == 0) q = _mm_add_ps (q, _mm_mul_ps (stepNet, other));
                     q = wrap01 (q);
+                    auto look = [&] (const float* const* A, const float* const* B, __m128 fr) noexcept
+                    {
+                        const __m128 v0 = read4 (A, at, fr);
+                        return morphs[g] ? _mm_add_ps (v0, _mm_mul_ps (_mm_sub_ps (read4 (B, at, fr), v0), wf)) : v0;
+                    };
                     __m128 f = place4 (q, L->tsz1 + b, L->tmax1 + b, at);
-                    __m128 v = read4 (L->ta1 + b, at, f);
-                    if (morphs[g]) v = _mm_add_ps (v, _mm_mul_ps (_mm_sub_ps (read4 (L->tb1 + b, at, f), v), wf));
+                    __m128 v = look (L->ta1 + b, L->tb1 + b, f), t = turning ? look (L->qa1 + b, L->qb1 + b, f) : v;
                     if (softs[g])
                     {
                         f = place4 (q, L->tsz2 + b, L->tmax2 + b, at);
-                        __m128 v2 = read4 (L->ta2 + b, at, f);
-                        if (morphs[g]) v2 = _mm_add_ps (v2, _mm_mul_ps (_mm_sub_ps (read4 (L->tb2 + b, at, f), v2), wf));
-                        v = _mm_add_ps (v, _mm_mul_ps (_mm_sub_ps (v2, v), soft));
+                        v = _mm_add_ps (v, _mm_mul_ps (_mm_sub_ps (look (L->ta2 + b, L->tb2 + b, f), v), soft));
+                        if (turning) t = _mm_add_ps (t, _mm_mul_ps (_mm_sub_ps (look (L->qa2 + b, L->qb2 + b, f), t), soft));
                     }
+                    if (turning)
+                    {
+                        // every harmonic turned by the same angle
+                        __m128 sn, cs;
+                        const __m128 a = _mm_mul_ps (bent, _mm_set1_ps ((1.f - kFmBite) * kTwoPi));
+                        if (slight[g])
+                        {
+                            // (a small angle, as most touches of fm are: a few terms are enough)
+                            const __m128 a2 = _mm_mul_ps (a, a);
+                            sn = _mm_mul_ps (a, _mm_add_ps (one, _mm_mul_ps (a2, _mm_add_ps (_mm_set1_ps (-1.f / 6.f), _mm_mul_ps (a2, _mm_set1_ps (1.f / 120.f))))));
+                            cs = _mm_add_ps (one, _mm_mul_ps (a2, _mm_add_ps (_mm_set1_ps (-0.5f), _mm_mul_ps (a2, _mm_add_ps (_mm_set1_ps (1.f / 24.f), _mm_mul_ps (a2, _mm_set1_ps (-1.f / 720.f)))))));
+                        }
+                        else sincos4 (a, sn, cs);
+                        v = _mm_sub_ps (_mm_mul_ps (v, cs), _mm_mul_ps (t, sn));
+                    }
+                    if (makes[g]) v = _mm_mul_ps (v, _mm_load_ps (L->make + b));
+                    if (r == 1) return v;                    // (the neighbours and the fold come after, as with the plain one)
                     if (! blend) { v = meet (v, other); if (foldIt) { _mm_store_ps (L->x1 + b, v); v = _mm_add_ps (v, _mm_mul_ps (_mm_sub_ps (sin4 (_mm_mul_ps (fg, v)), v), fmix)); } }
                     sub[k] = v;
                 }
                 if (r == 4) { sub[0] = downBy2 (z + kSteep * 2, kWideC, sub[0], sub[1]); sub[1] = downBy2 (z + kSteep * 2, kWideC, sub[2], sub[3]); }
                 return steepLast ? downBy2 (z, kSteepC, sub[0], sub[1]) : downBy2 (z, kWideC, sub[0], sub[1]);
             };
+            auto once = [&]() noexcept { return rich[g] ? faster (1, nullptr) : plain(); };
             __m128 x = _mm_setzero_ps();
             if (over > 1 || was > 1)
             {
-                x = over > 1 ? faster (over, L->down[g][L->overSet[g]]) : plain();
+                x = over > 1 ? faster (over, L->down[g][L->overSet[g]]) : once();
                 if (over != was)
                 {
                     // from one rate to another: the new one settles for half the block, then takes over in the other half
@@ -1349,7 +1445,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
                     if (! blend && over == 1) { x = meet (x, nbv); if (foldIt) x = folds (x); }
                     const __m128 keep = _mm_load_ps (L->x1 + b);
                     _mm_store_ps (L->x1 + b, _mm_load_ps (L->x1was + b));
-                    old = was > 1 ? faster (was, L->down[g][L->overSet[g] ^ 1]) : plain();
+                    old = was > 1 ? faster (was, L->down[g][L->overSet[g] ^ 1]) : once();
                     if (! blend && was == 1) { old = meet (old, nbv); if (foldIt) old = folds (old); }
                     _mm_store_ps (L->x1was + b, _mm_load_ps (L->x1 + b));
                     _mm_store_ps (L->x1 + b, keep);
@@ -1357,7 +1453,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
                 }
                 _mm_store_ps (L->nbWas + b, nbv);
             }
-            else if (over == 1) x = plain();
+            else if (over == 1) x = once();
             if (blend)
             {
                 const __m128 sm = _mm_load_ps (L->sm + b), sy = _mm_load_ps (L->sy + b);
@@ -1497,7 +1593,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
 
 void Voice::fillView (VoiceView& v) const noexcept
 {
-    v.note = note; v.nodes = nodesNow; v.amp = amp.v; v.env2 = env2.v; v.env3 = env3.v; v.fenv = fenv.v; v.released = released;
+    v.note = note; v.nodes = nodesNow; v.amp = amp.v; v.env2 = env2.v; v.env3 = env3.v; v.fenv = fenv.v; v.fmFade = fmNow; v.released = released;
     v.vel = vel; v.age = age; v.relAge = relAge; v.stage = amp.stage;
     for (int i = 0; i < nodesNow; ++i)
     {

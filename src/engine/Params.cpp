@@ -180,9 +180,15 @@ std::vector<ParamInfo> build()
          "pan: moves the nodes left or right, on top of where they are in the field").bipolar = true;
     b.f ("width", "width", "mix", 0.f, 1.f, 0.85f, Scope::Voice, pct, "width: how far apart left and right the nodes are, by where they are in the field. 0 is mono");
 
-    b.f ("fm", "fm amount", "fm", 0.f, 1.f, 0.16f, Scope::Node, pct, "fm amount: adds metallic overtones");
+    b.f ("fm", "fm amount", "fm", 0.f, 1.f, 0.16f, Scope::Node, pct, "fm amount: a second wave, at the ratio, bends each node's: new overtones, from glassy to metallic");
     b.f ("ratio", "ratio", "fm", 0.5f, 8.f, 2.f, Scope::Node, [] (float v) { return juce::String (v, 2) + juce::String (juce::CharPointer_UTF8 ("\xc3\x97")); },
          "ratio: the fm modulator\xe2\x80\x99s pitch, as a multiple of the note");
+    b.f ("fmSoft", "soft", "fm", 0.f, 1.f, 0.f, Scope::Node, [] (float v) { return v < 0.005f ? juce::String ("as it is") : v > 0.995f ? juce::String ("pure tone") : pctText (v); },
+         "soft: smooths the wave before fm bends it, all the way to a pure tone. the pure end is the classic fm of bells, glass and electric pianos");
+    b.f ("fmFade", "fm fade", "fm", -1.f, 1.f, 0.f, Scope::Voice,
+         [] (float v) { return fadeHeld (v) ? juce::String ("holds") : (v > 0.f ? "settles " : "comes in ") + timeText (fadeSec (v)); },
+         "fm fade: right, a note starts with all its fm and settles, sooner the further; left, the fm comes in, later the further. in the middle it holds. with hits, each hit starts it").bipolar = true;
+    b.b ("fmFirst", "the first fm", "fm", false, "the first fm: how fm was made in sounds from before: it bends high overtones much harder than low ones").automatable = false;
     b.f ("net", "network", "network", 0.f, 1.f, 0.22f, Scope::Node, pct, "network amount: how hard each node reaches into its nearest neighbour");
     b.c ("netMode", "network mode", "network", { "fm", "ring", "drive" }, 0,
          "network mode: fm bends the neighbour\xe2\x80\x99s pitch, ring multiplies the two, drive pushes them into each other");

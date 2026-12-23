@@ -219,6 +219,9 @@ std::unique_ptr<WaveTable> WaveTable::fromSpectra (const juce::String& name, con
     std::vector<float> buf ((size_t) kSize * 2);
     std::vector<float> peaks ((size_t) t->nFrames, 0.f);
     t->tops.assign ((size_t) t->nFrames, 1);
+    t->quarter.assign (t->data.size(), 0.f);
+    t->rms.assign ((size_t) (t->nFrames * kMips), 0.f);
+    t->pure.assign ((size_t) t->nFrames, (uint8_t) (kMips - 1));
     for (int f = 0; f < t->nFrames; ++f)
     {
         const auto& sp = spectra[(size_t) f];
@@ -226,21 +229,32 @@ std::unique_ptr<WaveTable> WaveTable::fromSpectra (const juce::String& name, con
             double most = 0.0;
             for (int k = 1; k <= H && k < (int) sp.size(); ++k) most = std::max (most, std::norm (sp[(size_t) k]));
             for (int k = std::min (H, (int) sp.size() - 1); k > 1; --k) if (std::norm (sp[(size_t) k]) > most * 1.0e-6) { t->tops[(size_t) f] = (uint16_t) k; break; }
+            // (its lowest harmonic: the first within 24 dB of the strongest)
+            for (int k = 1; k <= H && k < (int) sp.size(); ++k)
+                if (std::norm (sp[(size_t) k]) > most * 0.004) { int m = 0; while (m < kMips - 1 && (H >> (m + 1)) >= k) ++m; t->pure[(size_t) f] = (uint8_t) m; break; }
         }
         for (int m = 0; m < kMips; ++m)
         {
             const int n = sizeOf (m), keep = std::min (H >> m, m == 0 ? n / 2 : n / 2 - 1);
-            std::fill (buf.begin(), buf.begin() + 2 * n, 0.f);
-            for (int k = 1; k <= keep && k < (int) sp.size(); ++k)
+            double power = 0.0;
+            for (int turn = 0; turn < 2; ++turn)
             {
-                // (JUCE's inverse divides by the size)
-                buf[(size_t) (2 * k)] = (float) (sp[(size_t) k].real() * n * 0.5);
-                buf[(size_t) (2 * k + 1)] = (float) (sp[(size_t) k].imag() * n * 0.5);
+                std::fill (buf.begin(), buf.begin() + 2 * n, 0.f);
+                for (int k = 1; k <= keep && k < (int) sp.size(); ++k)
+                {
+                    // (JUCE's inverse divides by the size)
+                    const auto z = turn == 0 ? sp[(size_t) k] : std::complex<double> (sp[(size_t) k].imag(), -sp[(size_t) k].real());
+                    buf[(size_t) (2 * k)] = (float) (z.real() * n * 0.5);
+                    buf[(size_t) (2 * k + 1)] = (float) (z.imag() * n * 0.5);
+                    if (turn == 0) power += std::norm (z) * 0.5;
+                }
+                fftOf (orderOf (n)).performRealOnlyInverseTransform (buf.data());
+                float* to = (turn == 0 ? t->data : t->quarter).data() + (size_t) f * t->perFrame + t->offsets[(size_t) m];
+                for (int i = 0; i < n; ++i) to[i] = buf[(size_t) i];
+                to[n] = to[0];
             }
-            fftOf (orderOf (n)).performRealOnlyInverseTransform (buf.data());
-            float* dst = t->data.data() + (size_t) f * t->perFrame + t->offsets[(size_t) m];
-            for (int i = 0; i < n; ++i) dst[i] = buf[(size_t) i];
-            dst[n] = dst[0];
+            t->rms[(size_t) (f * kMips + m)] = (float) std::sqrt (power);
+            const float* dst = t->data.data() + (size_t) f * t->perFrame + t->offsets[(size_t) m];
             if (m == 0) for (int i = 0; i < n; ++i) peaks[(size_t) f] = std::max (peaks[(size_t) f], std::abs (dst[i]));
         }
     }
@@ -251,7 +265,9 @@ std::unique_ptr<WaveTable> WaveTable::fromSpectra (const juce::String& name, con
         const float p = eachFrame ? peaks[(size_t) f] : all;
         const float g = p > 1e-9f ? 1.f / p : 1.f;
         float* d = t->data.data() + (size_t) f * t->perFrame;
-        for (size_t i = 0; i < t->perFrame; ++i) d[i] *= g;
+        float* q = t->quarter.data() + (size_t) f * t->perFrame;
+        for (size_t i = 0; i < t->perFrame; ++i) { d[i] *= g; q[i] *= g; }
+        for (int m = 0; m < kMips; ++m) t->rms[(size_t) (f * kMips + m)] *= g;
     }
     // a fingerprint of the frames (a table of your own is known by it, for undo and A / B)
     uint64_t h = 1469598103934665603ull;
@@ -473,6 +489,33 @@ void WaveTable::preview (float pos01, float* out, int n) const noexcept
     {
         const int k = (int) ((float) i / (float) n * sizeOf (2));
         out[i] = ta[k] + (tb[k] - ta[k]) * f;
+    }
+}
+
+void WaveTable::shaped (float pos01, float soft, float turn, float bend, float ratio, float offset, float* out, int n) const noexcept
+{
+    const float fp = clamp01 (pos01) * (float) (nFrames - 1);
+    const int a = std::min (std::max (0, nFrames - 2), (int) fp), b = std::min (nFrames - 1, a + 1);
+    const float f = fp - (float) a;
+    constexpr int m0 = 2;
+    const float level = (float) m0 + clamp01 (soft) * (std::max ((float) m0, lerpf ((float) purest (a), (float) purest (b), f)) - (float) m0);
+    const int m = std::min (kMips - 2, (int) level);
+    float o = level - (float) m; o *= 2.f - o;
+    auto at = [&] (const float* x, const float* y, int mm, float ph) { const int k = std::min (sizeOf (mm) - 1, (int) (ph * (float) sizeOf (mm))); return x[k] + (y[k] - x[k]) * f; };
+    const float full = std::max (1.0e-6f, lerpf (rmsOf (a, m0), rmsOf (b, m0), f)), left = std::max (1.0e-6f, lerpf (lerpf (rmsOf (a, m), rmsOf (b, m), f), lerpf (rmsOf (a, m + 1), rmsOf (b, m + 1), f), o));
+    const float make = std::min (16.f, full / left);
+    for (int i = 0; i < n; ++i)
+    {
+        const float x = (float) i / (float) n, mod = std::sin (2.f * kPi * (x * ratio + offset));
+        float ph = x + bend * mod;
+        ph -= std::floor (ph);
+        float w = lerpf (at (frame (a, m), frame (b, m), m, ph), at (frame (a, m + 1), frame (b, m + 1), m + 1, ph), o);
+        if (turn != 0.f)
+        {
+            const float q = lerpf (at (turned (a, m), turned (b, m), m, ph), at (turned (a, m + 1), turned (b, m + 1), m + 1, ph), o);
+            w = w * std::cos (turn * mod) - q * std::sin (turn * mod);
+        }
+        out[i] = w * make;
     }
 }
 

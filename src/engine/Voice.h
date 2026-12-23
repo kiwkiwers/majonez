@@ -40,6 +40,7 @@ struct BlockCtx
     int nodes = 32, snap = 1, root = 0, netMode = 0, octave = 0;
     uint32_t intervals = kHarmonicIntervals;
     bool tuneSteps = false, ratioSteps = false, posSteps = false;
+    bool fmFirst = false;                 // fm as sounds from before had it
     int hitsFrom = 0;                     // 1 the walls, 2 the rhythm lanes
     bool seeStep = true;                  // sees: the Observer takes in the swarm afresh (all the time: every block)
     std::array<float, 4> laneHit {};      // rhythm lanes: a step falls in this block (its strength: 0.7 a hit, 1 an accent)
@@ -76,7 +77,7 @@ struct BlockCtx
 struct VoiceView
 {
     int note = -1, nodes = 0;
-    float amp = 0.f, env2 = 0.f, env3 = 0.f, fenv = 0.f, vel = 0.f, age = 0.f, relAge = 0.f;
+    float amp = 0.f, env2 = 0.f, env3 = 0.f, fenv = 0.f, vel = 0.f, age = 0.f, relAge = 0.f, fmFade = 1.f;     // (fmFade: how much of its fm it has now)
     int stage = 0;
     bool released = false;
     std::array<float, kMaxNodes> x {}, y {}, w {}, hit {}, pos {}, pitch {}, cut {}, level {}, drift {}, nseq {}, smp {};   // smp: where in the recording (below 0: nowhere)
@@ -161,6 +162,9 @@ private:
     Env amp, env2, env3, fenv;
     std::array<Env, kMaxNodes> fenvN {};              // the filter's envelope, one a node: with hits on, each hit starts it
     std::array<float, kMaxNodes> fenvHit {};         // ... as strong as the hit
+    float fmNow = 1.f;                                // how much of its fm the note has now
+    float fmZ = 1.f;                                  // the fm's fade: 1 as the note starts, going to 0; with hits on, one a node
+    std::array<float, kMaxNodes> fmZN {};
     SamplePlayer player;                             // the recording
     bool smpAgain = false, blending = false;         // start it over; some of it is heard (or still fading)
     int histAt = 0;
@@ -201,7 +205,7 @@ private:
     float noteOffset (int i, float up, float down, float w, float tune, const BlockCtx& c) const noexcept;
     float lfoValue (int l, float ph, int shape) noexcept;
     void strike (int i, float top, bool hitsOn) noexcept;
-    void settle (int lanes, const WaveTable& wt) noexcept;
+    void settle (int lanes, const WaveTable& wt, bool fmFirst) noexcept;
     void evenOut (float alone, float together, float dt) noexcept;
     void setFormant (int i, float cut01, float res01, float ktMul, bool jumpNow, float invNS, float srInt) noexcept;
 };

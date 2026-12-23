@@ -1085,6 +1085,26 @@ void MajonezProcessor::soundFromOld (const juce::ValueTree& p)
         setValue (P::NodeRel, hits ? vNodeRel (tDec (value (P::Dec))) : 0.f);
     }
     if (! p.hasProperty ("inTime")) gridFromOld (p);
+    // fm as it was, in a sound that uses it (or has something moving it); one without any starts with the new one
+    if (! p.hasProperty (paramId (P::FmFirst))) setValue (P::FmFirst, usesFm() ? 1.f : 0.f);
+}
+
+bool MajonezProcessor::usesFm() const
+{
+    if (value (P::Fm) > 0.0005f) return true;
+    for (const auto& l : links) if (l.target == P::Fm) return true;
+    const auto& ln = lanes[NT::Fm];
+    for (float o : ln.offset) if (o > 0.f) return true;
+    return false;
+}
+
+void MajonezProcessor::setFmFirst (bool first)
+{
+    if ((value (P::FmFirst) > 0.5f) == first) return;
+    // the knob goes where it bends as deep as it did
+    const float r = value (P::RatioSteps) > 0.5f ? stepRatio (value (P::Ratio)) : value (P::Ratio);
+    setValue (P::Fm, first ? fmToFirst (value (P::Fm), r) : fmFromFirst (value (P::Fm), r));
+    setValue (P::FmFirst, first ? 1.f : 0.f);
 }
 
 // a sound from before the one grid: motion, spin, hits, the LFOs and the sequencer each had a sync of their own.
@@ -1232,6 +1252,8 @@ void MajonezProcessor::setStateInformation (const void* data, int size)
         const int c = (int) m.getProperty ("cc", -1), p = paramIndex (m["param"].toString());
         if (c >= 0 && c < 128 && p >= 0) ccMap[(size_t) c].store (p);
     }
+    // (a project from before with a controller on its fm: it is played, so it stays as it was)
+    if (ccFor (P::Fm) >= 0 && ! st.getChildWithName ("sound").getChildWithName ("params").hasProperty (paramId (P::FmFirst))) setValue (P::FmFirst, 1.f);
     const auto s = st.getChildWithName ("settings");
     setQuality ((int) s.getProperty ("quality", 1));
     const int c = (int) s.getProperty ("cores", 0);

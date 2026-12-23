@@ -38,7 +38,12 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
   Tables keep all their frames (up to 256); a table of a few key frames gets the frames in between morphed; the analog
   single cycles become three morphing tables (*vintage saws, squares, triangles & sines*: a node's position picks a
   synth). A big table is kept with the sound, packed.
-- **Sound**: fm, network (fm / ring / drive between neighbours), an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
+- **Fm**: every overtone is bent alike, less on high notes and high ratios, so the knob goes from glassy to metallic
+  without turning to noise. *soft* smooths the wave before it is bent, up to a pure tone (bells, glass, electric pianos),
+  as loud as it was; it can be drawn node by node. *fm fade*: a note starts with all its fm and settles, or the fm comes in;
+  with hits, each hit starts it. The timbre picture shows the wave they make. Sounds from before with fm in them keep the
+  first fm (right-click the fm knob to switch; it moves to where it bends as deep).
+- **Sound**: network (fm / ring / drive between neighbours), an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
   [sst-filters](https://github.com/surge-synthesizer/sst-filters)), comb and formant, with noise, key tracking and
   cutoff steps (notes or the scale). An anchor oscillator, impact, seed lock (in the play section).
 - **Clean and even**: where fm or fold would make overtones the sample rate can't hold (they come back as notes that
