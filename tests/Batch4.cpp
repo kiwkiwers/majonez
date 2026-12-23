@@ -623,10 +623,11 @@ void hearingTests()
             + juce::String (slowAfter / before, 2) + " of the level just after)");
     // attack: the Observer arrives, the nodes fade in by it
     p->setValue (P::NodeRel, 0.f); p->setValue (P::NodeAtt, 0.f);
-    const auto in0 = levelAcrossJump (*p, 1.0, 1.6, 0.02f, 0.5f);
+    // (four notes each: where the nodes that come in are in their cycles is chance)
+    float full = 0.f, quick = 0.f, gentle = 0.f;
+    for (int k = 0; k < 4; ++k) { const auto in0 = levelAcrossJump (*p, 1.0, 1.6, 0.02f, 0.5f); full += meanLevel (in0, 1.3, 1.55); quick += meanLevel (in0, 1.15, 1.25); }
     p->setValue (P::NodeAtt, vNodeAtt (2.0f));
-    const auto in1 = levelAcrossJump (*p, 1.0, 1.6, 0.02f, 0.5f);
-    const float full = meanLevel (in0, 1.3, 1.55), quick = meanLevel (in0, 1.15, 1.25), gentle = meanLevel (in1, 1.15, 1.25);
+    for (int k = 0; k < 4; ++k) gentle += meanLevel (levelAcrossJump (*p, 1.0, 1.6, 0.02f, 0.5f), 1.15, 1.25);
     expect (full > 0.01f && quick > full * 0.65f && gentle < quick * 0.6f,
             "node attack: at once, the nodes sound as soon as the Observer arrives; 2 s, they fade in (" + juce::String (quick / full, 2) + " and "
             + juce::String (gentle / full, 2) + ")");

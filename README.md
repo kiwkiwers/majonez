@@ -41,6 +41,11 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
 - **Sound**: fm, network (fm / ring / drive between neighbours), an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
   [sst-filters](https://github.com/surge-synthesizer/sst-filters)), comb and formant, with noise, key tracking and
   cutoff steps (notes or the scale). An anchor oscillator, impact, seed lock (in the play section).
+- **Clean and even**: where fm or fold would make overtones the sample rate can't hold (they come back as notes that
+  aren't there), those nodes run two or four times faster inside, their table softened to what fits; gentle settings and
+  low notes cost nothing extra. Nodes at one pitch add up or cancel by where each starts in its cycle: a new note picks
+  those places so every harmonic has its usual strength, and slowly corrects what drift does to its level, so the same
+  key comes out equally loud each time and the beating stays.
 - **The filter's own envelope** (in the filter section): how far the filter opens (or, below 0, closes) as a note
   starts, in octaves, less when you play softly, with its attack, decay, sustain and release. With hits on, each hit
   opens its own node's filter; the cutoff's lane says how much of it each node takes.
@@ -140,7 +145,7 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
   *legato…* for its presets and finer controls.
 - **A plain init**: one node, a saw, the filter open, nothing moving the sound. *save as init* makes the sound you have
   your init (and every new majonez starts with it); *plain init* forgets it.
-- MPE, poly / mono / legato / poly legato with glide, 56 presets, undo / redo, A / B, MIDI learn, quality setting.
+- MPE, poly / mono / legato / poly legato with glide, 56 presets (matched in loudness), undo / redo, A / B, MIDI learn, quality setting.
 
 ## Building
 

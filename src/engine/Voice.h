@@ -26,6 +26,7 @@ struct BlockCtx
     SampleRegion smp;                     // the recording, and where it loops
     float srBase = 48000.f, srInt = 48000.f;
     int os = 1;                           // node audio runs at srBase * os
+    int over = 4;                         // fm and fold may run up to this many times faster than that, where they need it (1, 2, 4)
     int m = kCtl;                         // samples (at srBase) in this block, at most kCtl
     float dt = 0.f;                       // seconds per control block
     double time = 0.0;                    // engine seconds
@@ -163,6 +164,11 @@ private:
     SamplePlayer player;                             // the recording
     bool smpAgain = false, blending = false;         // start it over; some of it is heard (or still fading)
     int histAt = 0;
+    // evenness: nodes near one pitch add up or cancel by the luck of where each cycle starts, so the same key came out
+    // louder one time and softer the next. What the nodes would make without that luck, against what they made, since the
+    // note began (then over the last second or so): the note's level is brought to the first, slowly enough that the
+    // beating you hear as movement stays
+    float evenE = 0.f, evenA = 0.f, evenT = 0.f, evenG = 1.f, evenKeep = 1.f;
     std::array<float, kNumLFOs> lfoPh {}, lfoHold {}, lfoPrev {};
     std::array<float, kMaxNodes> hit {}, hitAtt {}, hitTop {};
     std::array<float, kMaxNodes> held {}, heard {};   // what the Observer took in (sees), and as each node fades in and out of it
@@ -195,6 +201,8 @@ private:
     float noteOffset (int i, float up, float down, float w, float tune, const BlockCtx& c) const noexcept;
     float lfoValue (int l, float ph, int shape) noexcept;
     void strike (int i, float top, bool hitsOn) noexcept;
+    void settle (int lanes, const WaveTable& wt) noexcept;
+    void evenOut (float alone, float together, float dt) noexcept;
     void setFormant (int i, float cut01, float res01, float ktMul, bool jumpNow, float invNS, float srInt) noexcept;
 };
 } // namespace mz

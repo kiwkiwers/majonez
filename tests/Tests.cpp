@@ -25,6 +25,7 @@ bool batch3Tests();
 bool batch4Tests();
 bool sampleTests();
 bool filterEnvelopeTests();
+bool qualityTests();
 void sampleShots (const juce::File& dir);
 
 namespace
@@ -128,6 +129,7 @@ int main (int argc, char** argv)
         if (only == "batch4") return batch4Tests() ? 0 : 1;
         if (only == "samples") return sampleTests() ? 0 : 1;
         if (only == "fenv") return filterEnvelopeTests() ? 0 : 1;
+        if (only == "quality") return qualityTests() ? 0 : 1;
         if (only == "sampleshots") { sampleShots (out); return 0; }
         if (only.startsWith ("shots")) goto window;
         if (only.startsWith ("swarm"))
@@ -275,6 +277,7 @@ int main (int argc, char** argv)
     if (! batch4Tests()) ++fails;
     if (! sampleTests()) ++fails;
     if (! filterEnvelopeTests()) ++fails;
+    if (! qualityTests()) ++fails;
     // ---- rough handling: two threads at once, random settings, every sample rate, one core and many
     {
         const bool longRun = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_LONG", {}).isNotEmpty();

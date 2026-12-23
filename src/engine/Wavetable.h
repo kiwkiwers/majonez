@@ -27,6 +27,8 @@ public:
     int frames() const noexcept { return nFrames; }
     // frame f at level m: sizeOf (m) + 1 samples (the last repeats the first, for interpolation)
     const float* frame (int f, int m) const noexcept { return data.data() + (size_t) f * perFrame + offsets[(size_t) m]; }
+    // the highest harmonic of a frame that still counts (within 60 dB of its strongest)
+    int topOf (int f) const noexcept { return (int) tops[(size_t) f]; }
     // a small picture of the table at pos (0..1 across the frames): n points of the shape
     void preview (float pos01, float* out, int n) const noexcept;
     // the full-band frames, kSize each (for saving a table of your own)
@@ -57,6 +59,7 @@ private:
     size_t perFrame = 0;
     std::array<size_t, kMips> offsets {};
     std::vector<float> data;
+    std::vector<uint16_t> tops;
 };
 
 // the factory tables, built once (the first time anything asks)

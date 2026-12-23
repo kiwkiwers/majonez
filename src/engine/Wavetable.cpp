@@ -218,9 +218,15 @@ std::unique_ptr<WaveTable> WaveTable::fromSpectra (const juce::String& name, con
     t->data.assign (t->perFrame * (size_t) t->nFrames, 0.f);
     std::vector<float> buf ((size_t) kSize * 2);
     std::vector<float> peaks ((size_t) t->nFrames, 0.f);
+    t->tops.assign ((size_t) t->nFrames, 1);
     for (int f = 0; f < t->nFrames; ++f)
     {
         const auto& sp = spectra[(size_t) f];
+        {
+            double most = 0.0;
+            for (int k = 1; k <= H && k < (int) sp.size(); ++k) most = std::max (most, std::norm (sp[(size_t) k]));
+            for (int k = std::min (H, (int) sp.size() - 1); k > 1; --k) if (std::norm (sp[(size_t) k]) > most * 1.0e-6) { t->tops[(size_t) f] = (uint16_t) k; break; }
+        }
         for (int m = 0; m < kMips; ++m)
         {
             const int n = sizeOf (m), keep = std::min (H >> m, m == 0 ? n / 2 : n / 2 - 1);

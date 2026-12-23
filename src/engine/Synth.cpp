@@ -516,6 +516,7 @@ void Synth::fillCtx (int m) noexcept
     const float* rv = in->real;
     ctx.norm = in->norm; ctx.links = in->links; ctx.gsrc = gsrc.data(); ctx.rain = in->rain;
     ctx.srBase = (float) sr; ctx.os = os; ctx.srInt = (float) sr * (float) os;
+    ctx.over = std::max (1, (nodeCap < kMaxNodes ? 2 : 4) / os / (sr > 80000.0 ? 2 : 1));
     ctx.m = m; ctx.dt = (float) m / (float) sr; ctx.time = time;
     // in time: the orbit and the Boundary's turn take a step of the grid (spin carries its way round)
     const bool inTime = rv[P::InTime] > 0.5f;
