@@ -163,6 +163,17 @@ void FramesView::paint (juce::Graphics& g)
         }
         if (differs) for (size_t k = 0; k < marks.size(); k += 3) frameAt (marks[k].first, marks[k].first * depthOf, withA (marks[k].second, 0.45f), 1.f);
     }
+    // the second table's wave there, if some of the nodes read it
+    const bool second = pr.uses (P::Lean);
+    if (second)
+    {
+        pr.tableNow (1).preview (pos, pts, 96);
+        pts[96] = pts[0];
+        const float ox = x0 + pos * depthOf * dx, oy = base - amp - pos * depthOf * dy;
+        juce::Path p;
+        for (int i = 0; i <= 96; ++i) { const float x = ox + (float) i / 96.f * fw, y = oy - pts[i] * amp; if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y); }
+        g.setColour (withA (C::cream, 0.55f)); g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
     // the position you set: the wave as it is, and over it what soft and the fm make of it now (the newest note's, as its fm
     // fades), one cycle on a note in the middle
     const float soft = liveNorm (P::FmSoft);
@@ -207,11 +218,21 @@ void FramesView::paint (juce::Graphics& g)
     const float tx = x0 + fw + depthOf * dx + 14.f;
     g.setFont (sans (11.f, 500)); g.setColour (accent);
     g.drawText (tb.name, juce::Rectangle<float> (tx, 2.f, W - tx, 14.f), juce::Justification::centredLeft, true);
-    g.setFont (mono (10.5f, 400)); g.setColour (C::body);
-    g.drawText (juce::String (n) + (n == 1 ? " frame" : " frames"), juce::Rectangle<float> (tx, 17.f, W - tx, 13.f), juce::Justification::centredLeft, false);
-    g.setColour (C::quiet);
     const int f = juce::jlimit (1, n, (int) std::lround (pos * (float) (n - 1)) + 1);
-    g.drawText ("at " + juce::String (f), juce::Rectangle<float> (tx, 30.f, W - tx, 13.f), juce::Justification::centredLeft, false);
+    const juce::Rectangle<float> l2 (tx, 17.f, W - tx, 13.f), l3 (tx, 30.f, W - tx, 13.f);
+    if (second)
+    {
+        // (the second table's name in the colour of its wave)
+        g.setFont (sans (11.f, 400)); g.setColour (withA (C::cream, 0.8f));
+        g.drawText ("+ " + pr.tableNow (1).name, l2, juce::Justification::centredLeft, true);
+        g.setFont (mono (10.5f, 400)); g.setColour (C::quiet);
+        g.drawText ("at " + juce::String (f) + " / " + juce::String (n), l3, juce::Justification::centredLeft, false);
+        return;
+    }
+    g.setFont (mono (10.5f, 400)); g.setColour (C::body);
+    g.drawText (juce::String (n) + (n == 1 ? " frame" : " frames"), l2, juce::Justification::centredLeft, false);
+    g.setColour (C::quiet);
+    g.drawText ("at " + juce::String (f), l3, juce::Justification::centredLeft, false);
 }
 
 // ---------------------------------------------------------------- what the Observer hears
@@ -340,7 +361,7 @@ namespace
 // two controls that share one cell, half each: the first, the second
 constexpr int kPairs[][2] = { { P::Spread, P::SpreadDn }, { P::ObsX, P::ObsY }, { P::Beam, P::BeamSweep },
                               { P::SmpTune, P::SmpFine }, { P::SmpStart, P::SmpEnd }, { P::SmpLoopA, P::SmpLoopB }, { P::SmpSpot, P::SmpPlace }, { P::SmpGrain, P::SmpDensity },
-                              { P::FEnvAmt, P::FEnvVel }, { P::FEnvA, P::FEnvD }, { P::FEnvS, P::FEnvR } };
+                              { P::NodeStart, P::StartBy }, { P::Ratio, P::FmSoft }, { P::Fold, P::Anchor }, { P::FEnvAmt, P::FEnvVel }, { P::FEnvA, P::FEnvD }, { P::FEnvS, P::FEnvR } };
 }
 
 // (with one of the two not shown, the other takes the whole cell)
@@ -351,7 +372,7 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
 {
     pitch = std::make_unique<PitchView> (h, "each dot is a node's pitch around the note you play, in its colour. the faint lines are where they snap");
     frames = std::make_unique<FramesView> (h);
-    frames->onLoad = [this] { if (onLoadTable) onLoadTable(); };
+    frames->onLoad = [this] { if (onLoadTable) onLoadTable (0); };
     sample = std::make_unique<SampleView> (h);
     sample->onLoad = [this] { if (onLoadSample) onLoadSample(); };
     sample->onEdit = [this] { if (onEditSample) onEditSample(); };
@@ -366,11 +387,11 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
     struct Def { int id; std::vector<int> params; Canvas* viz; const char* glyph; };
     const Def defs[] = {
         { SVoices, { P::Nodes, P::Snap, P::Spread, P::SpreadDn, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
-        { STimbre, { P::Table, P::Position, P::Fm, P::Ratio, P::FmSoft, P::FmFade, P::Net, P::NetMode, P::Fold, P::Anchor }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
+        { STimbre, { P::Table, P::Position, P::Table2, P::Lean, P::Fm, P::Ratio, P::FmSoft, P::FmFade, P::Fold, P::Anchor, P::Net, P::NetMode }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
         { SSample, { P::SmpMix, P::SmpMode, P::SmpRoot, P::SmpTune, P::SmpFine, P::SmpTrack, P::SmpLoop, P::SmpSpot, P::SmpPlace, P::SmpSpeed, P::SmpGrain, P::SmpDensity, P::SmpJitter,
                      P::SmpStart, P::SmpEnd, P::SmpLoopA, P::SmpLoopB, P::SmpFade, P::SmpStagger }, sample.get(), "M4 8V8.1M9 5V11M14 2V14M19 6V10M24 3V13M29 6.5V9.5M34 5V11M39 7V9M44 6V10M49 7.5V8.5M53 8V8.1" },
         { SFilter, { P::FMode, P::FModel, P::Cutoff, P::Res, P::KeyTrack, P::Noise, P::FQuant, P::FEnvAmt, P::FEnvVel, P::FEnvA, P::FEnvD, P::FEnvS, P::FEnvR }, filter.get(), "M2 6H30Q38 6 42 3Q46 12 54 14" },
-        { SEnvelope, { P::Att, P::Dec, P::Sus, P::Rel, P::NodeAtt, P::NodeRel, P::VelSens, P::Level }, amp.get(), "M2 14L8 2L18 8H40L54 14" },
+        { SEnvelope, { P::Att, P::Dec, P::Sus, P::Rel, P::NodeAtt, P::NodeRel, P::NodeLen, P::NodeStart, P::StartBy, P::VelSens, P::Level }, amp.get(), "M2 14L8 2L18 8H40L54 14" },
         { SField, { P::ObsX, P::ObsY, P::Reach, P::Focus, P::ObsMove, P::ObsPace, P::Beam, P::BeamSweep, P::Bound, P::Shape, P::Scale, P::Spin }, reach.get(), "" },
         { SMotion, { P::Speed, P::Chaos, P::Impact, P::Path, P::Orbit, P::Scatter, P::Gravity, P::Repel, P::Strobe }, motion.get(), "M4 8C12 -2 20 18 28 8S44 -2 52 8" },
         { STrigger, { P::Trig, P::Sees, P::RytmOn, P::RytmDiv, P::RytmTuning, P::RytmFold, P::RytmLen, P::RytmDepth }, trigger.get(), "M4 14V8M11 14V12M18 14V4M25 14V12M32 14V8M39 14V12M46 14V4M53 14V12" },
@@ -393,7 +414,7 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
             auto kn = std::make_unique<Knob> (h, p, 30.f);
             kn->setBar (hue);
             if (p == P::Speed || p == P::Spin) kn->setHelp (synthParam (p).help + ". in time (the top bar), it takes a step of the song's grid");
-            if (p == P::Table) kn->onLoad = [this] { if (onLoadTable) onLoadTable(); };
+            if (p == P::Table || p == P::Table2) kn->onLoad = [this, p] { if (onLoadTable) onLoadTable (p == P::Table2 ? 1 : 0); };
             if (p == P::SpreadDn) kn->setLabel ("down");          // it sits right beside "spread up"
             if (p == P::ObsX) kn->setLabel ("x");                  // x and y share a cell
             if (p == P::ObsY) kn->setLabel ("y");
@@ -423,6 +444,7 @@ bool Sections::shown (int p) const
     auto& pr = host.proc();
     const int mode = (int) pr.value (P::Mode);
     if (p == P::Shape || p == P::Scale || p == P::Spin) return pr.value (P::Bound) > 0.5f;       // (no Boundary: nothing to shape)
+    if (p == P::StartBy) return pr.uses (P::NodeStart);                                          // (the nodes start together: no first)
     if (p == P::Voices) return mode == 0 || mode == 3;                                           // (mono and legato: one voice)
     if (p == P::LegStyle || p == P::LegTime || p == P::LegXfade || p == P::LegWindow) return mode == 3;
     if (p >= P::SmpMix && p <= P::SmpJitter)
@@ -500,6 +522,7 @@ void Sections::resized()
             const int p = s.params[j];
             s.bars[j]->setVisible (shown (p));
             if (! shown (p)) continue;
+            if (p == P::NodeStart) s.bars[j]->setLabel (halfFirst (p) ? juce::String ("start") : synthParam (p).name);
             if (halfFirst (p)) { s.bars[j]->setBounds (x, yy, (colW - 4) / 2, Knob::kBarH); continue; }
             if (halfSecond (p)) { s.bars[j]->setBounds (x + (colW + 4) / 2, yy, colW - (colW + 4) / 2, Knob::kBarH); ++cell; continue; }
             s.bars[j]->setBounds (x, yy, colW, Knob::kBarH);
@@ -555,16 +578,17 @@ void Sections::tick()
     }
     // the network: the first fm said on its bar, and what the amount does in pull
     {
-        const int mode = (int) host.proc().value (P::NetMode), now = mode == 3 ? 2 : (mode == 0 && host.proc().value (P::NetFirst) > 0.5f ? 1 : (mode == 1 && host.proc().value (P::RingFirst) > 0.5f ? 3 : 0));
+        const int mode = (int) host.proc().value (P::NetMode), now = mode == 3 ? 2 : (mode == 0 && host.proc().value (P::NetFirst) > 0.5f ? 1 : (mode == 1 && host.proc().value (P::RingFirst) > 0.5f ? 3 : (mode == 2 && host.proc().value (P::DriveFirst) > 0.5f ? 4 : 0)));
         if (now != netShown)
         {
             netShown = now;
             for (auto& b : secs[(size_t) STimbre]->bars)
                 if (b->getParam() == P::Net)
                 {
-                    b->setLabel (now == 1 || now == 3 ? juce::String ("network (first)") : synthParam (P::Net).name);
+                    b->setLabel (now == 1 || now >= 3 ? juce::String ("network (first)") : synthParam (P::Net).name);
                     b->setHelp (now == 1 ? juce::String ("network amount: this sound has the first network fm, as it was made with. right-click for the new one: clear instead of rough")
                                 : now == 3 ? juce::String ("network amount: this sound has the first network ring, as it was made with. right-click for the new one: as loud all the way up")
+                                : now == 4 ? juce::String ("network amount: this sound has the first network drive, as it was made with. right-click for the new one: it no longer chokes near the top")
                                 : now == 2 ? juce::String ("network amount: from how far nodes pull each other into tune. low: only when they nearly touch. all the way up: the whole swarm")
                                            : synthParam (P::Net).help);
                 }
@@ -605,7 +629,7 @@ juce::String Sections::mainValue (int k) const
         case SVoices: return juce::String ((int) pr.value (P::Nodes)) + " nodes";
         case STimbre:
         {
-            auto t = pr.tableNow().name + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + pr.frameName (pr.norm (P::Position));
+            auto t = pr.tableNow().name + (pr.uses (P::Lean) ? " + " + pr.tableNow (1).name : juce::String()) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + pr.frameName (pr.norm (P::Position));
             if (t.length() > 26) t = t.substring (0, 25) + juce::String (juce::CharPointer_UTF8 ("\xe2\x80\xa6"));
             return t;
         }

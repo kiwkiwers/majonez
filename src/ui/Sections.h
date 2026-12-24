@@ -75,7 +75,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     std::function<void (int)> onTouch;              // a value grabbed (the lane follows the node controls)
-    std::function<void()> onLoadTable;
+    std::function<void (int)> onLoadTable;                 // 0 the table, 1 the second one
     std::function<void()> onLoadSample, onEditSample;   // the recording: a file, the editor
     std::function<void()> onLanes;               // the rhythm lanes' editor
     std::function<void()> onLegato;              // the poly legato pop-up (its presets and finer controls)

@@ -44,17 +44,17 @@ namespace P { enum : int {
     // the one grid: in time, its feel and swing; the controls kept free of it
     InTime, Feel, Swing, SpeedFree, SpinFree, HitsFree,
     // the sound of each node
-    Table, Position, Snap, Spread, SpreadDn, Octave, Fine, Root, ScaleType,
+    Table, Position, Table2, Lean, Snap, Spread, SpreadDn, Octave, Fine, Root, ScaleType,
     Tune, Detune, Doppler, Level, Pan, Width,
     Fm, Ratio, FmSoft, FmFade, FmFirst,                      // soft: the wave made smoother before it is bent; fade: the fm's own time; the first fm
-    Net, NetMode, NetFirst, RingFirst, Fold, Anchor,         // (the first network fm and ring: how they were before)
+    Net, NetMode, NetFirst, RingFirst, DriveFirst, Fold, Anchor,   // (the first network fm, ring and drive: how they were before)
     // a recording of your own, beside the wave or in its place
     SmpMix, SmpMode, SmpRoot, SmpTune, SmpFine, SmpTrack, SmpStart, SmpEnd, SmpLoop, SmpLoopA, SmpLoopB, SmpFade,
     SmpStagger, SmpSpot, SmpPlace, SmpSpeed, SmpGrain, SmpDensity, SmpJitter,
     FMode, FModel, Cutoff, Res, KeyTrack, Noise, FQuant,
     FEnvAmt, FEnvVel, FEnvA, FEnvD, FEnvS, FEnvR,            // the filter's own envelope
     // envelopes
-    Att, Dec, Sus, Rel, NodeAtt, NodeRel, VelSens,
+    Att, Dec, Sus, Rel, NodeAtt, NodeRel, NodeLen, NodeStart, StartBy, VelSens,
     E2A, E2D, E2S, E2R, E3A, E3D, E3S, E3R,
     // lfos
     L1Rate, L1Shape, L1Free, L1Grid, L1Retrig,
@@ -88,11 +88,11 @@ constexpr int lfoParam (int lfo, int k) noexcept { return P::L1Rate + lfo * 5 + 
 enum class Scope : uint8_t { None, Node, Voice, Global };
 
 // the controls every node has its own value of (in this order: the node lanes, Voice's per-node values)
-constexpr int kNodeTargets = 21;
+constexpr int kNodeTargets = 24;
 constexpr int kNodeTarget[kNodeTargets] = { P::Speed, P::Chaos, P::Position, P::Spread, P::Fine, P::Fm, P::Ratio, P::Net, P::Fold,
                                             P::Cutoff, P::Res, P::Tune, P::Detune, P::Doppler, P::Level, P::Pan, P::Noise, P::SpreadDn,
-                                            P::SmpMix, P::SmpSpot, P::FmSoft };
-namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn, SmpMix, SmpSpot, FmSoft }; }
+                                            P::SmpMix, P::SmpSpot, P::FmSoft, P::Lean, P::NodeLen, P::NodeStart };
+namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn, SmpMix, SmpSpot, FmSoft, Lean, Len, Start }; }
 // the one grid: the division a control takes when in time (-1: none) and its keep-free switch (-1: none)
 inline int gridParamOf (int p) noexcept
 {
@@ -171,6 +171,15 @@ inline float tNodeAtt (float v) noexcept { return v < 0.002f ? 0.f : 0.001f * st
 inline float tNodeRel (float v) noexcept { return v < 0.002f ? 0.f : 0.002f * std::pow (2500.f, v); }     // 2 ms .. 5 s
 inline float vNodeAtt (float t) noexcept { return t < 0.001f ? 0.f : juce::jlimit (0.f, 1.f, std::log (t / 0.001f) / std::log (2000.f)); }
 inline float vNodeRel (float t) noexcept { return t < 0.002f ? 0.f : juce::jlimit (0.f, 1.f, std::log (t / 0.002f) / std::log (2500.f)); }
+// how long a node lasts once it sounds (all the way up: for as long as the note), and how long the last node waits to come in
+inline bool lenHeld (float v) noexcept { return v > 0.997f; }
+inline float tNodeLen (float v) noexcept { return 0.05f * std::pow (400.f, v); }                              // 50 ms .. 20 s
+inline float vNodeLen (float t) noexcept { return juce::jlimit (0.f, 1.f, std::log (std::max (0.05f, t) / 0.05f) / std::log (400.f)); }
+inline float tNodeStart (float v) noexcept { return v < 0.002f ? 0.f : 0.01f * std::pow (1000.f, v); }        // 10 ms .. 10 s
+inline float vNodeStart (float t) noexcept { return t < 0.01f ? 0.f : juce::jlimit (0.f, 1.f, std::log (t / 0.01f) / std::log (1000.f)); }
+// the second table: how far a node leans to it, at knob k. Each crosses over at its own point along the knob (own: 0..1), so
+// half way up some nodes read one table, some the other, and a few are in between
+inline float leanOf (float k, float own) noexcept { const float x = clamp01 (2.f * k - own); return x * x * (3.f - 2.f * x); }
 // sees: how long the Observer holds what it heard (0: all the time)
 inline double seesBeats (int i) noexcept { static const double b[] = { 0, 4, 2, 1, 0.5, 0.25, 0.125 }; return b[juce::jlimit (0, 6, i)]; }
 // the recording: how far apart the nodes start, how long a grain is, how many at once, how far a grain strays

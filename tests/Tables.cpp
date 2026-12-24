@@ -217,19 +217,19 @@ bool wavetableTests()
         file.deleteFile();
         auto q = fresh();
         q->setStateInformation (mb.getData(), (int) mb.getSize());
-        bool same = q->userTable != nullptr && q->tableNow().frames() == 32;
+        bool same = q->userTables[0] != nullptr && q->tableNow().frames() == 32;
         double worst = 0.0;
         for (int f = 0; same && f < 32; ++f) for (int i = 0; i < 2048; ++i) worst = std::max (worst, (double) std::abs (q->tableNow().frame (f, 0)[i] - p->tableNow().frame (f, 0)[i]));
         expect (same && worst < 2e-3 && q->tableNow().hash == hash && (int) q->value (P::Table) == Wavetables::userIndex(),
                 juce::String::formatted ("it comes back with the session, the file gone (off by %.1g)", worst));
         // undo and A / B by fingerprint: another table, then back
         const auto before = p->captureSound();
-        const auto* ptr = p->userTable.get();
+        const auto* ptr = p->userTables[0].get();
         p->setUserTable (std::shared_ptr<const WaveTable> (WaveTable::fromAudio ("other", snd.data(), 4000)));
         p->applySound (before);
-        expect (p->userTable.get() == ptr, "undo brings the same table back (no file, no copy)");
+        expect (p->userTables[0].get() == ptr, "undo brings the same table back (no file, no copy)");
         p->initSound();
-        expect (p->userTable == nullptr && (int) p->value (P::Table) == 0, "a new sound has no table of its own");
+        expect (p->userTables[0] == nullptr && (int) p->value (P::Table) == 0, "a new sound has no table of its own");
         // your own, with none: the classic table plays
         p->setValue (P::Table, (float) Wavetables::userIndex());
         const auto none = play (*p, 0.3);
@@ -267,6 +267,7 @@ bool wavetableTests()
         auto p = fresh();
         p->setValue (P::Table, (float) Wavetables::userIndex());
         p->setValue (P::Nodes, 24.f);
+        p->setValue (P::Table2, (float) Wavetables::userIndex()); p->setValue (P::Lean, 0.5f);
         std::atomic<bool> stop { false };
         std::atomic<int> blocks { 0 };
         std::thread audio ([&] {
@@ -287,7 +288,7 @@ bool wavetableTests()
         while (juce::Time::getMillisecondCounter() < until)
         {
             const int len = 3000 + (swaps * 977) % 20000;
-            p->setUserTable (std::shared_ptr<const WaveTable> (WaveTable::fromAudio ("t" + juce::String (swaps), snd.data(), len)));
+            p->setUserTable (std::shared_ptr<const WaveTable> (WaveTable::fromAudio ("t" + juce::String (swaps), snd.data(), len)), {}, swaps % 3 == 0 ? 1 : 0);      // (the second table too)
             if (swaps % 5 == 0) p->applySound (p->captureSound());
             if (swaps % 7 == 0) p->setValue (P::Table, (float) (swaps % (Wavetables::userIndex() + 1)));
             p->freeRetired();

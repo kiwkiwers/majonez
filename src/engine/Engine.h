@@ -54,7 +54,7 @@ public:
     std::atomic<float> peakL { 0.f }, peakR { 0.f }, cpu { 0.f }, limiterGr { 0.f };
     std::atomic<int> synthBad { 0 };                 // ... of which the voices were to blame
     // a wavetable of your own: swapped by the editor; an old one may be freed once blocksDone has moved on twice
-    std::atomic<const WaveTable*> userTable { nullptr };
+    std::atomic<const WaveTable*> userTable { nullptr }, userTable2 { nullptr };
     std::atomic<const Sample*> sample { nullptr };         // a recording of your own, likewise
     std::atomic<uint64_t> blocksDone { 0 };
     std::atomic<float> synthPeak { 0.f };

@@ -701,7 +701,7 @@ void MajonezProcessor::initSound()
     setCustomScale (kMajorMask);
     engine.setRhythm (RhythmLanes());
     engine.setObsPath (ObsPath());
-    setUserTable (nullptr);
+    setUserTable (nullptr); setUserTable (nullptr, {}, 1);
     setSample (nullptr);
     sampleWanted.clear(); samplePending = false;            // (one still being read is for the sound before)
     for (auto& ln : lanes) ln = NodeLane();

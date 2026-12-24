@@ -22,6 +22,7 @@ struct BlockCtx
     const float* norm = nullptr;          // knob values 0..1 [kNumParams]
     const LinkSet* links = nullptr;
     const WaveTable* table = nullptr;     // the wavetable the nodes read
+    const WaveTable* table2 = nullptr;    // ... and the second one, for those that lean to it
     const float* gsrc = nullptr;          // global sources [kSrcSlots] (lfos: the free-running waves)
     SampleRegion smp;                     // the recording, and where it loops
     float srBase = 48000.f, srInt = 48000.f;
@@ -40,7 +41,8 @@ struct BlockCtx
     int nodes = 32, snap = 1, root = 0, netMode = 0, octave = 0;
     uint32_t intervals = kHarmonicIntervals;
     bool tuneSteps = false, ratioSteps = false, posSteps = false;
-    bool fmFirst = false, netFirst = false, ringFirst = false;      // fm, and fm and ring between neighbours, as sounds from before had them
+    bool fmFirst = false, netFirst = false, ringFirst = false, driveFirst = false;   // fm, and fm, ring and drive between neighbours, as sounds from before had them
+    int startBy = 0;                      // node start: which nodes come in first (0 low, 1 high, 2 near, 3 far, 4 by chance, 5 as drawn)
     int hitsFrom = 0;                     // 1 the walls, 2 the rhythm lanes
     bool seeStep = true;                  // sees: the Observer takes in the swarm afresh (all the time: every block)
     std::array<float, 4> laneHit {};      // rhythm lanes: a step falls in this block (its strength: 0.7 a hit, 1 an accent)
@@ -81,6 +83,7 @@ struct VoiceView
     int stage = 0;
     bool released = false;
     std::array<float, kMaxNodes> x {}, y {}, w {}, hit {}, pos {}, pitch {}, cut {}, level {}, drift {}, nseq {}, smp {};   // smp: where in the recording (below 0: nowhere)
+    std::array<float, kMaxNodes> alive {};   // how much of it there is: 0 before it comes in, 1, and down as it dies away
     float spinA = 0.f, shape = 0.f, scale = 1.f, warp = 0.f, warpT = 0.f;
     bool open = false;                    // no Boundary: the whole field
 };
@@ -126,7 +129,7 @@ public:
     int nodeCount() const noexcept { return nodesNow; }
     void copySwarmFrom (const Voice& o) noexcept { sw = o.sw; }                          // one swarm for the whole chord
     void kickSwarm (float amount) noexcept { if (active && nodesNow > 0) sw.kick (amount, nodesNow); }
-    float level() const noexcept { return amp.v; }
+    float level() const noexcept { return entering ? loudest() : amp.v; }
     // for what every note shares (the effects, the sends): this note's sources as one value each. Per note: as they
     // are; per node: the swarm as a whole (how much the Observer hears on average, where its centre is, node 1's drift
     // and sequencer step)
@@ -162,6 +165,19 @@ private:
     Env amp, env2, env3, fenv;
     std::array<Env, kMaxNodes> fenvN {};              // the filter's envelope, one a node: with hits on, each hit starts it
     std::array<float, kMaxNodes> fenvHit {};         // ... as strong as the hit
+    // node start: the nodes come in one after another, each with the note's envelope of its own from there (entering);
+    // since: how long ago the note began; turnAt: where in the line each is (0 first .. 1 last)
+    bool entering = false, enterAgain = false, placed = false;
+    float since = 0.f;
+    std::array<Env, kMaxNodes> ampN {};
+    std::array<bool, kMaxNodes> entered {};
+    std::array<float, kMaxNodes> turnAt {};
+    // node length: what is left of each node (lifeUp: it was hit or played again, and rises back)
+    std::array<float, kMaxNodes> life {};
+    std::array<bool, kMaxNodes> lifeUp {};
+    void placeNodes (const BlockCtx& c, int N) noexcept;
+    bool sounding() const noexcept;                   // (entering: is any of them still in its envelope)
+    float loudest() const noexcept;
     std::array<float, kMaxNodes> tuned {};            // pull: how far each node is moved into tune (semitones)
     float fmNow = 1.f;                                // how much of its fm the note has now
     float fmZ = 1.f;                                  // the fm's fade: 1 as the note starts, going to 0; with hits on, one a node
@@ -206,7 +222,7 @@ private:
     float noteOffset (int i, float up, float down, float w, float tune, const BlockCtx& c) const noexcept;
     float lfoValue (int l, float ph, int shape) noexcept;
     void strike (int i, float top, bool hitsOn) noexcept;
-    void settle (int lanes, const WaveTable& wt, bool fmFirst) noexcept;
+    void settle (int lanes, const WaveTable& wt, const WaveTable& wt2, bool fmFirst) noexcept;
     void evenOut (float alone, float together, float dt) noexcept;
     void setFormant (int i, float cut01, float res01, float ktMul, bool jumpNow, float invNS, float srInt) noexcept;
 };

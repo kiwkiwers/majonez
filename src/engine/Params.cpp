@@ -153,6 +153,10 @@ std::vector<ParamInfo> build()
          "table: which wavetable the nodes read. classic is the first majonez's 18 shapes; the others morph smoothly through 32 frames; your own is one you load or drop on the window");
     b.f ("position", "position", "timbre", 0.f, 17.f, 3.4f, Scope::Node, [] (float v) { return juce::String (juce::roundToInt (v / 17.f * 100.f)) + "%"; },
          "position: where in the table each node reads (all the way left, the first frame; right, the last)");
+    b.c ("table2", "second table", "timbre", Wavetables::names(), 10,
+         "second table: another wavetable, for some of the nodes: how many is on the bar beside it");
+    b.f ("lean", "reads second", "timbre", 0.f, 1.f, 0.f, Scope::Node, [] (float v) { return v < 0.005f ? juce::String ("none") : v > 0.995f ? juce::String ("all") : pctText (v); },
+         "reads second: how much of the swarm reads the second table. each node goes over at its own point, so half way up the two tables play side by side. draw it across the nodes, or link it");
     b.c ("snap", "snap", "pitch", { "free", "intervals", "scale" }, 1,
          "snap: free lets the nodes drift anywhere; intervals keeps them on the intervals you pick, from the note you play (octaves and fifths to start); scale keeps them on a key's notes. pick the notes on the lines above");
     b.f ("spread", "spread up", "pitch", 0.f, 1.f, 0.32f, Scope::Node, pct,
@@ -194,6 +198,7 @@ std::vector<ParamInfo> build()
          "network mode, between each node and its nearest: fm bends one with the other\xe2\x80\x99s tone; ring multiplies them; drive pushes them into each other; pull brings them into tune as they come close, and lets go as they part");
     b.b ("netFirst", "the first network fm", "network", false, "the first network fm: how it was made in sounds from before: rough, and wild when turned up").automatable = false;
     b.b ("ringFirst", "the first network ring", "network", false, "the first network ring: how it was made in sounds from before: quieter as it is turned up, and silent at the top").automatable = false;
+    b.b ("driveFirst", "the first network drive", "network", false, "the first network drive: how it was made in sounds from before: rough, and near the top it chokes").automatable = false;
     b.f ("fold", "fold", "fold", 0.f, 1.f, 0.12f, Scope::Node, pct, "fold amount: folds the wave back on itself for new harmonics, even from a sine");
     b.f ("anchor", "anchor", "fold", 0.f, 1.f, 0.f, Scope::Voice, pct,
          "anchor: a steady oscillator right on the note, under the swarm, that the field never moves");
@@ -264,6 +269,12 @@ std::vector<ParamInfo> build()
          "node attack: how each node fades in as the Observer comes to hear it (with hits: each hit's attack)");
     b.f ("nodeRel", "node release", "amp", 0.f, 1.f, 0.552f, Scope::Voice, [] (float v) { return v < 0.002f ? juce::String ("at once") : timeText (tNodeRel (v)); },
          "node release: how each node fades out as it leaves the Observer's hearing (with hits: how long each hit rings)");
+    b.f ("nodeLen", "node length", "amp", 0.f, 1.f, 1.f, Scope::Node, [] (float v) { return lenHeld (v) ? juce::String ("held") : timeText (tNodeLen (v)); },
+         "node length: how long each node lasts while you hold the note. high ones die away sooner, as on strings and bells, and each a little by its own luck. held: as long as the note (with hits, each hit starts it over)");
+    b.f ("nodeStart", "node start", "amp", 0.f, 1.f, 0.f, Scope::Node, [] (float v) { return v < 0.002f ? juce::String ("together") : timeText (tNodeStart (v)); },
+         "node start: the nodes come in one after another, the last one this long after the note: a strum when short, a slow bloom when long. each starts with the note's own attack and decay");
+    b.c ("startBy", "first in", "amp", { "low", "high", "near", "far", "chance", "drawn" }, 0,
+         "first in: which nodes start first: the low or the high ones, the ones near the Observer or far from it, or by chance. drawn: each waits as long as its own node start says (draw it across the nodes, or link it)");
     b.f ("velsens", "velocity", "amp", 0.f, 1.f, 0.7f, Scope::None, pct, "velocity: how much louder playing harder makes it");
     const char* envName[] = { "env 2", "env 3" };
     const char* eid[2][4] = { { "e2a", "e2d", "e2s", "e2r" }, { "e3a", "e3d", "e3s", "e3r" } };

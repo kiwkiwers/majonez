@@ -527,7 +527,7 @@ void libraryTests()
     p->setUserTable (nullptr);
     p->clearTableCacheForTests();
     p->applySound (t);
-    expect (p->userTable != nullptr && p->userTable->frames() == 256, "... and comes back from it");
+    expect (p->userTables[0] != nullptr && p->userTables[0]->frames() == 256, "... and comes back from it");
     dir.deleteRecursively();
 }
 } // namespace

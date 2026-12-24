@@ -20,6 +20,7 @@ struct SynthIn
     double bpm = 120.0, ppq = 0.0;
     bool playing = false;
     long long clock = 0;                  // the engine's sample clock at the block start
+    const WaveTable* userTable2 = nullptr;  // ... and for the second table
     const WaveTable* userTable = nullptr; // a table of your own (lives at least to the end of this block)
     const Sample* sample = nullptr;       // a recording of your own (likewise)
     uint32_t intervals = kHarmonicIntervals;   // snap = intervals: which

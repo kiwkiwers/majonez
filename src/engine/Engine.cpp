@@ -107,7 +107,7 @@ void Engine::process (float* L, float* R, int n, const juce::MidiBuffer& midi, c
     SynthIn si;
     si.norm = norm.data(); si.real = real.data(); si.links = &ls; si.rain = &rain; si.sala = &sala;
     si.bpm = host.bpm; si.ppq = host.ppq; si.playing = host.playing; si.clock = clock;
-    si.userTable = userTable.load();
+    si.userTable = userTable.load(); si.userTable2 = userTable2.load();
     si.sample = sample.load();
     si.intervals = intervals.load (std::memory_order_relaxed);
     {

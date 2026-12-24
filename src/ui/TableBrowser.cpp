@@ -9,7 +9,7 @@ namespace
 const juce::String kFavs = "favourites", kPicks = "majonez's picks";
 }
 
-TableBrowser::TableBrowser (UiHost& h) : host (h)
+TableBrowser::TableBrowser (UiHost& h, int w) : host (h), which (w)
 {
     setWantsKeyboardFocus (true);
     search.setFont (sans (12.f, 500));
@@ -36,9 +36,10 @@ TableBrowser::TableBrowser (UiHost& h) : host (h)
     rescan();
     // start where the table in use is
     auto& pr = host.proc();
-    const int t = (int) pr.value (P::Table);
-    juce::String want = t < Wavetables::userIndex() ? "b:" + juce::String (t) : pr.libraryChoice;
-    if (t == Wavetables::userIndex() && pr.userTablePath.isNotEmpty() && ! pr.userTablePath.startsWith ("majonez:")) want = "f:" + pr.userTablePath;
+    const int t = (int) pr.value (MajonezProcessor::tableParam (which));
+    const auto& path = pr.userTablePaths[(size_t) which];
+    juce::String want = t < Wavetables::userIndex() ? "b:" + juce::String (t) : pr.libraryChoice[(size_t) which];
+    if (t == Wavetables::userIndex() && path.isNotEmpty() && ! path.startsWith ("majonez:")) want = "f:" + path;
     if (const auto* e = pr.library.find (want))
     {
         setCategory (cats.indexOf (e->category));
@@ -159,9 +160,9 @@ void TableBrowser::choose (int row)
     host.proc().chooseLibraryTable (*e, [safe, name] (bool ok, const juce::String& err) {
         if (safe == nullptr) return;
         safe->loadingId.clear();
-        safe->host.showHelp (ok ? "table: " + name : err);
+        safe->host.showHelp (ok ? (safe->which == 1 ? "second table: " : "table: ") + name : err);
         safe->repaint();
-    });
+    }, which);
     repaint();
 }
 
@@ -252,7 +253,7 @@ void TableBrowser::paint (juce::Graphics& g)
     g.setColour (C::card); g.fillRoundedRectangle (r.reduced (2.f), 12.f);
     g.setColour (withA (C::sub, 0.18f)); g.drawRoundedRectangle (r.reduced (2.5f), 12.f, 1.f);
     g.setFont (sans (13.f, 600)); g.setColour (C::cream);
-    g.drawText ("tables", juce::Rectangle<float> (20.f, 12.f, 70.f, 24.f), juce::Justification::centredLeft, false);
+    g.drawText (which == 1 ? "2nd table" : "tables", juce::Rectangle<float> (20.f, 12.f, 74.f, 24.f), juce::Justification::centredLeft, false);
     const auto timbre = sectionHue (STimbre);
 
     // the categories
@@ -338,8 +339,8 @@ void TableBrowser::paint (juce::Graphics& g)
         g.setFont (sans (10.5f, 400)); g.setColour (C::sub);
         juce::StringArray lines;
         lines.add (e.category + (e.pick ? juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 a pick")) : juce::String()));
-        const bool inUse = (int) pr.value (P::Table) == (e.factory >= 0 ? e.factory : Wavetables::userIndex()) && (e.factory >= 0 || pr.libraryChoice == e.id) && loadingId.isEmpty();
-        if (inUse) lines.add (juce::String (pr.tableNow().frames()) + " frames, in use");
+        const bool inUse = (int) pr.value (MajonezProcessor::tableParam (which)) == (e.factory >= 0 ? e.factory : Wavetables::userIndex()) && (e.factory >= 0 || pr.libraryChoice[(size_t) which] == e.id) && loadingId.isEmpty();
+        if (inUse) lines.add (juce::String (pr.tableNow (which).frames()) + " frames, in use");
         else if (loadingId == e.id) lines.add (juce::String (juce::CharPointer_UTF8 ("loading\xe2\x80\xa6")));
         if (e.merged >= 0) lines.add ("one cycle from each of " + juce::String ((int) e.members.size()) + " old synths, morphed: position picks a synth");
         else if (e.file != juce::File()) lines.add (e.file.getFileName());

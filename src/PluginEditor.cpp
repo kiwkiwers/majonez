@@ -250,7 +250,7 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     soundPage.addAndMakeVisible (*sections);
     sections->setBounds (774, 64, 402, 500);
     sections->onTouch = [this] (int prm) { const int t = nodeTargetOf (prm); if (t >= 0) { lane->setTarget (t); bigLane->setTarget (t); } };
-    sections->onLoadTable = [this] { openTableBrowser(); };
+    sections->onLoadTable = [this] (int which) { openTableBrowser (which); };
     sections->onLoadSample = [this] { loadSampleFile(); };
     sections->onEditSample = [this] { openSampleEditor(); };
     sections->onLanes = [this] { setRhythmEditor (! rhythmOpen); };
@@ -372,22 +372,22 @@ void MajonezEditor::setBigLane (bool open)
     showHelp (open ? "the lane, bigger: draw each node exactly; shift-drag sets one node finely. smaller (or esc) puts it back" : juce::String());
 }
 
-void MajonezEditor::openTableBrowser()
+void MajonezEditor::openTableBrowser (int which)
 {
-    if (tableBrowser != nullptr) { closeTableBrowser(); return; }
+    if (tableBrowser != nullptr) { const bool same = tableBrowser->whichTable() == which; closeTableBrowser(); if (same) return; }
     closePopovers();
     closeSampleEditor();
     setBigLane (false);
     if (fxPage) setPage (false);
-    tableBrowser = std::make_unique<TableBrowser> (*this);
+    tableBrowser = std::make_unique<TableBrowser> (*this, which);
     tableBrowser->onClose = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MajonezEditor> (this)] { if (safe != nullptr) safe->closeTableBrowser(); }); };
-    tableBrowser->onFile = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MajonezEditor> (this)] { if (safe != nullptr) { safe->closeTableBrowser(); safe->loadTableFile(); } }); };
+    tableBrowser->onFile = [this, which] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MajonezEditor> (this), which] { if (safe != nullptr) { safe->closeTableBrowser(); safe->loadTableFile (which); } }); };
     content.addAndMakeVisible (*tableBrowser);
     tableBrowser->setBounds (24, 64, 722, 500);
     tableBrowser->toFront (true);
     overlay->toFront (false);
     tableBrowser->grabKeyboardFocus();
-    showHelp ("the tables: choose one and it plays at once. up and down for the next, left and right for the next category, the star keeps a favourite");
+    showHelp (juce::String (which == 1 ? "the second table" : "the tables") + ": choose one and it plays at once. up and down for the next, left and right for the next category, the star keeps a favourite");
 }
 
 void MajonezEditor::closeTableBrowser()
@@ -573,29 +573,31 @@ void MajonezEditor::placeModEditor()
 }
 
 // ---------------------------------------------------------------- a wavetable of your own
-void MajonezEditor::loadTableFile()
+void MajonezEditor::loadTableFile (int which)
 {
-    auto start = processor.userTablePath.isNotEmpty() ? juce::File (processor.userTablePath).getParentDirectory()
+    const auto& mine = processor.userTablePaths[(size_t) which];
+    auto start = mine.isNotEmpty() && ! mine.startsWith ("majonez:") ? juce::File (mine).getParentDirectory()
                                                        : (settings->tableFolder().isNotEmpty() ? juce::File (settings->tableFolder())
                                                                                                 : juce::File::getSpecialLocation (juce::File::userDocumentsDirectory));
     chooser = std::make_unique<juce::FileChooser> ("a wavetable, a single cycle or any sound", start, "*.wav;*.wave;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
     juce::Component::SafePointer<MajonezEditor> safe (this);
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc) {
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe, which] (const juce::FileChooser& fc) {
         if (safe == nullptr) return;
         const auto f = fc.getResult();
-        if (f.existsAsFile()) safe->tableLoaded (f);
+        if (f.existsAsFile()) safe->tableLoaded (f, which);
     });
 }
 
-void MajonezEditor::tableLoaded (const juce::File& f)
+void MajonezEditor::tableLoaded (const juce::File& f, int which)
 {
     juce::String err;
-    if (processor.loadTable (f, err))
+    if (processor.loadTable (f, err, which))
     {
+        if (which == 1) processor.hearSecond();
         settings->setTableFolder (f.getParentDirectory().getFullPathName());
         sections->open (STimbre);
-        const int n = processor.tableNow().frames();
-        showHelpIn ("your wavetable: " + processor.tableNow().name + ", " + juce::String (n) + (n == 1 ? " frame" : " frames")
+        const int n = processor.tableNow (which).frames();
+        showHelpIn ((which == 1 ? "your second wavetable: " : "your wavetable: ") + processor.tableNow (which).name + ", " + juce::String (n) + (n == 1 ? " frame" : " frames")
                     + ". it is kept with the sound (and in presets you save)", sectionHue (STimbre));
     }
     else showHelpIn (err, C::hot);

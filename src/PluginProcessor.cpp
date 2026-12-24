@@ -108,7 +108,7 @@ MajonezProcessor::~MajonezProcessor()
     alive->store (false);
     libPool.removeAllJobs (true, 4000);
     samplePool.removeAllJobs (true, 8000);
-    engine.userTable.store (nullptr);
+    engine.userTable.store (nullptr); engine.userTable2.store (nullptr);
     engine.sample.store (nullptr);
 }
 
@@ -118,11 +118,11 @@ bool MajonezProcessor::isAudioFile (const juce::File& f)
     return f.hasFileExtension ("wav;wave;aif;aiff;flac;ogg;mp3");
 }
 
-const WaveTable& MajonezProcessor::tableNow() const
+const WaveTable& MajonezProcessor::tableNow (int which) const
 {
     const auto& tables = Wavetables::get();
-    const int ti = (int) value (P::Table);
-    if (ti >= tables.count()) return userTable != nullptr ? *userTable : tables[0];
+    const int ti = (int) value (tableParam (which));
+    if (ti >= tables.count()) return userTables[(size_t) which] != nullptr ? *userTables[(size_t) which] : which == 1 ? tableNow (0) : tables[0];
     return tables[juce::jlimit (0, tables.count() - 1, ti)];
 }
 
@@ -152,22 +152,24 @@ void MajonezProcessor::freeRetired (bool all)
 {
     const uint64_t now = engine.blocksDone.load();
     const void* live = engine.userTable.load();
+    const void* live2 = engine.userTable2.load();
     const void* rec = engine.sample.load();
     retiredTables.erase (std::remove_if (retiredTables.begin(), retiredTables.end(), [&] (const Retired& r) {
         // a table swapped out while block k+1 was running is read by no block after it: every atomic here is
         // seq_cst, so a block that begins after k+1 ended sees the new table. Two blocks ended since: let it go
         // (unless it is the live one again)
-        return r.t.get() != live && r.t.get() != rec && (all || now >= r.at + 2);
+        return r.t.get() != live && r.t.get() != live2 && r.t.get() != rec && (all || now >= r.at + 2);
     }), retiredTables.end());
 }
 
-void MajonezProcessor::setUserTable (std::shared_ptr<const WaveTable> t, const juce::String& path)
+void MajonezProcessor::setUserTable (std::shared_ptr<const WaveTable> t, const juce::String& path, int which)
 {
-    if (t == userTable) return;
-    auto old = userTable;
-    userTable = t;
-    userTablePath = t != nullptr ? path : juce::String();
-    engine.userTable.store (t.get());     // (seq_cst: see freeRetired)
+    auto& mine = userTables[(size_t) which];
+    if (t == mine) return;
+    auto old = mine;
+    mine = t;
+    userTablePaths[(size_t) which] = t != nullptr ? path : juce::String();
+    (which == 1 ? engine.userTable2 : engine.userTable).store (t.get());     // (seq_cst: see freeRetired)
     if (t != nullptr)
     {
         // into the cache (the newest last); what falls out waits for the audio thread
@@ -178,12 +180,13 @@ void MajonezProcessor::setUserTable (std::shared_ptr<const WaveTable> t, const j
     retire (old);
 }
 
-void MajonezProcessor::chooseLibraryTable (const LibEntry& e, std::function<void (bool, const juce::String&)> onDone)
+void MajonezProcessor::chooseLibraryTable (const LibEntry& e, std::function<void (bool, const juce::String&)> onDone, int which)
 {
-    libraryChoice = e.id;
+    libraryChoice[(size_t) which] = e.id;
     if (e.factory >= 0)
     {
-        setValue (P::Table, (float) e.factory);
+        setValue (tableParam (which), (float) e.factory);
+        if (which == 1) hearSecond();
         if (onDone) onDone (true, {});
         return;
     }
@@ -191,31 +194,37 @@ void MajonezProcessor::chooseLibraryTable (const LibEntry& e, std::function<void
     libPool.removeAllJobs (false, 0);
     auto token = alive;
     const LibEntry entry = e;
-    libPool.addJob ([this, token, entry, onDone] {
+    libPool.addJob ([this, token, entry, onDone, which] {
         juce::String err;
         auto t = TableLibrary::build (entry, err);
         std::shared_ptr<const WaveTable> sp (std::move (t));
-        juce::MessageManager::callAsync ([this, token, entry, sp, err, onDone] {
-            if (! token->load() || libraryChoice != entry.id) return;
-            useLibraryTable (entry, sp);
+        juce::MessageManager::callAsync ([this, token, entry, sp, err, onDone, which] {
+            if (! token->load() || libraryChoice[(size_t) which] != entry.id) return;
+            useLibraryTable (entry, sp, which);
             if (onDone) onDone (sp != nullptr, err);
         });
     });
 }
 
-bool MajonezProcessor::useLibraryTable (const LibEntry& e, std::shared_ptr<const WaveTable> t)
+bool MajonezProcessor::useLibraryTable (const LibEntry& e, std::shared_ptr<const WaveTable> t, int which)
 {
     if (t == nullptr) return false;
-    setUserTable (t, e.merged >= 0 ? "majonez:" + e.name : e.file.getFullPathName());
-    setValue (P::Table, (float) Wavetables::userIndex());
+    setUserTable (t, e.merged >= 0 ? "majonez:" + e.name : e.file.getFullPathName(), which);
+    setValue (tableParam (which), (float) Wavetables::userIndex());
+    if (which == 1) hearSecond();
     return true;
 }
 
-bool MajonezProcessor::useLibraryTableNow (const LibEntry& e, juce::String& error)
+bool MajonezProcessor::useLibraryTableNow (const LibEntry& e, juce::String& error, int which)
 {
-    libraryChoice = e.id;
-    if (e.factory >= 0) { setValue (P::Table, (float) e.factory); return true; }
-    return useLibraryTable (e, std::shared_ptr<const WaveTable> (TableLibrary::build (e, error)));
+    libraryChoice[(size_t) which] = e.id;
+    if (e.factory >= 0) { setValue (tableParam (which), (float) e.factory); if (which == 1) hearSecond(); return true; }
+    return useLibraryTable (e, std::shared_ptr<const WaveTable> (TableLibrary::build (e, error)), which);
+}
+
+void MajonezProcessor::hearSecond()
+{
+    if (! uses (P::Lean)) setValue (P::Lean, 0.5f);
 }
 
 namespace
@@ -343,7 +352,7 @@ juce::String MajonezProcessor::secondsText (int p) const
     return juce::String (s, s < 10.0 ? 3 : 2) + " s";
 }
 
-bool MajonezProcessor::loadTable (const juce::File& file, juce::String& error)
+bool MajonezProcessor::loadTable (const juce::File& file, juce::String& error, int which)
 {
     std::vector<float> mono;
     double rate = 48000.0;
@@ -371,8 +380,8 @@ bool MajonezProcessor::loadTable (const juce::File& file, juce::String& error)
     }
     auto t = WaveTable::fromAudio (file.getFileNameWithoutExtension(), mono.data(), n, frameLen);
     if (t == nullptr) { error = "no wavetable in " + file.getFileName(); return false; }
-    setUserTable (std::shared_ptr<const WaveTable> (std::move (t)), file.getFullPathName());
-    setValue (P::Table, (float) Wavetables::userIndex());
+    setUserTable (std::shared_ptr<const WaveTable> (std::move (t)), file.getFullPathName(), which);
+    setValue (tableParam (which), (float) Wavetables::userIndex());
     return true;
 }
 
@@ -911,9 +920,12 @@ juce::ValueTree MajonezProcessor::captureSound (bool withData) const
                 ft.setProperty ("s" + juce::String (k), juce::String (fxTags[(size_t) k].factory ? "f|" : "u|") + fxTags[(size_t) k].name, nullptr);
         t.appendChild (ft, nullptr);
     }
-    if (userTable != nullptr)
+    for (int which = 0; which < 2; ++which)
     {
-        juce::ValueTree w ("wavetable");
+        const auto& userTable = userTables[(size_t) which];
+        const auto& userTablePath = userTablePaths[(size_t) which];
+        if (userTable == nullptr) continue;
+        juce::ValueTree w (which == 1 ? "wavetable2" : "wavetable");
         w.setProperty ("name", userTable->name, nullptr);
         w.setProperty ("hash", juce::String::toHexString ((juce::int64) userTable->hash), nullptr);
         w.setProperty ("frames", userTable->frames(), nullptr);
@@ -995,10 +1007,11 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
             fxTags[(size_t) s] = v.length() > 2 ? FXPresetTag { v.substring (2), v.startsWith ("f|") } : FXPresetTag {};
         }
     }
+    for (int which = 0; which < 2; ++which)
     {
-        // the table of your own: the one in use, one seen lately, the frames it brings, or the file it came from
-        const auto w = t.getChildWithName ("wavetable");
-        if (! w.isValid()) setUserTable (nullptr);
+        // the table of your own (and the second): the one in use, one seen lately, the frames it brings, or the file it came from
+        const auto w = t.getChildWithName (which == 1 ? "wavetable2" : "wavetable");
+        if (! w.isValid()) setUserTable (nullptr, {}, which);
         else
         {
             const auto hash = (uint64_t) w["hash"].toString().getHexValue64();
@@ -1033,14 +1046,14 @@ void MajonezProcessor::applySound (const juce::ValueTree& t)
                     }
                 }
             }
-            if (found != nullptr) setUserTable (found, w["path"].toString());
+            if (found != nullptr) setUserTable (found, w["path"].toString(), which);
             else
             {
                 const juce::File file (w["path"].toString());
                 juce::String err;
-                const float tableNow = value (P::Table);
-                if (! (file.existsAsFile() && loadTable (file, err))) setUserTable (nullptr);
-                setValue (P::Table, tableNow);
+                const float chosen = value (tableParam (which));
+                if (! (file.existsAsFile() && loadTable (file, err, which))) setUserTable (nullptr, {}, which);
+                setValue (tableParam (which), chosen);
             }
         }
     }
@@ -1090,6 +1103,7 @@ void MajonezProcessor::soundFromOld (const juce::ValueTree& p)
     // ... and the fm between neighbours
     if (! p.hasProperty (paramId (P::NetFirst))) setValue (P::NetFirst, (int) value (P::NetMode) == 0 && uses (P::Net) ? 1.f : 0.f);
     if (! p.hasProperty (paramId (P::RingFirst))) setValue (P::RingFirst, (int) value (P::NetMode) == 1 && uses (P::Net) ? 1.f : 0.f);
+    if (! p.hasProperty (paramId (P::DriveFirst))) setValue (P::DriveFirst, (int) value (P::NetMode) == 2 && uses (P::Net) ? 1.f : 0.f);
 }
 
 bool MajonezProcessor::uses (int nodeParam) const
@@ -1265,7 +1279,8 @@ void MajonezProcessor::setStateInformation (const void* data, int size)
     // (a project from before with a controller on its fm: it is played, so it stays as it was)
     for (auto q : { std::pair<int, int> { P::Fm, P::FmFirst }, { P::Net, P::NetFirst } })
         if (ccFor (q.first) >= 0 && ! st.getChildWithName ("sound").getChildWithName ("params").hasProperty (paramId (q.second))) setValue (q.second, 1.f);
-    if (ccFor (P::Net) >= 0 && (int) value (P::NetMode) == 1 && ! st.getChildWithName ("sound").getChildWithName ("params").hasProperty (paramId (P::RingFirst))) setValue (P::RingFirst, 1.f);
+    for (auto q : { std::pair<int, int> { 1, P::RingFirst }, { 2, P::DriveFirst } })
+        if (ccFor (P::Net) >= 0 && (int) value (P::NetMode) == q.first && ! st.getChildWithName ("sound").getChildWithName ("params").hasProperty (paramId (q.second))) setValue (q.second, 1.f);
     const auto s = st.getChildWithName ("settings");
     setQuality ((int) s.getProperty ("quality", 1));
     const int c = (int) s.getProperty ("cores", 0);

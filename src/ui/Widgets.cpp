@@ -41,6 +41,8 @@ float parseTyped (int p, const juce::String& t)
         case P::Glide: return std::sqrt (std::max (0.f, secs()) / 2.f);
         case P::NodeAtt: return vNodeAtt (secs());
         case P::NodeRel: return vNodeRel (secs());
+        case P::NodeLen: return t.containsIgnoreCase ("held") ? 1.f : vNodeLen (secs());
+        case P::NodeStart: return vNodeStart (secs());
         case P::FEnvAmt: return t.contains ("%") ? v * 0.01f : v / kFEnvOct;
         case P::SmpStagger: return std::sqrt (std::max (0.f, secs()) / 0.25f);
         case P::SmpGrain: return inv (secs(), 0.01f, 50.f);
@@ -166,7 +168,11 @@ juce::String Knob::valueText() const
             return synthParam (param).format (synthParam (param).fromNorm (n));
         }
         if (param == P::Position) return pr.frameName (pr.norm (P::Position));
-        if (param == P::Table && (int) pr.value (P::Table) == Wavetables::userIndex()) return pr.userTable != nullptr ? pr.userTable->name : juce::String ("your own (none)");
+        if ((param == P::Table || param == P::Table2) && (int) pr.value (param) == Wavetables::userIndex())
+        {
+            const auto& mine = pr.userTables[param == P::Table2 ? 1 : 0];
+            return mine != nullptr ? mine->name : juce::String ("your own (none)");
+        }
         if (param == P::SmpStart || param == P::SmpEnd || param == P::SmpLoopA || param == P::SmpLoopB) return pr.secondsText (param);
         if (param == P::SpinGrid) return spinGridName ((int) pr.value (param), (int) pr.value (P::Feel));
         if (isGridParam (param)) return gridName ((int) pr.value (param), (int) pr.value (P::Feel));
@@ -223,16 +229,18 @@ void Knob::choiceMenu()
     {
         juce::String name = param == P::SpinGrid ? spinGridName (i, (int) pr.value (P::Feel))
                           : isGridParam (param) ? gridName (i, (int) pr.value (P::Feel)) : d.choices[i];
-        if (param == P::Table && i == Wavetables::userIndex() && pr.userTable != nullptr) name += ": " + pr.userTable->name;
+        if ((param == P::Table || param == P::Table2) && i == Wavetables::userIndex())
+            if (const auto& mine = pr.userTables[param == P::Table2 ? 1 : 0]) name += ": " + mine->name;
         m.addItem (1 + i, name, true, i == now);
     }
-    if (param == P::Table) { m.addSeparator(); m.addItem (1000, juce::String (juce::CharPointer_UTF8 ("browse the tables\xe2\x80\xa6"))); }
+    if (param == P::Table || param == P::Table2) { m.addSeparator(); m.addItem (1000, juce::String (juce::CharPointer_UTF8 ("browse the tables\xe2\x80\xa6"))); }
     const int p = param;
     juce::Component::SafePointer<Knob> safe (this);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe, p] (int r) {
         if (safe == nullptr || r == 0) return;
         if (r == 1000) { if (safe->onLoad) safe->onLoad(); return; }
         safe->host.proc().setValue (p, (float) (r - 1));
+        if (p == P::Table2) safe->host.proc().hearSecond();
         safe->repaint();
     });
 }
@@ -625,6 +633,7 @@ void Knob::menu()
     if (param == P::Fm) m.addItem (7, "the first fm (as sounds from before have it)", true, pr.value (P::FmFirst) > 0.5f);
     if ((param == P::Net || param == P::NetMode) && (int) pr.value (P::NetMode) == 0) m.addItem (8, "the first network fm (as sounds from before have it)", true, pr.value (P::NetFirst) > 0.5f);
     if ((param == P::Net || param == P::NetMode) && (int) pr.value (P::NetMode) == 1) m.addItem (9, "the first network ring (as sounds from before have it)", true, pr.value (P::RingFirst) > 0.5f);
+    if ((param == P::Net || param == P::NetMode) && (int) pr.value (P::NetMode) == 2) m.addItem (10, "the first network drive (as sounds from before have it)", true, pr.value (P::DriveFirst) > 0.5f);
     const int cc = pr.ccFor (param);
     m.addSeparator();
     if (pr.learning.load() == param) m.addItem (4, "stop waiting for a controller");
@@ -663,6 +672,7 @@ void Knob::menu()
         else if (r == 7) pr2.setFmFirst (pr2.value (P::FmFirst) < 0.5f);
         else if (r == 8) pr2.setNetFirst (pr2.value (P::NetFirst) < 0.5f);
         else if (r == 9) pr2.setValue (P::RingFirst, pr2.value (P::RingFirst) > 0.5f ? 0.f : 1.f);
+        else if (r == 10) pr2.setValue (P::DriveFirst, pr2.value (P::DriveFirst) > 0.5f ? 0.f : 1.f);
         else if (r == 100 && fp >= 0) pr2.setValue (fp, pr2.value (fp) > 0.5f ? 0.f : 1.f);
         else if (r >= 200) pr2.removeLink (r - 200);
         safe->repaint();

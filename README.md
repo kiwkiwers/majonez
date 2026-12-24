@@ -10,6 +10,9 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
   load button, or drop a file on the right of the window): a Serum wavetable, any file of 2048-sample frames, a single
   cycle, or any sound at all (majonez finds its pitch and slices up to 32 cycles, lined up, out of it; a sound without
   a pitch is cut into looped windows). Your table is kept with the sound: in the session and in presets you save.
+- **The second table** (the timbre section): another wavetable, any of majonez's, your library's or a file, for some of the
+  nodes. *reads second* says how many: each node goes over at its own point along the bar, so half way up the two play side
+  by side, about as loud as each alone. Draw it across the nodes or link it, and the swarm itself picks who reads which.
 - **Samples** (the sample section; *load…*, or drop a file on the left of the window): a recording of your own, up to a
   minute, summed to mono (the swarm makes the width). majonez hears which note it is and tunes it to your keys, finds
   where the sound begins and ends, and gives a held one a loop (a loop saved in the file is kept). *blend* says how much
@@ -44,11 +47,12 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
   with hits, each hit starts it. The timbre picture shows the wave they make. Sounds from before with fm in them keep the
   first fm (right-click the fm knob to switch; it moves to where it bends as deep).
 - **The network** links each node to its nearest neighbour, and nodes change partners as they fly. *fm*: bent by the
-  neighbour's plain tone, clear up to the top. *ring* multiplies it by that tone, as loud all the way up, *drive* pushes them into each other. *pull*: as two
+  neighbour's plain tone, clear up to the top. *ring* multiplies it by that tone, and *drive* pushes the two into each other,
+  both about as loud all the way up. *pull*: as two
   nodes come close they fall into tune, a detuned swarm onto the note, a free spread onto clean intervals (whole-number
   ratios), and into step, so they sound as one; as they part they let go. The amount is how far it reaches, all the way up
-  the whole swarm; the field shows the bonds. Sounds from before keep the first network fm
-  and ring (right-click network to switch).
+  the whole swarm; the field shows the bonds. Sounds from before keep the first network fm,
+  ring and drive (right-click network to switch).
 - **Sound**: an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
   [sst-filters](https://github.com/surge-synthesizer/sst-filters)), comb and formant, with noise, key tracking and
   cutoff steps (notes or the scale). An anchor oscillator, impact, seed lock (in the play section).
@@ -85,6 +89,12 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
   turning triangle, square or star knocks the swarm in rhythm.
 - **Node attack and release** (the envelope section): how each node fades in as the Observer comes to hear it and out
   as it leaves (with hits: each hit's own rise and ring), without touching the note's envelope.
+- **Node length** (beside them): *held*, a node sounds as long as the note; turned down, each dies away in its own time, from
+  20 s to 50 ms, the high ones sooner, as on strings and bells, and each a little by its own luck. With hits, each hit starts
+  it over. The anchor stays under it all.
+- **Node start**: the nodes come in one after another, the last one 10 ms to 10 s after the note: a strum, or a slow bloom. Each
+  has the note's own attack, decay, filter envelope and recording from there. *first in*: the low ones, the high ones, those
+  near the Observer, those far from it, by chance, or as drawn on the node lane. Let go early, and the rest never come in.
 - **Sees** (the rhythm section): all the time, or the Observer takes in the swarm once a step (1 bar to 1/32, with the
   grid's feel and swing) and holds it till the next: the nodes come and go on the beat, by their attack and release.
 - **Hits** (the rhythm section): off, the walls, or the **rhythm lanes**: four rows

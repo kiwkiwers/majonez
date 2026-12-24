@@ -117,7 +117,7 @@ private:
     std::unique_ptr<ui::RhythmEditor> rhythmEd;          // the rhythm lanes, in the keyboard's row
     bool rhythmOpen = false;
 public:
-    void openTableBrowser();
+    void openTableBrowser (int which = 0);
     void closeTableBrowser();
     ui::TableBrowser* tableBrowserForTests() noexcept { return tableBrowser.get(); }
     void openSampleEditor();
@@ -176,8 +176,8 @@ public:
     void closePopoversForTests() { closePopovers(); }
 private:
     void openAdd (int chain, juce::Rectangle<int> anchor, int replaceSlot = -1);
-    void loadTableFile();
-    void tableLoaded (const juce::File& f);
+    void loadTableFile (int which = 0);
+    void tableLoaded (const juce::File& f, int which = 0);
     void buildKeys();
     void buildFx();
 };

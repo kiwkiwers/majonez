@@ -453,7 +453,7 @@ void FieldView::paint (juce::Graphics& g)
     const float net = liveNorm (P::Net);
     const int netMode = (int) pr.value (P::NetMode);
     const juce::Colour netCol = netMode == 1 ? Pl.cyan : (netMode == 2 ? Pl.coral : (netMode == 3 ? Pl.mint : C::cream));
-    auto drawSwarm = [&] (int vi, const float* xs, const float* ys, const float* ws, const float* hitsV, int N, float amp, bool isIdle)
+    auto drawSwarm = [&] (int vi, const float* xs, const float* ys, const float* ws, const float* hitsV, const float* there, int N, float ampAll, bool isIdle)
     {
         if (net > 0.01f && ! isIdle)
         {
@@ -467,6 +467,7 @@ void FieldView::paint (juce::Graphics& g)
                     if (dd < bd) { bd = dd; best = j; }
                 }
                 if (best < 0) continue;
+                const float amp = there != nullptr ? ampAll * std::sqrt (there[i] * there[best]) : ampAll;
                 const float fl = 0.6f + 0.4f * std::sin ((float) t * 23.f + (float) i * 1.7f);
                 const auto a = toPx (xs[i], ys[i]), c2 = toPx (xs[best], ys[best]);
                 if (netMode == 3)
@@ -483,6 +484,8 @@ void FieldView::paint (juce::Graphics& g)
         }
         for (int i = 0; i < N; ++i)
         {
+            // (a node that hasn't come in yet, or has died away, is only a faint dot)
+            const float here = there != nullptr ? std::sqrt (clamp01 (there[i])) : 1.f, amp = ampAll * here;
             const float wv = ws[i];
             const float lvl = isIdle ? 0.f : (trig ? amp * (0.25f + 0.75f * (hitsV != nullptr ? hitsV[i] : 0.f)) : amp);
             const float flash = isIdle ? 0.f : (float) juce::jlimit (0.0, 1.0, 1.0 - (t - hitAt[(size_t) vi][(size_t) i]) / 0.3);
@@ -508,7 +511,7 @@ void FieldView::paint (juce::Graphics& g)
                 g.setColour (withA (hue, 0.16f * std::max (heard, flash)));
                 g.fillEllipse (p.x - gr, p.y - gr, gr * 2.f, gr * 2.f);
             }
-            g.setColour (withA (body, isIdle ? 0.6f : 0.55f + 0.45f * std::max (lvl, flash)));
+            g.setColour (withA (body, isIdle ? 0.6f : (0.55f + 0.45f * std::max (lvl, flash)) * (0.35f + 0.65f * here)));
             g.fillEllipse (p.x - rad, p.y - rad, rad * 2.f, rad * 2.f);
         }
     };
@@ -517,13 +520,13 @@ void FieldView::paint (juce::Graphics& g)
         const int N = (int) pr.value (P::Nodes);
         float xs[kMaxNodes], ys[kMaxNodes], ws[kMaxNodes];
         for (int i = 0; i < N; ++i) { xs[i] = idle.n[(size_t) i].sx; ys[i] = idle.n[(size_t) i].sy; ws[i] = idle.n[(size_t) i].w; }
-        drawSwarm (0, xs, ys, ws, nullptr, N, 0.2f, true);
+        drawSwarm (0, xs, ys, ws, nullptr, nullptr, N, 0.2f, true);
     }
     for (int vi = 0; vi < kMaxVoices; ++vi)
     {
         const auto& vv = v.voices[(size_t) vi];
         if (vv.note < 0) continue;
-        drawSwarm (vi, vv.x.data(), vv.y.data(), vv.w.data(), vv.hit.data(), vv.nodes, std::min (1.f, vv.amp * 1.2f), false);
+        drawSwarm (vi, vv.x.data(), vv.y.data(), vv.w.data(), vv.hit.data(), vv.alive.data(), vv.nodes, std::min (1.f, vv.amp * 1.2f), false);
     }
     // the node the lane points at
     if (highlight >= 0 && v.newest >= 0 && highlight < v.voices[(size_t) v.newest].nodes)

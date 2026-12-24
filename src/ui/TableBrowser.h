@@ -12,7 +12,8 @@ namespace mz::ui
 class TableBrowser : public juce::Component, private juce::Timer
 {
 public:
-    explicit TableBrowser (UiHost& h);
+    explicit TableBrowser (UiHost& h, int which = 0);          // which: 0 the table, 1 the second one
+    int whichTable() const noexcept { return which; }
     ~TableBrowser() override;
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -30,6 +31,7 @@ public:
     void picturesNowForTests() { for (const auto* e : rows) if (pics.count (e->id) == 0) { pics[e->id] = TableLibrary::picture (*e, 6, 64); asked.insert (e->id); } repaint(); }
 private:
     UiHost& host;
+    const int which;
     juce::TextEditor search;
     std::unique_ptr<Pill> picksP, fileP, folderP, closeP;
     juce::StringArray cats;

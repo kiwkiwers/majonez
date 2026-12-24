@@ -120,6 +120,7 @@ public:
     // the first fm (sounds from before) or the new one; the knob moves to where it bends as deep
     void setFmFirst (bool first);
     void setNetFirst (bool first);                           // ... the same for the fm between neighbours
+    void hearSecond();                                       // a second table was chosen: let some of the nodes read it, if none did
     bool uses (int nodeParam) const;                         // the knob is up, or a link or the node lane moves it
 
     // ---- MIDI learn
@@ -129,21 +130,23 @@ public:
     std::atomic<int> ccSourceLearn { 0 };                    // 1: the next controller becomes cc A, 2: cc B
 
     // ---- a wavetable of your own (message thread)
-    std::shared_ptr<const WaveTable> userTable;
-    juce::String userTablePath;
+    // (which: 0 the table, 1 the second table)
+    std::array<std::shared_ptr<const WaveTable>, 2> userTables;
+    std::array<juce::String, 2> userTablePaths;
+    static int tableParam (int which) noexcept { return which == 1 ? (int) P::Table2 : (int) P::Table; }
     // a sound file (or a Serum table) becomes the table, and the table is chosen; false and why if not
-    bool loadTable (const juce::File& file, juce::String& error);
+    bool loadTable (const juce::File& file, juce::String& error, int which = 0);
     // the table library: one of its tables (built on a thread of its own, then swapped in); onDone on the message
     // thread (false and why, if it couldn't)
     TableLibrary library;
-    void chooseLibraryTable (const LibEntry& e, std::function<void (bool, const juce::String&)> onDone = {});
-    juce::String libraryChoice;                       // the entry last chosen (the browser shows it)
-    bool useLibraryTable (const LibEntry& e, std::shared_ptr<const WaveTable> t);   // (message thread) in use now
-    bool useLibraryTableNow (const LibEntry& e, juce::String& error);              // (tests: built here, then in use)
+    void chooseLibraryTable (const LibEntry& e, std::function<void (bool, const juce::String&)> onDone = {}, int which = 0);
+    std::array<juce::String, 2> libraryChoice;        // the entry last chosen (the browser shows it)
+    bool useLibraryTable (const LibEntry& e, std::shared_ptr<const WaveTable> t, int which = 0);   // (message thread) in use now
+    bool useLibraryTableNow (const LibEntry& e, juce::String& error, int which = 0);              // (tests: built here, then in use)
     void clearTableCacheForTests() { tableCache.clear(); }
     juce::ThreadPool libPool { 1 };
     std::shared_ptr<std::atomic<bool>> alive = std::make_shared<std::atomic<bool>> (true);
-    void setUserTable (std::shared_ptr<const WaveTable> t, const juce::String& path = {});
+    void setUserTable (std::shared_ptr<const WaveTable> t, const juce::String& path = {}, int which = 0);
     static bool isAudioFile (const juce::File& f);
 
     // ---- a recording of your own (message thread). Loading one sets its note, its ends and its loop to what was found
@@ -160,7 +163,7 @@ public:
     static std::shared_ptr<const Sample> readSample (const juce::File& file, juce::String& error);
     juce::String secondsText (int p) const;                                            // start, end and the loop points in seconds
     // the table the nodes read now (message thread), and what to call the place pos (0..1) in it
-    const WaveTable& tableNow() const;
+    const WaveTable& tableNow (int which = 0) const;
     juce::String frameName (float pos01) const;
     int ccFor (int p) const;
     void forgetCc (int p);

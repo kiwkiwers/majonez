@@ -577,7 +577,8 @@ void Synth::fillCtx (int m) noexcept
         if (lo < 999) rytmRef = (float) lo;
         ctx.rytmRef = rytmRef;
     }
-    ctx.tuneSteps = rv[P::TuneSteps] > 0.5f; ctx.ratioSteps = rv[P::RatioSteps] > 0.5f; ctx.posSteps = rv[P::PosSteps] > 0.5f; ctx.fmFirst = rv[P::FmFirst] > 0.5f; ctx.netFirst = rv[P::NetFirst] > 0.5f; ctx.ringFirst = rv[P::RingFirst] > 0.5f;
+    ctx.tuneSteps = rv[P::TuneSteps] > 0.5f; ctx.ratioSteps = rv[P::RatioSteps] > 0.5f; ctx.posSteps = rv[P::PosSteps] > 0.5f; ctx.fmFirst = rv[P::FmFirst] > 0.5f; ctx.netFirst = rv[P::NetFirst] > 0.5f; ctx.ringFirst = rv[P::RingFirst] > 0.5f; ctx.driveFirst = rv[P::DriveFirst] > 0.5f;
+    ctx.startBy = (int) rv[P::StartBy];
     ctx.legXfade = rv[P::LegXfade]; ctx.legRelFade = rv[P::LegRelFade]; ctx.legAtkFade = rv[P::LegAtkFade]; ctx.legNode = rv[P::LegNode];
     ctx.legWindow = rv[P::LegWindow];
     filterOf ((int) rv[P::FMode], (int) rv[P::FModel], ctx.fType, ctx.fSub);
@@ -586,6 +587,8 @@ void Synth::fillCtx (int m) noexcept
         const int ti = (int) rv[P::Table];
         const auto& tables = Wavetables::get();
         ctx.table = ti >= tables.count() ? (in->userTable != nullptr ? in->userTable : &tables[0]) : &tables[ti];
+        const int t2 = (int) rv[P::Table2];
+        ctx.table2 = t2 >= tables.count() ? (in->userTable2 != nullptr ? in->userTable2 : ctx.table) : &tables[t2];      // (none of your own chosen: as the first)
     }
     placeSample();
     ctx.path = (int) rv[P::Path];
