@@ -40,7 +40,7 @@ struct BlockCtx
     int nodes = 32, snap = 1, root = 0, netMode = 0, octave = 0;
     uint32_t intervals = kHarmonicIntervals;
     bool tuneSteps = false, ratioSteps = false, posSteps = false;
-    bool fmFirst = false, netFirst = false;      // fm, and fm between neighbours, as sounds from before had them
+    bool fmFirst = false, netFirst = false, ringFirst = false;      // fm, and fm and ring between neighbours, as sounds from before had them
     int hitsFrom = 0;                     // 1 the walls, 2 the rhythm lanes
     bool seeStep = true;                  // sees: the Observer takes in the swarm afresh (all the time: every block)
     std::array<float, 4> laneHit {};      // rhythm lanes: a step falls in this block (its strength: 0.7 a hit, 1 an accent)

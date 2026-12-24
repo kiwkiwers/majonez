@@ -555,15 +555,16 @@ void Sections::tick()
     }
     // the network: the first fm said on its bar, and what the amount does in pull
     {
-        const int mode = (int) host.proc().value (P::NetMode), now = mode == 3 ? 2 : (mode == 0 && host.proc().value (P::NetFirst) > 0.5f ? 1 : 0);
+        const int mode = (int) host.proc().value (P::NetMode), now = mode == 3 ? 2 : (mode == 0 && host.proc().value (P::NetFirst) > 0.5f ? 1 : (mode == 1 && host.proc().value (P::RingFirst) > 0.5f ? 3 : 0));
         if (now != netShown)
         {
             netShown = now;
             for (auto& b : secs[(size_t) STimbre]->bars)
                 if (b->getParam() == P::Net)
                 {
-                    b->setLabel (now == 1 ? juce::String ("network (first)") : synthParam (P::Net).name);
+                    b->setLabel (now == 1 || now == 3 ? juce::String ("network (first)") : synthParam (P::Net).name);
                     b->setHelp (now == 1 ? juce::String ("network amount: this sound has the first network fm, as it was made with. right-click for the new one: clear instead of rough")
+                                : now == 3 ? juce::String ("network amount: this sound has the first network ring, as it was made with. right-click for the new one: as loud all the way up")
                                 : now == 2 ? juce::String ("network amount: from how far nodes pull each other into tune. low: only when they nearly touch. all the way up: the whole swarm")
                                            : synthParam (P::Net).help);
                 }

@@ -577,7 +577,7 @@ void Synth::fillCtx (int m) noexcept
         if (lo < 999) rytmRef = (float) lo;
         ctx.rytmRef = rytmRef;
     }
-    ctx.tuneSteps = rv[P::TuneSteps] > 0.5f; ctx.ratioSteps = rv[P::RatioSteps] > 0.5f; ctx.posSteps = rv[P::PosSteps] > 0.5f; ctx.fmFirst = rv[P::FmFirst] > 0.5f; ctx.netFirst = rv[P::NetFirst] > 0.5f;
+    ctx.tuneSteps = rv[P::TuneSteps] > 0.5f; ctx.ratioSteps = rv[P::RatioSteps] > 0.5f; ctx.posSteps = rv[P::PosSteps] > 0.5f; ctx.fmFirst = rv[P::FmFirst] > 0.5f; ctx.netFirst = rv[P::NetFirst] > 0.5f; ctx.ringFirst = rv[P::RingFirst] > 0.5f;
     ctx.legXfade = rv[P::LegXfade]; ctx.legRelFade = rv[P::LegRelFade]; ctx.legAtkFade = rv[P::LegAtkFade]; ctx.legNode = rv[P::LegNode];
     ctx.legWindow = rv[P::LegWindow];
     filterOf ((int) rv[P::FMode], (int) rv[P::FModel], ctx.fType, ctx.fSub);

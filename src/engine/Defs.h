@@ -47,7 +47,7 @@ namespace P { enum : int {
     Table, Position, Snap, Spread, SpreadDn, Octave, Fine, Root, ScaleType,
     Tune, Detune, Doppler, Level, Pan, Width,
     Fm, Ratio, FmSoft, FmFade, FmFirst,                      // soft: the wave made smoother before it is bent; fade: the fm's own time; the first fm
-    Net, NetMode, NetFirst, Fold, Anchor,                    // (the first network fm: how it was before)
+    Net, NetMode, NetFirst, RingFirst, Fold, Anchor,         // (the first network fm and ring: how they were before)
     // a recording of your own, beside the wave or in its place
     SmpMix, SmpMode, SmpRoot, SmpTune, SmpFine, SmpTrack, SmpStart, SmpEnd, SmpLoop, SmpLoopA, SmpLoopB, SmpFade,
     SmpStagger, SmpSpot, SmpPlace, SmpSpeed, SmpGrain, SmpDensity, SmpJitter,

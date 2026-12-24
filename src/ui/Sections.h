@@ -106,7 +106,7 @@ private:
     std::unique_ptr<PlayView> play;
     int openK = 1, closingK = -1, hoverK = -1;
     bool envTrig = false, fmFirst = false;
-    int netShown = 0;                      // 1 the first network fm, 2 pull
+    int netShown = 0;                      // 1 the first network fm, 2 pull, 3 the first ring
     double openAt = -9.0, closeAt = -9.0;
     std::array<float, kNum> shownH {};
     juce::String shownSig;                       // which bars are shown (they come and go with the setting)

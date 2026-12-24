@@ -250,6 +250,46 @@ void networkTests()
         for (float k : { 0.f, 1.f }) { auto p = with ({ { P::NetMode, 3.f }, { P::Net, k }, { P::Nodes, 16.f }, { P::Detune, 0.4f }, { P::Speed, 0.3f } }); double e = 0.0; const auto x = run (*p, 3.0, { { 0.0, 57, 100 } }); for (size_t i = 24000; i < x.size(); ++i) e += (double) x[i] * x[i]; lv[n++] = 10.0 * std::log10 (e); }
         expect (std::abs (lv[1] - lv[0]) < 4.0, "in tune it is about as loud as out of it (" + juce::String (lv[1] - lv[0], 1) + " dB)");
     }
+    // ring: as loud all the way up (the first one faded to nothing), clear, no clicks as neighbours change; alone, nothing
+    {
+        auto level = [] (const std::vector<float>& x) { double e = 1e-20; for (size_t i = 12000; i < x.size(); ++i) e += (double) x[i] * x[i]; return 10.0 * std::log10 (e / (double) (x.size() - 12000)); };
+        auto at = [&] (float k, float first) { auto p = with ({ { P::NetMode, 1.f }, { P::RingFirst, first }, { P::Net, k }, { P::Detune, 0.3f }, { P::Speed, 0.3f } }); return level (run (*p, 2.5, { { 0.0, 60, 100 } })); };
+        const double dry = at (0.f, 0.f);
+        double most = 0.0; juce::String steps;
+        for (float k : { 0.25f, 0.5f, 0.75f, 1.f }) { const double l = at (k, 0.f) - dry; most = std::max (most, std::abs (l)); steps << " " << juce::String (l, 1); }
+        const double old = at (1.f, 1.f) - dry;
+        expect (most < 4.0 && old < -60.0, "ring is about as loud all the way up (" + steps.trim() + " dB; the first ring, all the way up: " + db (old) + ")");
+        auto q = with ({ { P::NetMode, 1.f }, { P::Net, 1.f } });
+        const double off = look (run (*q, 1.2, { { 0.0, 60, 100 } }), 0.4, hzOf (60), hzOf (60)).off;
+        expect (off < -40.0, "... on one pitch it stays on the note's overtones (" + db (off) + " dB beside them)");
+        auto r = with ({ { P::NetMode, 1.f }, { P::Net, 0.8f }, { P::FmSoft, 1.f }, { P::Speed, 0.8f }, { P::Chaos, 0.6f }, { P::Detune, 0.3f } });
+        const auto x = run (*r, 4.0, { { 0.0, 48, 100 } });
+        double worst = 0.0;
+        for (double t = 0.2; t < 3.8; t += 0.05) worst = std::max (worst, look (x, t, hzOf (48), hzOf (48), 12).high);
+        expect (worst < 1.0e-5, "... and nodes swap neighbours without a click (" + db (10.0 * std::log10 (worst + 1e-12)) + " dB at the top)");
+        auto one = plain ({ { P::NetMode, 1.f }, { P::Net, 1.f }, { P::SeedLock, 1.f } }), none = plain ({ { P::NetMode, 1.f }, { P::Net, 0.f }, { P::SeedLock, 1.f } });
+        const auto xa = run (*one, 0.5, { { 0.0, 60, 100 } }), xb = run (*none, 0.5, { { 0.0, 60, 100 } });
+        double d = 0.0; for (size_t i = 0; i < xa.size(); ++i) d = std::max (d, (double) std::abs (xa[i] - xb[i]));
+        expect (d < 1e-6, "... a node alone is left as it is");
+        // kept in sounds from before (and from the day the network fm changed, which know of that but not of this)
+        for (bool day : { false, true })
+        {
+            auto a = with ({ { P::Net, 0.6f }, { P::NetMode, 1.f }, { P::RingFirst, 1.f }, { P::Detune, 0.2f } }), b = plain();
+            auto t = a->captureSound (true).createCopy();
+            t.getChildWithName ("params").removeProperty (paramId (P::RingFirst), nullptr);
+            if (! day) t.getChildWithName ("params").removeProperty (paramId (P::NetFirst), nullptr);
+            b->applySound (t);
+            a->prepareToPlay (kSr, 256); b->prepareToPlay (kSr, 256);
+            const auto ya = run (*a, 1.0, { { 0.0, 55, 100 } }), yb = run (*b, 1.0, { { 0.0, 55, 100 } });
+            double e = 0.0; for (size_t i = 0; i < ya.size(); ++i) e = std::max (e, (double) std::abs (ya[i] - yb[i]));
+            expect (b->value (P::RingFirst) > 0.5f && b->value (P::NetFirst) < 0.5f && e < 1e-6, day ? "a sound saved yesterday keeps the first ring too" : "a sound from before keeps its ring, to the sample");
+        }
+        auto f = plain();
+        f->loadPreset (presetNamed (*f, "federal static"));
+        const bool kept = f->value (P::RingFirst) > 0.5f;
+        f->loadPreset (presetNamed (*f, "drift choir"));
+        expect (kept && f->value (P::RingFirst) < 0.5f, "factory sounds that ring keep theirs; the others have the new one waiting");
+    }
     // sounds from before
     {
         auto before = [] (MajonezProcessor& p) { auto t = p.captureSound (true).createCopy(); t.getChildWithName ("params").removeProperty (paramId (P::NetFirst), nullptr); return t; };

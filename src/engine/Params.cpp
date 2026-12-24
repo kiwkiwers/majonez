@@ -193,6 +193,7 @@ std::vector<ParamInfo> build()
     b.c ("netMode", "network mode", "network", { "fm", "ring", "drive", "pull" }, 0,
          "network mode, between each node and its nearest: fm bends one with the other\xe2\x80\x99s tone; ring multiplies them; drive pushes them into each other; pull brings them into tune as they come close, and lets go as they part");
     b.b ("netFirst", "the first network fm", "network", false, "the first network fm: how it was made in sounds from before: rough, and wild when turned up").automatable = false;
+    b.b ("ringFirst", "the first network ring", "network", false, "the first network ring: how it was made in sounds from before: quieter as it is turned up, and silent at the top").automatable = false;
     b.f ("fold", "fold", "fold", 0.f, 1.f, 0.12f, Scope::Node, pct, "fold amount: folds the wave back on itself for new harmonics, even from a sine");
     b.f ("anchor", "anchor", "fold", 0.f, 1.f, 0.f, Scope::Voice, pct,
          "anchor: a steady oscillator right on the note, under the swarm, that the field never moves");

@@ -865,9 +865,9 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     const int lanes = N + (anchorOn ? 1 : 0);
     const int groups = (lanes + 3) / 4;
     for (int i = N; i < groups * 4; ++i) L->nb[i] = i;
-    // how the network works now: 0 the first fm, 1 ring, 2 drive, 3 pull, 4 fm
-    const int nm = c.netMode == 0 && ! c.netFirst ? 4 : c.netMode;
-    if (nm == 4)
+    // how the network works now: 0 the first fm, 1 the first ring, 2 drive, 3 pull, 4 fm, 5 ring
+    const int nm = c.netMode == 0 && ! c.netFirst ? 4 : c.netMode == 1 && ! c.ringFirst ? 5 : c.netMode;
+    if (nm >= 4)
         for (int i = 0; i < groups * 4; ++i)
         {
             L->dnbT[i] = 0.f; if (L->nbT[i] > 0.999f) L->nbT[i] = 1.f;
@@ -952,7 +952,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
             for (int q = 0; q < 4; ++q) L->dpg[q][i] = -L->pg[q][i] * invNS;
             L->dpm[i] = L->dnet[i] = L->dfg[i] = L->dfmix[i] = 0.f; L->dnz[i] = 0.f; L->dex[i] = 0.f;
             L->lev[i] = 0.f; L->make[i] = 1.f;
-            if (nm == 4) L->net[i] = 0.f;
+            if (nm >= 4) L->net[i] = 0.f;
             L->reach[i] = L->reachMin[i] = 1.f; L->side[i] = L->tail[i] = 0.f; L->bright[i] = 1.f; L->hz[i] = 100.f; L->wa[i] = 0; L->wf[i] = 0.f;
             // (a spare lane still reads its table: never one that may go away, a table of your own)
             L->ta[i] = L->tb[i] = Wavetables::get()[0].frame (0, 0);
@@ -1059,6 +1059,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
             const float other = jump || o == i || L->hz[o] <= 0.f ? hz : L->hz[o];
             netT = o == i ? 0.f : fmDepth (netT, other / hz, hz) / (2.f * kPi);
         }
+        else if (nm == 5 && L->nbUse[i] == i) netT = 0.f;        // (alone: nothing to ring with)
         L->dnet[i] = jump ? 0.f : (netT - L->net[i]) * invNS;
         if (jump) L->net[i] = netT;
         const float fo = node (NT::Fold);
@@ -1178,7 +1179,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
     // fm and fold make overtones past what the sample rate can hold, and those come back down as notes that aren't there.
     // Where a group's would be heard it runs 2 or 4 times faster inside, and its table is softened to what fits even then.
     // Quiet settings and low notes stay as they were, at no cost
-    bool turns[kMaxLanes / 4] = {}, rich[kMaxLanes / 4] = {}, nets[kMaxLanes / 4] = {}, makes[kMaxLanes / 4] = {}, slight[kMaxLanes / 4] = {};    // the new fm, or a softened wave: read the long way
+    bool turns[kMaxLanes / 4] = {}, rich[kMaxLanes / 4] = {}, nets[kMaxLanes / 4] = {}, rings[kMaxLanes / 4] = {}, makes[kMaxLanes / 4] = {}, slight[kMaxLanes / 4] = {};    // the new fm, or a softened wave: read the long way
     for (int g = 0; g < groups; ++g)
     {
         int want = 1;
@@ -1205,12 +1206,13 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         L->over[g] = want;
         const int most = std::max (want, L->overWas[g]);
         turns[g] = false; rich[g] = false; makes[g] = false;
-        nets[g] = false;
+        nets[g] = false; rings[g] = false;
         float far = 0.f, farN = 0.f;
         for (int i = g * 4; i < g * 4 + 4; ++i)
         {
             turns[g] = turns[g] || (! c.fmFirst && (L->pm[i] > 0.f || L->dpm[i] > 0.f));
             if (! c.fmFirst) far = std::max (far, std::max (L->pm[i], L->pm[i] + L->dpm[i] * (float) nS));
+            rings[g] = rings[g] || (nm == 5 && (L->net[i] > 0.f || L->dnet[i] > 0.f));
             if (nm == 4) { nets[g] = nets[g] || L->net[i] > 0.f || L->dnet[i] > 0.f; farN = std::max (farN, std::max (L->net[i], L->net[i] + L->dnet[i] * (float) nS)); }
             makes[g] = makes[g] || L->make[i] != 1.f;
             rich[g] = rich[g] || makes[g] || (i < lanes && L->lev[i] > (float) WaveTable::mipFor (L->hz[i], c.srInt));
@@ -1264,7 +1266,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
             const float lean = -2.5f * pullNow[i] * std::sin (kTwoPi * (L->phase[i] - L->phase[o])) / c.srInt;
             L->minc[i] += lean * (L->minc[i] / L->inc[i]); L->inc[i] += lean;
         }
-    if (nm == 4) for (int i = 0; i < groups * 4; ++i) { L->nbInc[i] = L->inc[L->nbUse[i]]; L->nbIncOld[i] = L->inc[L->nbOld[i]]; }
+    if (nm >= 4) for (int i = 0; i < groups * 4; ++i) { L->nbInc[i] = L->inc[L->nbUse[i]]; L->nbIncOld[i] = L->inc[L->nbOld[i]]; }
 
     if (jump) settle (lanes, wt, c.fmFirst);
 
@@ -1303,7 +1305,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         if (r1 > 1) for (int k = 0; k < r1; ++k) sincos4 (_mm_mul_ps (step, _mm_set1_ps (ahead[r1 >> 1][k])), L->turnS[g][k], L->turnC[g][k]);
         if (r2 > 1 && r2 != r1) for (int k = 0; k < r2; ++k) sincos4 (_mm_mul_ps (step, _mm_set1_ps (ahead[r2 >> 1][k])), L->turnS2[g][k], L->turnC2[g][k]);
     }
-    const __m128 one = _mm_set1_ps (1.f), half = _mm_set1_ps (0.5f), two = _mm_set1_ps (2.f), eps = _mm_set1_ps (1e-4f);
+    const __m128 one = _mm_set1_ps (1.f), half = _mm_set1_ps (0.5f), two = _mm_set1_ps (2.f), eps = _mm_set1_ps (1e-4f), none = _mm_setzero_ps();
     // the tone of each lane's neighbour, `ahead` samples from where its phase is now (moving over to a new one, both)
     auto toneOf = [&] (const int* who, const float* inc, int b, __m128 on) noexcept
     {
@@ -1406,8 +1408,16 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
             const __m128 fg = _mm_load_ps (L->fg + b), fmix = _mm_load_ps (L->fmix + b);
             const int over = waveOn[g] ? L->over[g] : 0, was = waveOn[g] ? L->overWas[g] : 0;
             // two of the nodes multiplied, or one driven by the other
-            auto meet = [&] (__m128 x, __m128 other) noexcept
+            auto meet = [&] (__m128 x, __m128 other, __m128 on) noexcept
             {
+                if (rings[g])
+                {
+                    // with the neighbour's plain tone (what it puts out was rung by its own neighbour in turn: all the way
+                    // up, every node waited for another to begin). From the wave to the product at even strength
+                    __m128 rung, dry;
+                    sincos4 (_mm_mul_ps (net, _mm_set1_ps (kPi * 0.5f)), rung, dry);
+                    return _mm_mul_ps (x, _mm_add_ps (dry, _mm_mul_ps (_mm_mul_ps (rung, _mm_set1_ps (1.41421356f)), neighbour (b, on))));
+                }
                 if (nm == 1) return _mm_mul_ps (x, _mm_add_ps (_mm_sub_ps (one, net), _mm_mul_ps (_mm_mul_ps (net, other), two)));
                 if (nm == 2) return tanh4 (_mm_mul_ps (_mm_add_ps (one, _mm_mul_ps (net, _mm_set1_ps (4.f))), _mm_add_ps (x, _mm_mul_ps (net, other))));
                 return x;
@@ -1508,7 +1518,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
                     }
                     if (makes[g]) v = _mm_mul_ps (v, _mm_load_ps (L->make + b));
                     if (r == 1) return v;                    // (the neighbours and the fold come after, as with the plain one)
-                    if (! blend) { v = meet (v, other); if (foldIt) { _mm_store_ps (L->x1 + b, v); v = _mm_add_ps (v, _mm_mul_ps (_mm_sub_ps (sin4 (_mm_mul_ps (fg, v)), v), fmix)); } }
+                    if (! blend) { v = meet (v, other, _mm_sub_ps (off, late)); if (foldIt) { _mm_store_ps (L->x1 + b, v); v = _mm_add_ps (v, _mm_mul_ps (_mm_sub_ps (sin4 (_mm_mul_ps (fg, v)), v), fmix)); } }
                     sub[k] = v;
                 }
                 if (r == 4) { sub[0] = downBy2 (z + kSteep * 2, kWideC, sub[0], sub[1]); sub[1] = downBy2 (z + kSteep * 2, kWideC, sub[2], sub[3]); }
@@ -1523,11 +1533,11 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
                 {
                     // from one rate to another: the new one settles for half the block, then takes over in the other half
                     __m128 old;
-                    if (! blend && over == 1) { x = meet (x, nbv); if (foldIt) x = folds (x); }
+                    if (! blend && over == 1) { x = meet (x, nbv, none); if (foldIt) x = folds (x); }
                     const __m128 keep = _mm_load_ps (L->x1 + b);
                     _mm_store_ps (L->x1 + b, _mm_load_ps (L->x1was + b));
                     old = was > 1 ? faster (was, L->down[g][L->overSet[g] ^ 1]) : once();
-                    if (! blend && was == 1) { old = meet (old, nbv); if (foldIt) old = folds (old); }
+                    if (! blend && was == 1) { old = meet (old, nbv, none); if (foldIt) old = folds (old); }
                     _mm_store_ps (L->x1was + b, _mm_load_ps (L->x1 + b));
                     _mm_store_ps (L->x1 + b, keep);
                     x = _mm_add_ps (old, _mm_mul_ps (_mm_sub_ps (x, old), _mm_set1_ps (clamp01 (((float) s - (float) nS * 0.5f) / ((float) nS * 0.5f)))));
@@ -1542,7 +1552,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
                 _mm_store_ps (L->sm + b, _mm_add_ps (sm, _mm_load_ps (L->dsm + b)));
                 _mm_store_ps (L->sy + b, _mm_add_ps (sy, _mm_load_ps (L->dsy + b)));
             }
-            if (blend || (over <= 1 && was <= 1)) { x = meet (x, nbv); if (foldIt) x = folds (x); }
+            if (blend || (over <= 1 && was <= 1)) { x = meet (x, nbv, none); if (foldIt) x = folds (x); }
             if (foldIt)
             {
                 _mm_store_ps (L->fg + b, _mm_add_ps (fg, _mm_load_ps (L->dfg + b)));
@@ -1619,7 +1629,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
             _mm_store_ps (L->gl + b, _mm_add_ps (gl, _mm_load_ps (L->dgl + b)));
             _mm_store_ps (L->gr + b, _mm_add_ps (gr, _mm_load_ps (L->dgr + b)));
             _mm_store_ps (L->net + b, _mm_add_ps (net, _mm_load_ps (L->dnet + b)));
-            if (nm == 4) _mm_store_ps (L->nbT + b, _mm_min_ps (one, _mm_add_ps (_mm_load_ps (L->nbT + b), _mm_load_ps (L->dnbT + b))));
+            if (nm >= 4) _mm_store_ps (L->nbT + b, _mm_min_ps (one, _mm_add_ps (_mm_load_ps (L->nbT + b), _mm_load_ps (L->dnbT + b))));
             _mm_store_ps (L->phase + b, wrap01 (_mm_add_ps (ph, _mm_load_ps (L->inc + b))));
         }
         vL[s] = hsum (accL);

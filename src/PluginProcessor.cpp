@@ -1089,6 +1089,7 @@ void MajonezProcessor::soundFromOld (const juce::ValueTree& p)
     if (! p.hasProperty (paramId (P::FmFirst))) setValue (P::FmFirst, uses (P::Fm) ? 1.f : 0.f);
     // ... and the fm between neighbours
     if (! p.hasProperty (paramId (P::NetFirst))) setValue (P::NetFirst, (int) value (P::NetMode) == 0 && uses (P::Net) ? 1.f : 0.f);
+    if (! p.hasProperty (paramId (P::RingFirst))) setValue (P::RingFirst, (int) value (P::NetMode) == 1 && uses (P::Net) ? 1.f : 0.f);
 }
 
 bool MajonezProcessor::uses (int nodeParam) const
@@ -1264,6 +1265,7 @@ void MajonezProcessor::setStateInformation (const void* data, int size)
     // (a project from before with a controller on its fm: it is played, so it stays as it was)
     for (auto q : { std::pair<int, int> { P::Fm, P::FmFirst }, { P::Net, P::NetFirst } })
         if (ccFor (q.first) >= 0 && ! st.getChildWithName ("sound").getChildWithName ("params").hasProperty (paramId (q.second))) setValue (q.second, 1.f);
+    if (ccFor (P::Net) >= 0 && (int) value (P::NetMode) == 1 && ! st.getChildWithName ("sound").getChildWithName ("params").hasProperty (paramId (P::RingFirst))) setValue (P::RingFirst, 1.f);
     const auto s = st.getChildWithName ("settings");
     setQuality ((int) s.getProperty ("quality", 1));
     const int c = (int) s.getProperty ("cores", 0);
