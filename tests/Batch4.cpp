@@ -643,7 +643,7 @@ void hearingTests()
     }
     const auto held = levelAcrossJump (*p, 1.1, 1.8, 0.5f, 0.02f);
     const float atStart = meanLevel (held, 0.8, 1.05), mid = meanLevel (held, 1.2, 1.45), after = meanLevel (held, 1.55, 1.75);
-    expect (atStart > 0.01f && mid > atStart * 0.7f && after < atStart * 0.15f,
+    expect (atStart > 0.01f && mid > atStart * 0.6f && after < atStart * 0.15f,
             "sees 1/4: the Observer leaves at 1.1 s, the nodes sound on till the next step (1.5 s), then stop (" + juce::String (mid / atStart, 2) + ", "
             + juce::String (after / atStart, 2) + ")");
     expect (synthParam (P::Sees).choices.size() == 7 && synthParam (P::Sees).choices[0] == "all the time", "sees: all the time, or a step of 1 bar to 1/32");

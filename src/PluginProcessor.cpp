@@ -1086,16 +1086,25 @@ void MajonezProcessor::soundFromOld (const juce::ValueTree& p)
     }
     if (! p.hasProperty ("inTime")) gridFromOld (p);
     // fm as it was, in a sound that uses it (or has something moving it); one without any starts with the new one
-    if (! p.hasProperty (paramId (P::FmFirst))) setValue (P::FmFirst, usesFm() ? 1.f : 0.f);
+    if (! p.hasProperty (paramId (P::FmFirst))) setValue (P::FmFirst, uses (P::Fm) ? 1.f : 0.f);
+    // ... and the fm between neighbours
+    if (! p.hasProperty (paramId (P::NetFirst))) setValue (P::NetFirst, (int) value (P::NetMode) == 0 && uses (P::Net) ? 1.f : 0.f);
 }
 
-bool MajonezProcessor::usesFm() const
+bool MajonezProcessor::uses (int nodeParam) const
 {
-    if (value (P::Fm) > 0.0005f) return true;
-    for (const auto& l : links) if (l.target == P::Fm) return true;
-    const auto& ln = lanes[NT::Fm];
-    for (float o : ln.offset) if (o > 0.f) return true;
+    if (value (nodeParam) > 0.0005f) return true;
+    for (const auto& l : links) if (l.target == nodeParam) return true;
+    const int t = nodeTargetOf (nodeParam);
+    if (t >= 0) for (float o : lanes[(size_t) t].offset) if (o > 0.f) return true;
     return false;
+}
+
+void MajonezProcessor::setNetFirst (bool first)
+{
+    if ((value (P::NetFirst) > 0.5f) == first) return;
+    setValue (P::Net, first ? netToFirst (value (P::Net)) : netFromFirst (value (P::Net)));
+    setValue (P::NetFirst, first ? 1.f : 0.f);
 }
 
 void MajonezProcessor::setFmFirst (bool first)
@@ -1253,7 +1262,8 @@ void MajonezProcessor::setStateInformation (const void* data, int size)
         if (c >= 0 && c < 128 && p >= 0) ccMap[(size_t) c].store (p);
     }
     // (a project from before with a controller on its fm: it is played, so it stays as it was)
-    if (ccFor (P::Fm) >= 0 && ! st.getChildWithName ("sound").getChildWithName ("params").hasProperty (paramId (P::FmFirst))) setValue (P::FmFirst, 1.f);
+    for (auto q : { std::pair<int, int> { P::Fm, P::FmFirst }, { P::Net, P::NetFirst } })
+        if (ccFor (q.first) >= 0 && ! st.getChildWithName ("sound").getChildWithName ("params").hasProperty (paramId (q.second))) setValue (q.second, 1.f);
     const auto s = st.getChildWithName ("settings");
     setQuality ((int) s.getProperty ("quality", 1));
     const int c = (int) s.getProperty ("cores", 0);

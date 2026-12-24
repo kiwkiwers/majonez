@@ -188,7 +188,7 @@ int sectionOf (int p)
     {
         case P::Nodes: case P::Spread: case P::SpreadDn: case P::Snap: case P::Tune: case P::Detune: case P::Octave: case P::Fine: case P::Doppler:
         case P::Pan: case P::Width: case P::Root: case P::ScaleType: return SVoices;
-        case P::Table: case P::Position: case P::Fm: case P::Ratio: case P::FmSoft: case P::FmFade: case P::FmFirst: case P::Net: case P::NetMode: case P::Fold: case P::Anchor: return STimbre;
+        case P::Table: case P::Position: case P::Fm: case P::Ratio: case P::FmSoft: case P::FmFade: case P::FmFirst: case P::Net: case P::NetMode: case P::NetFirst: case P::Fold: case P::Anchor: return STimbre;
         case P::SmpMix: case P::SmpMode: case P::SmpRoot: case P::SmpTune: case P::SmpFine: case P::SmpTrack: case P::SmpStart: case P::SmpEnd:
         case P::SmpLoop: case P::SmpLoopA: case P::SmpLoopB: case P::SmpFade: case P::SmpStagger: case P::SmpSpot: case P::SmpPlace: case P::SmpSpeed:
         case P::SmpGrain: case P::SmpDensity: case P::SmpJitter: return SSample;

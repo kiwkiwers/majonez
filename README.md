@@ -43,7 +43,12 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
   as loud as it was; it can be drawn node by node. *fm fade*: a note starts with all its fm and settles, or the fm comes in;
   with hits, each hit starts it. The timbre picture shows the wave they make. Sounds from before with fm in them keep the
   first fm (right-click the fm knob to switch; it moves to where it bends as deep).
-- **Sound**: network (fm / ring / drive between neighbours), an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
+- **The network** links each node to its nearest neighbour, and nodes change partners as they fly. *fm*: bent by the
+  neighbour's plain tone, clear up to the top. *ring* multiplies the two, *drive* pushes them into each other. *pull*: as two
+  nodes come close they fall into tune, a detuned swarm onto the note, a free spread onto clean intervals (whole-number
+  ratios), and into step, so they sound as one; as they part they let go. The amount is how far it reaches, all the way up
+  the whole swarm; the field shows the bonds. Sounds from before keep the first network fm (right-click network to switch).
+- **Sound**: an anti-aliased folder and a filter per node: low / band / high pass and notch (svf, ladder, ob-xd, diode, from
   [sst-filters](https://github.com/surge-synthesizer/sst-filters)), comb and formant, with noise, key tracking and
   cutoff steps (notes or the scale). An anchor oscillator, impact, seed lock (in the play section).
 - **Clean and even**: where fm or fold would make overtones the sample rate can't hold (they come back as notes that

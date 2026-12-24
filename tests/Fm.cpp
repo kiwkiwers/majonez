@@ -193,6 +193,81 @@ void fadeTests()
     }
 }
 
+void networkTests()
+{
+    // eight nodes on one pitch, bending each other: what is not on the note's overtones is noise
+    const Set eight { { P::Nodes, 8.f }, { P::Spread, 0.f }, { P::SpreadDn, 0.f }, { P::Detune, 0.f }, { P::Focus, 0.f }, { P::Chaos, 0.f }, { P::SeedLock, 1.f } };
+    auto with = [&] (std::initializer_list<std::pair<int, float>> more) { auto s = eight; for (const auto& m : more) { bool there = false; for (auto& q : s) if (q.first == m.first) { q.second = m.second; there = true; } if (! there) s.push_back (m); } return plain (s); };
+    for (float k : { 0.4f, 1.f })
+    {
+        double off[2];
+        for (int first : { 0, 1 }) { auto p = with ({ { P::Net, k }, { P::NetFirst, (float) first } }); off[first] = look (run (*p, 1.2, { { 0.0, 60, 100 } }), 0.4, hzOf (60), hzOf (60)).off; }
+        expect (off[0] < -30.0 && off[0] < off[1] - 25.0, "fm between neighbours at " + pctText (k) + " stays a note (" + db (off[0]) + " dB of noise; the first: " + db (off[1]) + ")");
+    }
+    // moving fast, swapping neighbours all the time: no clicks (pure tones, so nothing but a click reaches the top)
+    {
+        auto p = with ({ { P::Net, 0.35f }, { P::FmSoft, 1.f }, { P::Speed, 0.8f }, { P::Chaos, 0.6f }, { P::Detune, 0.3f } });
+        const auto x = run (*p, 4.0, { { 0.0, 48, 100 } });
+        double worst = 0.0;
+        for (double t = 0.2; t < 3.8; t += 0.05) worst = std::max (worst, look (x, t, hzOf (48), hzOf (48), 12).high);
+        expect (worst < 1.0e-5, "... and nodes swap neighbours without a click (" + db (10.0 * std::log10 (worst + 1e-12)) + " dB at the top)");
+    }
+    // pull: a detuned swarm falls into tune, all of it when it is all the way up; and lets go
+    auto near = [&] (float k, float mode) {
+        auto p = with ({ { P::NetMode, mode }, { P::Net, k }, { P::Nodes, 12.f }, { P::Detune, 0.5f }, { P::Speed, 0.4f }, { P::Chaos, 0.3f } });
+        const auto x = run (*p, 4.0, { { 0.0, 57, 100 } });
+        const int order = 17, N = 1 << order;
+        juce::dsp::FFT f (order);
+        std::vector<float> d ((size_t) (2 * N), 0.f);
+        for (int i = 0; i < N; ++i) d[(size_t) i] = x[(size_t) (24000 + i)] * (float) (0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * i / N));
+        f.performRealOnlyForwardTransform (d.data(), true);
+        double in = 0.0, all = 1e-12;
+        for (int q = (int) (212.0 * N / kSr); q < (int) (228.0 * N / kSr); ++q) { const double m = std::pow ((double) d[(size_t) (2 * q)], 2) + std::pow ((double) d[(size_t) (2 * q + 1)], 2); all += m; if (std::abs (q * kSr / N - 220.0) < 1.0) in += m; }
+        return in / all;
+    };
+    const double loose = near (0.f, 3.f), some = near (0.3f, 3.f), tight = near (1.f, 3.f);
+    expect (loose < 0.4 && some > loose + 0.05 && tight > 0.95, "pull brings a detuned swarm onto the note (" + juce::String (juce::roundToInt (loose * 100)) + "% of it there without, " + juce::String (juce::roundToInt (some * 100)) + "% at 30%, " + juce::String (juce::roundToInt (tight * 100)) + "% all the way up)");
+    // ... and a free spread onto clean intervals; put back, everyone goes back to their own pitch
+    {
+        auto p = with ({ { P::NetMode, 3.f }, { P::Net, 1.f }, { P::Nodes, 16.f }, { P::Snap, 0.f }, { P::Spread, 0.5f }, { P::Speed, 0.3f }, { P::Focus, 0.3f } });
+        double worst = 0.0; int seen = 0;
+        SynthView v;
+        run (*p, 3.0, { { 0.0, 57, 100 } }, [&] (double t) {
+            if (t < 0.3) return;
+            p->engine.synth.view.read (v);
+            if (v.newest < 0) return;
+            for (int i = 0; i < 16; ++i) { const float s = v.voices[(size_t) v.newest].pitch[(size_t) i]; worst = std::max (worst, (double) std::abs (s - pureInterval (s, false))); ++seen; }
+        });
+        expect (seen > 1000 && worst < 0.12, "pull lands a free spread on clean intervals (" + juce::String (worst, 2) + " semitones off at most)");
+        p->setValue (P::NetMode, 0.f); p->setValue (P::Net, 0.f);
+        double off = 0.0;
+        run (*p, 1.0, {}, [&] (double t) { if (t < 0.5) return; p->engine.synth.view.read (v); if (v.newest < 0) return; for (int i = 0; i < 16; ++i) { const float s = v.voices[(size_t) v.newest].pitch[(size_t) i]; off = std::max (off, (double) std::abs (s - pureInterval (s, false))); } });
+        expect (off > 0.2, "... and lets them go");
+    }
+    // about as loud, in tune or not
+    {
+        double lv[2]; int n = 0;
+        for (float k : { 0.f, 1.f }) { auto p = with ({ { P::NetMode, 3.f }, { P::Net, k }, { P::Nodes, 16.f }, { P::Detune, 0.4f }, { P::Speed, 0.3f } }); double e = 0.0; const auto x = run (*p, 3.0, { { 0.0, 57, 100 } }); for (size_t i = 24000; i < x.size(); ++i) e += (double) x[i] * x[i]; lv[n++] = 10.0 * std::log10 (e); }
+        expect (std::abs (lv[1] - lv[0]) < 4.0, "in tune it is about as loud as out of it (" + juce::String (lv[1] - lv[0], 1) + " dB)");
+    }
+    // sounds from before
+    {
+        auto before = [] (MajonezProcessor& p) { auto t = p.captureSound (true).createCopy(); t.getChildWithName ("params").removeProperty (paramId (P::NetFirst), nullptr); return t; };
+        auto a = with ({ { P::Net, 0.4f }, { P::NetFirst, 1.f }, { P::Detune, 0.2f } }), b = plain();
+        b->applySound (before (*a));
+        a->prepareToPlay (kSr, 256); b->prepareToPlay (kSr, 256);
+        const auto xa = run (*a, 1.0, { { 0.0, 55, 100 } }), xb = run (*b, 1.0, { { 0.0, 55, 100 } });
+        double d = 0.0; for (size_t i = 0; i < xa.size(); ++i) d = std::max (d, (double) std::abs (xa[i] - xb[i]));
+        const bool kept = b->value (P::NetFirst) > 0.5f && d < 1e-6;
+        a->setValue (P::Net, 0.f); b->applySound (before (*a));
+        expect (kept && b->value (P::NetFirst) < 0.5f, "a sound from before keeps its network fm, to the sample; one without any has the new one waiting");
+        a->loadPreset (presetNamed (*a, "drift choir"));
+        const bool l1 = a->value (P::NetFirst) > 0.5f && std::abs (a->value (P::Net) - 0.22f) < 0.2f;
+        a->loadPreset (0);
+        expect (l1 && a->value (P::NetFirst) < 0.5f, "factory sounds keep theirs, init has the new one");
+    }
+}
+
 void oldTests()
 {
     // a sound saved before: no word of soft, fade or which fm
@@ -241,7 +316,7 @@ bool fmTests()
 {
     std::printf ("\n-- fm\n");
     bad = 0;
-    knobTests(); softTests(); fadeTests(); oldTests();
+    knobTests(); softTests(); fadeTests(); networkTests(); oldTests();
     if (bad > 0) std::printf ("fm: FAILED\n");
     return bad == 0;
 }
@@ -278,4 +353,7 @@ void fmShots (const juce::File& dir)
     go ("fm 3 soft.png", true);
     p->loadPreset (presetNamed (*p, "first light"));
     go ("fm 4 the first.png", true);
+    p->loadPreset (0);
+    for (auto kv : std::initializer_list<std::pair<int, float>> { { P::Nodes, 14.f }, { P::Snap, 0.f }, { P::Spread, 0.5f }, { P::SpreadDn, 0.3f }, { P::Detune, 0.3f }, { P::NetMode, 3.f }, { P::Net, 0.55f }, { P::Focus, 0.4f }, { P::Reach, 0.8f } }) p->setValue (kv.first, kv.second);
+    go ("fm 5 pull.png", true);
 }

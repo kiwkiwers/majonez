@@ -40,7 +40,7 @@ struct BlockCtx
     int nodes = 32, snap = 1, root = 0, netMode = 0, octave = 0;
     uint32_t intervals = kHarmonicIntervals;
     bool tuneSteps = false, ratioSteps = false, posSteps = false;
-    bool fmFirst = false;                 // fm as sounds from before had it
+    bool fmFirst = false, netFirst = false;      // fm, and fm between neighbours, as sounds from before had them
     int hitsFrom = 0;                     // 1 the walls, 2 the rhythm lanes
     bool seeStep = true;                  // sees: the Observer takes in the swarm afresh (all the time: every block)
     std::array<float, 4> laneHit {};      // rhythm lanes: a step falls in this block (its strength: 0.7 a hit, 1 an accent)
@@ -162,6 +162,7 @@ private:
     Env amp, env2, env3, fenv;
     std::array<Env, kMaxNodes> fenvN {};              // the filter's envelope, one a node: with hits on, each hit starts it
     std::array<float, kMaxNodes> fenvHit {};         // ... as strong as the hit
+    std::array<float, kMaxNodes> tuned {};            // pull: how far each node is moved into tune (semitones)
     float fmNow = 1.f;                                // how much of its fm the note has now
     float fmZ = 1.f;                                  // the fm's fade: 1 as the note starts, going to 0; with hits on, one a node
     std::array<float, kMaxNodes> fmZN {};

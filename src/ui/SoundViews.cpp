@@ -452,7 +452,7 @@ void FieldView::paint (juce::Graphics& g)
     // the swarms: hue is the note (or voice, or level); brightness how much you hear it; white a hit
     const float net = liveNorm (P::Net);
     const int netMode = (int) pr.value (P::NetMode);
-    const juce::Colour netCol = netMode == 1 ? Pl.cyan : (netMode == 2 ? Pl.coral : C::cream);
+    const juce::Colour netCol = netMode == 1 ? Pl.cyan : (netMode == 2 ? Pl.coral : (netMode == 3 ? Pl.mint : C::cream));
     auto drawSwarm = [&] (int vi, const float* xs, const float* ys, const float* ws, const float* hitsV, int N, float amp, bool isIdle)
     {
         if (net > 0.01f && ! isIdle)
@@ -468,8 +468,16 @@ void FieldView::paint (juce::Graphics& g)
                 }
                 if (best < 0) continue;
                 const float fl = 0.6f + 0.4f * std::sin ((float) t * 23.f + (float) i * 1.7f);
-                g.setColour (withA (netCol, net * 0.35f * amp * fl));
                 const auto a = toPx (xs[i], ys[i]), c2 = toPx (xs[best], ys[best]);
+                if (netMode == 3)
+                {
+                    // pull: a bond that shows as they come close, steady once they are in tune
+                    const float held = pullAt (std::sqrt (bd), net);
+                    if (held < 0.02f) continue;
+                    g.setColour (withA (netCol, held * 0.6f * amp)); g.drawLine (a.x, a.y, c2.x, c2.y, 1.f + 1.2f * held);
+                    continue;
+                }
+                g.setColour (withA (netCol, net * 0.35f * amp * fl));
                 g.drawLine (a.x, a.y, c2.x, c2.y, 1.f);
             }
         }

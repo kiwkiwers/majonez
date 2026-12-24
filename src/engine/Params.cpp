@@ -189,9 +189,10 @@ std::vector<ParamInfo> build()
          [] (float v) { return fadeHeld (v) ? juce::String ("holds") : (v > 0.f ? "settles " : "comes in ") + timeText (fadeSec (v)); },
          "fm fade: right, a note starts with all its fm and settles, sooner the further; left, the fm comes in, later the further. in the middle it holds. with hits, each hit starts it").bipolar = true;
     b.b ("fmFirst", "the first fm", "fm", false, "the first fm: how fm was made in sounds from before: it bends high overtones much harder than low ones").automatable = false;
-    b.f ("net", "network", "network", 0.f, 1.f, 0.22f, Scope::Node, pct, "network amount: how hard each node reaches into its nearest neighbour");
-    b.c ("netMode", "network mode", "network", { "fm", "ring", "drive" }, 0,
-         "network mode: fm bends the neighbour\xe2\x80\x99s pitch, ring multiplies the two, drive pushes them into each other");
+    b.f ("net", "network", "network", 0.f, 1.f, 0.22f, Scope::Node, pct, "network amount: how hard each node reaches into its nearest neighbour (pull: from how far)");
+    b.c ("netMode", "network mode", "network", { "fm", "ring", "drive", "pull" }, 0,
+         "network mode, between each node and its nearest: fm bends one with the other\xe2\x80\x99s tone; ring multiplies them; drive pushes them into each other; pull brings them into tune as they come close, and lets go as they part");
+    b.b ("netFirst", "the first network fm", "network", false, "the first network fm: how it was made in sounds from before: rough, and wild when turned up").automatable = false;
     b.f ("fold", "fold", "fold", 0.f, 1.f, 0.12f, Scope::Node, pct, "fold amount: folds the wave back on itself for new harmonics, even from a sine");
     b.f ("anchor", "anchor", "fold", 0.f, 1.f, 0.f, Scope::Voice, pct,
          "anchor: a steady oscillator right on the note, under the swarm, that the field never moves");

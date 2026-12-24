@@ -47,7 +47,7 @@ namespace P { enum : int {
     Table, Position, Snap, Spread, SpreadDn, Octave, Fine, Root, ScaleType,
     Tune, Detune, Doppler, Level, Pan, Width,
     Fm, Ratio, FmSoft, FmFade, FmFirst,                      // soft: the wave made smoother before it is bent; fade: the fm's own time; the first fm
-    Net, NetMode, Fold, Anchor,
+    Net, NetMode, NetFirst, Fold, Anchor,                    // (the first network fm: how it was before)
     // a recording of your own, beside the wave or in its place
     SmpMix, SmpMode, SmpRoot, SmpTune, SmpFine, SmpTrack, SmpStart, SmpEnd, SmpLoop, SmpLoopA, SmpLoopB, SmpFade,
     SmpStagger, SmpSpot, SmpPlace, SmpSpeed, SmpGrain, SmpDensity, SmpJitter,
@@ -207,6 +207,32 @@ inline bool fadeHeld (float v) noexcept { return std::abs (v) < 0.01f; }
 inline float fadeSec (float v) noexcept { return v > 0.f ? 12.f * std::pow (0.04f / 12.f, v) : 0.04f * std::pow (12.f / 0.04f, -v); }
 // where it is: z goes from 1 as the note starts to 0
 inline float fadeAt (float v, float z) noexcept { return fadeHeld (v) ? 1.f : v > 0.f ? kFadeStays + (1.f - kFadeStays) * z : 1.f - z; }
+// ---------------------------------------------------------------- the network
+// fm between neighbours: the first one bent a node by what its neighbour put out (all of it, bent by its own neighbour
+// in turn: turned up, the loops ran wild). Now a node is bent by its neighbour's plain tone, as the fm is. The amount that
+// stirs about as deep as the first did, and back
+inline float netFromFirst (float k) noexcept { return clamp01 (std::pow (1.55f * k * 1.2247f / 5.5f, 1.f / 1.3f)); }
+inline float netToFirst (float k) noexcept { return clamp01 (fmDepth (k, 1.f, 200.f) / 1.55f); }
+// pull: how firmly a node d away from its nearest (field units: 1 is the Boundary's radius) is held in tune, at amount k.
+// The reach grows with it: all the way up, the whole swarm
+inline float pullAt (float d, float k) noexcept
+{
+    if (k <= 0.f) return 0.f;
+    const float x = clamp01 (1.3f * (1.f - d / (0.06f + 1.7f * k * k)));
+    return x * x * (3.f - 2.f * x) * std::min (1.f, k * 4.f);
+}
+// ... and where it is held: the nearest clean interval from the note (whole-number ratios). Free: only the sweet ones
+// (unison, thirds, fourth, fifth, sixth, octave); on a snap: its own step, tuned pure
+inline float pureInterval (float semis, bool snapped) noexcept
+{
+    static constexpr float kSweet[] = { 0.f, 3.1564f, 3.8631f, 4.9804f, 7.0196f, 8.8436f, 12.f };
+    static constexpr float kSteps[] = { 0.f, 1.1173f, 2.0391f, 3.1564f, 3.8631f, 4.9804f, 6.f, 7.0196f, 8.1369f, 8.8436f, 9.9609f, 10.8827f, 12.f };
+    const float a = std::abs (semis), oct = std::floor (a / 12.f), r = a - oct * 12.f;
+    float best = 0.f;
+    if (snapped) best = kSteps[(int) std::lround (r)];
+    else for (float x : kSweet) if (std::abs (x - r) < std::abs (best - r)) best = x;
+    return (semis < 0.f ? -1.f : 1.f) * (oct * 12.f + best);
+}
 // steps: the fm ratio on whole numbers and simple ratios (nearest, by how far apart they sound)
 inline float stepRatio (float r) noexcept
 {

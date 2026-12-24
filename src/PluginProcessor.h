@@ -119,7 +119,8 @@ public:
 
     // the first fm (sounds from before) or the new one; the knob moves to where it bends as deep
     void setFmFirst (bool first);
-    bool usesFm() const;                                     // the knob is up, or a link or the node lane moves it
+    void setNetFirst (bool first);                           // ... the same for the fm between neighbours
+    bool uses (int nodeParam) const;                         // the knob is up, or a link or the node lane moves it
 
     // ---- MIDI learn
     std::array<std::atomic<int>, 128> ccMap;                 // cc -> parameter (-1 none)

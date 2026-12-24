@@ -623,6 +623,7 @@ void Knob::menu()
         m.addItem (6, param == P::Tune ? "steps: whole semitones" : param == P::Ratio ? "steps: simple ratios (1, 1.5, 2, 3...)" : "steps: whole frames",
                    true, stepsOn());
     if (param == P::Fm) m.addItem (7, "the first fm (as sounds from before have it)", true, pr.value (P::FmFirst) > 0.5f);
+    if ((param == P::Net || param == P::NetMode) && (int) pr.value (P::NetMode) == 0) m.addItem (8, "the first network fm (as sounds from before have it)", true, pr.value (P::NetFirst) > 0.5f);
     const int cc = pr.ccFor (param);
     m.addSeparator();
     if (pr.learning.load() == param) m.addItem (4, "stop waiting for a controller");
@@ -659,6 +660,7 @@ void Knob::menu()
         else if (r == 5) pr2.forgetCc (p);
         else if (r == 6 && safe->stepsParam() >= 0) { const int sp = safe->stepsParam(); pr2.setValue (sp, pr2.value (sp) > 0.5f ? 0.f : 1.f); safe->repaint(); }
         else if (r == 7) pr2.setFmFirst (pr2.value (P::FmFirst) < 0.5f);
+        else if (r == 8) pr2.setNetFirst (pr2.value (P::NetFirst) < 0.5f);
         else if (r == 100 && fp >= 0) pr2.setValue (fp, pr2.value (fp) > 0.5f ? 0.f : 1.f);
         else if (r >= 200) pr2.removeLink (r - 200);
         safe->repaint();
