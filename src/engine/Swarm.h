@@ -15,6 +15,7 @@ struct Node
     float sx = 0.f, sy = 0.f;                                         // where it is seen (strobe holds this still)
     float d0 = -1.f;                                                  // its distance from the centre last step
     float od = -1.f, vr = 0.f;                                        // its distance from the Observer, and how fast that grows
+    float lx = 0.f, ly = 0.f, fly = -1.f;                             // where it was seen last, and how fast it goes (-1: not known yet)
     float w = 0.f;                                                    // the field: how close to the Observer (0..1)
     float rnd = 0.f, det = 0.f, phase0 = 0.f;                         // its own random values (-1..1), start phase (0..1)
     bool wall = false;                                                // it bounced off the Boundary this step
@@ -59,9 +60,14 @@ struct Swarm
     void step (const SwarmStep& s, int count) noexcept;
     void kick (float amount, int count) noexcept;                     // impact: outwards
     void findNeighbours (int count) noexcept;
+    // how much the Observer hears of a place, as of the last step (0..1), and how far from it that is
+    float hears (float x, float y, float& dist) const noexcept;
+    float obsX() const noexcept { return ox; }
+    float obsY() const noexcept { return oy; }
     static float orbitRate (float speed) noexcept { return 0.06f + 2.2f * speed * speed; }
 private:
     int steps = 0;
     float strobeT = 0.f;
+    float ox = 0.f, oy = 0.f, reach = 0.7f, beamHalf = kPi, beamDir = 0.f;     // the Observer, as of the last step
 };
 } // namespace mz

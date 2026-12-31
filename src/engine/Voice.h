@@ -43,6 +43,9 @@ struct BlockCtx
     bool tuneSteps = false, ratioSteps = false, posSteps = false;
     bool fmFirst = false, netFirst = false, ringFirst = false, driveFirst = false;   // fm, and fm, ring and drive between neighbours, as sounds from before had them
     int startBy = 0;                      // node start: which nodes come in first (0 low, 1 high, 2 near, 3 far, 4 by chance, 5 as drawn)
+    int refKind = 0, stone = 2;           // refract: which kind (Refract), which stone
+    bool refNear = true;                  // ... only near the Observer
+    float soapPh = 0.f;                   // soap: where its sweep is (0..1)
     int hitsFrom = 0;                     // 1 the walls, 2 the rhythm lanes
     bool seeStep = true;                  // sees: the Observer takes in the swarm afresh (all the time: every block)
     std::array<float, 4> laneHit {};      // rhythm lanes: a step falls in this block (its strength: 0.7 a hit, 1 an accent)
@@ -84,6 +87,12 @@ struct VoiceView
     bool released = false;
     std::array<float, kMaxNodes> x {}, y {}, w {}, hit {}, pos {}, pitch {}, cut {}, level {}, drift {}, nseq {}, smp {};   // smp: where in the recording (below 0: nowhere)
     std::array<float, kMaxNodes> alive {};   // how much of it there is: 0 before it comes in, 1, and down as it dies away
+    std::array<float, kMaxNodes> rush {}, flight {}, spring {};       // how it flies; how far its spring has it off its pitch (semitones)
+    // refract: the kind (-1: nothing is split), how far each node is split, where its twin is, the twin's pitch from the note, and
+    // how bright it is now (pool: how much its overtone rings; soap: where the sweep is; mirrors: its first copy's glow)
+    int refKind = -1;
+    std::array<float, kMaxNodes> split {}, tx {}, ty {}, tpitch {}, glow {};
+    std::array<std::array<float, kMaxNodes>, kGlints> gx {}, gy {}, glint {};      // mirrors: where the copies are, how bright
     float spinA = 0.f, shape = 0.f, scale = 1.f, warp = 0.f, warpT = 0.f;
     bool open = false;                    // no Boundary: the whole field
 };
@@ -178,6 +187,34 @@ private:
     void placeNodes (const BlockCtx& c, int N) noexcept;
     bool sounding() const noexcept;                   // (entering: is any of them still in its envelope)
     float loudest() const noexcept;
+    // refract. A split node's twin has a place of its own; where it is a whole voice of the node (stones, prism) it runs in a
+    // lane of its own, one of those from kTwin0 on, taken as the node splits and given back once it is whole again. The
+    // pool's and the mirrors' twins are pure tones: up to kGlints of them a node, in a bank of their own
+    struct Twin
+    {
+        float psi = -1.f, x = 0.f, y = 0.f, od = -1.f, vr = 0.f, held = 0.f, heard = 0.f;     // which way it is, where, what the Observer hears
+        float ph = 0.f, at = 0.f, up = 0.f, glow = 0.f, semi = 0.f;                           // pool: its note's phase, which overtone it is near; mirrors: octaves up
+        std::array<float, 2> part { { 0.f, 0.f } };
+        bool there = false;
+    };
+    struct Copy { float od = -1.f, vr = 0.f, held = 0.f, heard = 0.f, amt = 0.f, flick = 1.f, x = 0.f, y = 0.f, lit = 0.f; };
+    std::array<Twin, kMaxNodes> twin {};
+    std::array<std::array<Copy, kGlints>, kMaxNodes> copies {};
+    std::array<float, kMaxNodes> split {};            // how far each node is split now (0..1)
+    std::array<int8_t, kMaxNodes> slotOf {}, nodeOf {};      // node -> its twin's lane (from kTwin0), and back (-1: none)
+    std::array<bool, kMaxNodes> newSlot {}, leaving {}, glinting {};
+    int refNow = -1, twinGroups = 0;
+    bool refOn = false;                               // some node is split (or about to be)
+    void unsplit() noexcept;                          // all of them whole, at once (a new note)
+    void splitNodes (const BlockCtx& c, int N, float dist, float turn, bool combOn) noexcept;
+    void takeSlot (int node, bool combOn) noexcept;
+    void freeSlot (int node) noexcept;
+    struct NodeOut { float semi = 60.f, dop = 0.f, off = 0.f, gain = 0.f, pan = 0.f; };       // a node's pitch without its doppler, that, its place in the chord, its level
+    void shine (const BlockCtx& c, int N, const NodeOut* out, float level, float focus, float width, float up, float down, float twinkle, float overtones) noexcept;
+    // spring: each node's pitch on a spring of its own: how far out it is (-1..1 of a full knock), how fast it moves
+    std::array<float, kMaxNodes> sprP {}, sprV {};
+    bool springs = false, knockAll = false;           // some node has one; a new note is about to knock them all
+    void knock (int i, float hard, bool atOnce) noexcept;
     std::array<float, kMaxNodes> tuned {};            // pull: how far each node is moved into tune (semitones)
     float fmNow = 1.f;                                // how much of its fm the note has now
     float fmZ = 1.f;                                  // the fm's fade: 1 as the note starts, going to 0; with hits on, one a node

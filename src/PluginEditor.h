@@ -1,4 +1,4 @@
-// majonez: the window. One calm screen: the field (the one big thing) with the node lane under it, seven sections
+// majonez: the window. One calm screen: the field (the one big thing) with the node lane under it, ten sections
 // on the right (one open at a time), the sources, the keys and a line that says what you are pointing at. Colour
 // carries the meaning: a node's hue is its note, a control's hue its section, a band's hue the source moving it.
 #pragma once

@@ -30,6 +30,8 @@ bool fmTests();
 void fmShots (const juce::File& dir);
 bool nodeTests();
 void nodeShots (const juce::File& dir);
+bool refractTests();                                              // Refract.cpp: rush, flight, spring, refract
+void refractShots (const juce::File& dir);
 void sampleShots (const juce::File& dir);
 
 namespace
@@ -137,6 +139,8 @@ int main (int argc, char** argv)
         if (only == "fmshots") { fmShots (out); return 0; }
         if (only == "nodes") return nodeTests() ? 0 : 1;
         if (only == "nodeshots") { nodeShots (out); return 0; }
+        if (only == "refract") return refractTests() ? 0 : 1;
+        if (only == "refractshots") { refractShots (out); return 0; }
         if (only == "quality") return qualityTests() ? 0 : 1;
         if (only == "sampleshots") { sampleShots (out); return 0; }
         if (only.startsWith ("shots")) goto window;
@@ -288,6 +292,7 @@ int main (int argc, char** argv)
     if (! qualityTests()) ++fails;
     if (! fmTests()) ++fails;
     if (! nodeTests()) ++fails;
+    if (! refractTests()) ++fails;
     // ---- rough handling: two threads at once, random settings, every sample rate, one core and many
     {
         const bool longRun = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_LONG", {}).isNotEmpty();
@@ -303,7 +308,7 @@ int main (int argc, char** argv)
     }
     // ---- the window
 window:
-    if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty()) { sampleShots (out); fmShots (out); nodeShots (out); }
+    if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty()) { sampleShots (out); fmShots (out); nodeShots (out); refractShots (out); }
     if (juce::SystemStats::getEnvironmentVariable ("MAJONEZ_NO_SHOTS", {}).isEmpty())
     {
         auto pOwner = std::make_unique<MajonezProcessor>();

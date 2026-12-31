@@ -64,7 +64,7 @@ void Swarm::init (uint32_t seed) noexcept
         d.rnd = r() * 2.f - 1.f;
         d.det = r() * 2.f - 1.f;
         d.phase0 = r();
-        d.vx = d.vy = 0.f; d.tx = d.ty = 0.f; d.d0 = -1.f; d.od = -1.f; d.vr = 0.f; d.w = 0.f; d.wall = false; d.wallGap = 0.f; d.corner = -1.f; d.spinSeen = 0.f; d.init = false;
+        d.vx = d.vy = 0.f; d.tx = d.ty = 0.f; d.d0 = -1.f; d.od = -1.f; d.vr = 0.f; d.fly = -1.f; d.w = 0.f; d.wall = false; d.wallGap = 0.f; d.corner = -1.f; d.spinSeen = 0.f; d.init = false;
         nb[(size_t) i] = i;
     }
     steps = 0;
@@ -99,11 +99,30 @@ void Swarm::findNeighbours (int count) noexcept
     }
 }
 
+float Swarm::hears (float x, float y, float& od) const noexcept
+{
+    od = std::hypot (x - ox, y - oy);
+    const float in01 = std::max (0.f, 1.f - od / reach);
+    float w = in01 * in01 * (3.f - 2.f * in01);
+    // a beam: only the nodes in its direction are heard (and the few right at the Observer)
+    if (beamHalf < kPi - 1.0e-3f && w > 0.f)
+    {
+        float df = std::atan2 (y - oy, x - ox) - beamDir;
+        df -= kTwoPi * std::floor ((df + kPi) / kTwoPi);
+        constexpr float soft = 0.22f;
+        const float in = clamp01 ((beamHalf + soft - std::abs (df)) / (2.f * soft));
+        const float core = clamp01 (2.f - od / (0.06f * reach + 0.02f));
+        w *= std::max (in * in * (3.f - 2.f * in), core);
+    }
+    return w;
+}
+
 void Swarm::step (const SwarmStep& s, int count) noexcept
 {
     const float dt = s.dt;
-    const float ox = (s.obsX - 0.5f) * kFieldW, oy = (s.obsY - 0.5f) * kFieldH;
-    const float reach = (18.f + s.reach * 150.f * 1.4f) / 150.f;
+    ox = (s.obsX - 0.5f) * kFieldW; oy = (s.obsY - 0.5f) * kFieldH;
+    reach = (18.f + s.reach * 150.f * 1.4f) / 150.f;
+    beamHalf = s.beamHalf; beamDir = s.beamDir;
     // strobe: the nodes are seen (heard) where they were at the last frame
     bool frame = true;
     if (s.strobe > 0.f)
@@ -240,21 +259,14 @@ void Swarm::step (const SwarmStep& s, int count) noexcept
         // what the rest hears: where it is seen
         const float dist = std::hypot (d.sx, d.sy);
         d.d0 = dist;
-        const float od = std::hypot (d.sx - ox, d.sy - oy);
+        float od;
+        const float w = hears (d.sx, d.sy, od);
         if (d.od >= 0.f && dt > 0.f) d.vr += ((od - d.od) / dt - d.vr) * std::min (1.f, dt * 25.f);
         d.od = od;
-        const float w = std::max (0.f, 1.f - od / reach);
-        d.w = w * w * (3.f - 2.f * w);
-        // a beam: only the nodes in its direction are heard (and the few right at the Observer)
-        if (s.beamHalf < kPi - 1.0e-3f && d.w > 0.f)
-        {
-            float df = std::atan2 (d.sy - oy, d.sx - ox) - s.beamDir;
-            df -= kTwoPi * std::floor ((df + kPi) / kTwoPi);
-            constexpr float soft = 0.22f;
-            const float in = clamp01 ((s.beamHalf + soft - std::abs (df)) / (2.f * soft));
-            const float core = clamp01 (2.f - od / (0.06f * reach + 0.02f));
-            d.w *= std::max (in * in * (3.f - 2.f * in), core);
-        }
+        d.w = w;
+        if (d.fly < 0.f) d.fly = 0.f;
+        else if (dt > 0.f) d.fly += (std::hypot (d.sx - d.lx, d.sy - d.ly) / dt - d.fly) * std::min (1.f, dt * 25.f);
+        d.lx = d.sx; d.ly = d.sy;
     }
     if ((steps & 3) == 0) findNeighbours (count);
     ++steps;

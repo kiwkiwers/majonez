@@ -81,6 +81,7 @@ public:
     std::array<std::atomic<float>, kSrcSlots> uiSrc {};     // the shared sources, and the newest voice's own
     std::atomic<float> uiWheel { 0.f }, uiBend { 0.f };
     float spinAngle() const noexcept { return uiSpinA.load (std::memory_order_relaxed); }   // (for the editor)
+    float soapPhase() const noexcept { return uiSoapPh.load (std::memory_order_relaxed); }
 private:
     std::array<Voice, kMaxVoices> voices;
     SynthView viewScratch;
@@ -137,8 +138,9 @@ private:
     float seqPos = 0.f, seqInc = 0.f, follow = 0.f, folEnv = 0.f;
     long long lastGrid = std::numeric_limits<long long>::min();
     double songBeatsAt (int at) const noexcept;
+    float soapPh = 0.f;                              // refract, soap: the sweep, the same for every note
     float spinA = 0.f;
-    std::atomic<float> uiSpinA { 0.f };
+    std::atomic<float> uiSpinA { 0.f }, uiSoapPh { 0.f };
     double time = 0.0;
     long long order = 0;
     float lastPitch = -1.f;

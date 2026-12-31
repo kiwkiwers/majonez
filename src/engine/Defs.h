@@ -11,7 +11,9 @@
 namespace mz
 {
 constexpr int kMaxNodes = 48;          // nodes in one voice's swarm
-constexpr int kMaxLanes = 52;          // nodes + the anchor, rounded up to a multiple of 4
+constexpr int kTwin0 = 52;             // refract: where the lanes of the twins begin (before: the nodes + the anchor, rounded up to a multiple of 4)
+constexpr int kMaxLanes = kTwin0 + kMaxNodes;
+constexpr int kGlints = 4;             // refract: at most this many pure tones a node (mirrors)
 constexpr int kMaxVoices = 16;
 constexpr int kCtl = 32;               // control block: motion, modulation and coefficients move every 32 samples
 constexpr int kNumLFOs = 3;
@@ -45,9 +47,11 @@ namespace P { enum : int {
     InTime, Feel, Swing, SpeedFree, SpinFree, HitsFree,
     // the sound of each node
     Table, Position, Table2, Lean, Snap, Spread, SpreadDn, Octave, Fine, Root, ScaleType,
-    Tune, Detune, Doppler, Level, Pan, Width,
+    Tune, Detune, Doppler, Spring, Level, Pan, Width,
     Fm, Ratio, FmSoft, FmFade, FmFirst,                      // soft: the wave made smoother before it is bent; fade: the fm's own time; the first fm
     Net, NetMode, NetFirst, RingFirst, DriveFirst, Fold, Anchor,   // (the first network fm, ring and drive: how they were before)
+    // refract: each node splits in two (how far, in which way, where; the kinds' own controls)
+    Refr, RefKind, RefNear, RefDist, RefTurn, PoolHz, Stone, SoapRate, PrismCut, Twinkle,
     // a recording of your own, beside the wave or in its place
     SmpMix, SmpMode, SmpRoot, SmpTune, SmpFine, SmpTrack, SmpStart, SmpEnd, SmpLoop, SmpLoopA, SmpLoopB, SmpFade,
     SmpStagger, SmpSpot, SmpPlace, SmpSpeed, SmpGrain, SmpDensity, SmpJitter,
@@ -88,11 +92,11 @@ constexpr int lfoParam (int lfo, int k) noexcept { return P::L1Rate + lfo * 5 + 
 enum class Scope : uint8_t { None, Node, Voice, Global };
 
 // the controls every node has its own value of (in this order: the node lanes, Voice's per-node values)
-constexpr int kNodeTargets = 24;
+constexpr int kNodeTargets = 26;
 constexpr int kNodeTarget[kNodeTargets] = { P::Speed, P::Chaos, P::Position, P::Spread, P::Fine, P::Fm, P::Ratio, P::Net, P::Fold,
                                             P::Cutoff, P::Res, P::Tune, P::Detune, P::Doppler, P::Level, P::Pan, P::Noise, P::SpreadDn,
-                                            P::SmpMix, P::SmpSpot, P::FmSoft, P::Lean, P::NodeLen, P::NodeStart };
-namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn, SmpMix, SmpSpot, FmSoft, Lean, Len, Start }; }
+                                            P::SmpMix, P::SmpSpot, P::FmSoft, P::Lean, P::NodeLen, P::NodeStart, P::Spring, P::Refr };
+namespace NT { enum : int { Speed, Chaos, Pos, Spread, Fine, Fm, Ratio, Net, Fold, Cut, Res, Tune, Detune, Doppler, Level, Pan, Noise, SpreadDn, SmpMix, SmpSpot, FmSoft, Lean, Len, Start, Spring, Refr }; }
 // the one grid: the division a control takes when in time (-1: none) and its keep-free switch (-1: none)
 inline int gridParamOf (int p) noexcept
 {
@@ -128,7 +132,7 @@ inline int nodeTargetOf (int p) noexcept
 
 // ---------------------------------------------------------------- modulation sources
 namespace Src { enum : int {
-    Field, NodeX, NodeY, NodeRnd, Hit, Drift, NodeSeq,       // swarm: one value per node
+    Field, Rush, Flight, NodeX, NodeY, NodeRnd, Hit, Drift, NodeSeq,       // swarm: one value per node (rush, flight: how it moves)
     Env2, Env3, Lfo1, Lfo2, Lfo3, Seq, Follow,               // shapes
     Vel, Lift, Key, Press, Slide, Bend, NoteRnd, Pulse,      // playing: one value per note (pulse: rytmikon's)
     Wheel, Aftertouch, Expr, CcA, CcB, Mac1, Mac2, Mac3, Mac4,   // controllers: one value for everything
@@ -146,7 +150,7 @@ inline SrcKind srcKind (int s) noexcept
 // bipolar sources run -1..1 (their middle is "nothing"), the others 0..1
 inline bool srcBipolar (int s) noexcept
 {
-    return s == Src::NodeX || s == Src::NodeY || s == Src::NodeRnd || s == Src::Drift || s == Src::NodeSeq
+    return s == Src::Rush || s == Src::NodeX || s == Src::NodeY || s == Src::NodeRnd || s == Src::Drift || s == Src::NodeSeq
         || (s >= Src::Lfo1 && s <= Src::Lfo3) || s == Src::Seq || s == Src::Key || s == Src::Bend || s == Src::NoteRnd;
 }
 const char* srcId (int s);              // "field", "env2", ... (saved in presets)
@@ -177,6 +181,22 @@ inline float tNodeLen (float v) noexcept { return 0.05f * std::pow (400.f, v); }
 inline float vNodeLen (float t) noexcept { return juce::jlimit (0.f, 1.f, std::log (std::max (0.05f, t) / 0.05f) / std::log (400.f)); }
 inline float tNodeStart (float v) noexcept { return v < 0.002f ? 0.f : 0.01f * std::pow (1000.f, v); }        // 10 ms .. 10 s
 inline float vNodeStart (float t) noexcept { return t < 0.01f ? 0.f : juce::jlimit (0.f, 1.f, std::log (t / 0.01f) / std::log (1000.f)); }
+// how a node flies, as sources: rush, towards the Observer (up to 1) or away from it (down to -1), from how fast its distance
+// grows; flight, how fast it goes (0: still)
+inline float rushOf (float vr) noexcept { const float x = -1.5f * vr; return x / std::sqrt (1.f + x * x); }
+inline float flightOf (float v) noexcept { return v / (v + 0.8f); }
+// spring: how far a full knock throws a node's pitch (semitones), at amount v: a few cents for most of the way, two semitones at the end
+inline float springSemis (float v) noexcept { return 2.f * v * v; }
+// ---------------------------------------------------------------- refract: a node splits in two
+enum class Refract : int { Pool, Stones, Soap, Prism, Mirrors };
+inline float turnHz (float v) noexcept { return 1.6f * v * v; }                                  // how often a pair circles
+inline float poolHz (float v) noexcept { return 400.f * std::pow (16.f, v); }                     // pool: about where its overtones ring
+inline float soapSec (float v) noexcept { return 20.f * std::pow (0.0125f, v); }                  // soap: one sweep
+inline float prismCut (float v) noexcept { return 1.5f * std::pow (8.f, v); }                     // prism: where it cuts, times the note
+// the stones, by how strongly they bend light: 1, 4/3, 3/2, 12/5
+constexpr float kStoneSemis[4] = { 0.f, 4.9804f, 7.0196f, 15.1564f };
+// near the Observer: how split a node is, by how much the Observer hears it
+inline float splitNear (float heard) noexcept { const float x = clamp01 (1.8f * heard); return x * x * (3.f - 2.f * x); }
 // the second table: how far a node leans to it, at knob k. Each crosses over at its own point along the knob (own: 0..1), so
 // half way up some nodes read one table, some the other, and a few are in between
 inline float leanOf (float k, float own) noexcept { const float x = clamp01 (2.f * k - own); return x * x * (3.f - 2.f * x); }

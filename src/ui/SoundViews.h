@@ -50,6 +50,11 @@ private:
     juce::Image bg;
     float bgScale = 0.f;                    // the pixel scale the background was drawn at (the window's size can change it)
     Swarm idle;
+    VoiceView idleSplit;                    // ... and how it is split (refract), with nothing playing
+    std::array<float, kMaxNodes> idlePsi {};
+    int splitsShown = 0;                    // how many are split just now, all notes together
+    void splitIdle (float dt);
+    void drawSplit (juce::Graphics& g, int voice, const VoiceView& vv, int i, juce::Point<float> p, juce::Colour hue, float level, bool isIdle);
     double lastT = 0.0;
     float idleTime = 0.f;
     bool grabbing = false, dropHot = false;

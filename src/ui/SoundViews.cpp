@@ -266,6 +266,7 @@ void FieldView::tick()
         const int sub = 4;
         st.dt = dt / (float) sub;
         for (int k = 0; k < sub; ++k) { idle.step (st, (int) pr.value (P::Nodes)); st.time += st.dt; }
+        splitIdle (dt);
     }
     // ripples where nodes are hit (a hit flashes white, then rings out in the node's colour), when hits
     // do something: the trigger is on, or the hit source moves something; trails
@@ -296,6 +297,155 @@ void FieldView::tick()
     hits.erase (std::remove_if (hits.begin(), hits.end(), [t] (const HitMark& r) { return t - r.t > 4.0; }), hits.end());
     findCard();
     repaint();
+}
+
+// nothing playing: the quiet swarm splits as a note's would, so you see what refract does before you play (see Voice::splitNodes)
+void FieldView::splitIdle (float dt)
+{
+    auto& pr = host.proc();
+    auto& v = idleSplit;
+    const int N = (int) pr.value (P::Nodes);
+    const auto kind = (Refract) (int) pr.value (P::RefKind);
+    v.refKind = pr.uses (P::Refr) ? (int) kind : -1;
+    v.nodes = N; v.note = 60;
+    if (v.refKind < 0) { v.split.fill (0.f); return; }
+    const float dist = pr.value (P::RefDist), turn = pr.value (P::RefTurn), rate = turn < 0.02f ? 0.f : kTwoPi * turnHz (turn) * dt * (kind == Refract::Prism ? 0.45f : 1.f);
+    const bool nearOnly = pr.value (P::RefNear) < 0.5f;
+    const float sweep = pr.engine.synth.soapPhase();
+    const auto& ln = pr.lanes[NT::Refr];
+    for (size_t i = 0; i < (size_t) N; ++i)
+    {
+        const auto& nd = idle.n[i];
+        const float want = clamp01 (pr.norm (P::Refr) + ln.offset[i]) * (nearOnly ? splitNear (kind == Refract::Soap ? 0.25f + 0.72f * nd.w : nd.w) : 1.f);
+        v.split[i] += (want - v.split[i]) * std::min (1.f, dt * 12.f);
+        auto& psi = idlePsi[i];
+        if (psi == 0.f) psi = nd.phase0 * kTwoPi + 0.001f;
+        psi = std::fmod (psi + rate * (0.65f + 0.7f * std::fmod (nd.phase0 * 7.3f, 1.f)) * (i % 2 == 0 ? 1.f : -1.f), 1000.f * kTwoPi);
+        const float D = kind == Refract::Soap ? 0.f : dist * v.split[i];
+        v.tx[i] = nd.sx + D * std::cos (psi); v.ty[i] = nd.sy + D * std::sin (psi);
+        const float q = std::cos (1.7f * psi + nd.phase0 * 40.f + 1.3f * nd.od);
+        v.glow[i] = kind == Refract::Soap ? 0.5f + 0.5f * std::sin (kTwoPi * sweep + 0.45f * (2.f * std::fmod (nd.phase0 * 13.f, 1.f) - 1.f)) : kind == Refract::Pool ? 0.05f / (0.05f + q * q) : 0.6f;
+        v.tpitch[i] = 0.f;
+        for (int j = 0; j < kGlints; ++j)
+        {
+            const float d = dist * v.split[i] * (0.47f + 0.4f * (float) j), a = psi + 0.55f * (float) j;
+            v.gx[(size_t) j][i] = nd.sx + d * std::cos (a); v.gy[(size_t) j][i] = nd.sy + d * std::sin (a);
+            v.glint[(size_t) j][i] = v.split[i] * 0.8f;
+        }
+    }
+}
+
+// a split node: what its twin is made of, where it is, and how bright. In the colour of what it sounds
+void FieldView::drawSplit (juce::Graphics& g, int voice, const VoiceView& vv, int i, juce::Point<float> p, juce::Colour hue, float level, bool isIdle)
+{
+    const float a = vv.split[(size_t) i];
+    const float dim = isIdle ? 0.7f : 1.f;
+    if (isIdle) hue = C::quiet;
+    // (hundreds of nodes at once: each drawn with less, so the window stays quick)
+    const bool crowded = splitsShown > 130;
+    const auto kind = (Refract) vv.refKind;
+    const auto q = toPx (vv.tx[(size_t) i], vv.ty[(size_t) i]);
+    const float glow = clamp01 (vv.glow[(size_t) i]);
+    // (its own note's colour, where the nodes wear their notes')
+    const auto own = isIdle || host.colourMode() != 0 ? hue : noteColour ((int) std::lround ((float) vv.note + vv.tpitch[(size_t) i]));
+    const auto star = [&] (juce::Point<float> c, float len, juce::Colour col, float alpha)
+    {
+        g.setColour (withA (col, alpha));
+        g.drawLine (c.x - len, c.y, c.x + len, c.y, 0.9f); g.drawLine (c.x, c.y - len, c.x, c.y + len, 0.9f);
+        if (crowded) return;
+        const float d = len * 0.42f;
+        g.drawLine (c.x - d, c.y - d, c.x + d, c.y + d, 0.8f); g.drawLine (c.x - d, c.y + d, c.x + d, c.y - d, 0.8f);
+    };
+    const auto dot = [&] (juce::Point<float> c, float r, juce::Colour col, float alpha) { g.setColour (withA (col, alpha)); g.fillEllipse (c.x - r, c.y - r, r * 2.f, r * 2.f); };
+    if (a <= 0.004f && kind != Refract::Mirrors) return;
+    switch (kind)
+    {
+        case Refract::Pool:
+        {
+            // a point of light on the bottom of a pool: faint, then it gathers and flares, and a ripple leaves it
+            const float k = a * level * dim;
+            g.setColour (withA (hue, 0.13f * k)); g.drawLine (p.x, p.y, q.x, q.y, 1.f);
+            const float ring = 3.f + 15.f * (1.f - glow);
+            g.setColour (withA (own, 0.38f * k * glow)); g.drawEllipse (q.x - ring, q.y - ring, ring * 2.f, ring * 2.f, 1.f);
+            if (glow > 0.12f || ! crowded) dot (q, 2.5f + 6.5f * glow, own, 0.20f * k * glow);
+            if (glow > 0.12f) star (q, 3.f + 10.f * glow * a, own, 0.75f * k * glow);
+            dot (q, 1.2f + 1.5f * glow, mixC (own, juce::Colours::white, 0.6f * glow), k * (0.35f + 0.65f * glow));
+            break;
+        }
+        case Refract::Stones:
+        {
+            // a small gem of its own cut, in the colour of its note
+            const float k = level * dim * std::min (1.f, 2.f * a), r = 2.5f + 4.f * a * (0.75f + 0.4f * glow);
+            g.setColour (withA (hue, 0.24f * k)); g.drawLine (p.x, p.y, q.x, q.y, 1.f);
+            juce::Path gem;
+            const int stone = (int) host.proc().value (P::Stone);
+            if (stone == 0) { gem.startNewSubPath (0.f, -1.25f); for (auto c : { juce::Point<float> (0.72f, -0.55f), { 0.72f, 0.55f }, { 0.f, 1.25f }, { -0.72f, 0.55f }, { -0.72f, -0.55f } }) gem.lineTo (c); gem.closeSubPath(); }
+            else if (stone == 1) { gem.startNewSubPath (0.f, -1.3f); gem.cubicTo (0.25f, -0.6f, 0.85f, -0.15f, 0.85f, 0.35f); gem.cubicTo (0.85f, 0.85f, 0.45f, 1.1f, 0.f, 1.1f); gem.cubicTo (-0.45f, 1.1f, -0.85f, 0.85f, -0.85f, 0.35f); gem.cubicTo (-0.85f, -0.15f, -0.25f, -0.6f, 0.f, -1.3f); gem.closeSubPath(); }
+            else if (stone == 2) gem.addTriangle (0.f, -1.15f, 1.05f, 0.75f, -1.05f, 0.75f);
+            else { gem.startNewSubPath (-0.6f, -0.8f); for (auto c : { juce::Point<float> (0.6f, -0.8f), { 1.15f, -0.2f }, { 0.f, 1.2f }, { -1.15f, -0.2f } }) gem.lineTo (c); gem.closeSubPath(); }
+            gem.applyTransform (juce::AffineTransform::scale (r).translated (q.x, q.y));
+            g.setColour (withA (own, k * (0.16f + 0.5f * glow))); g.fillPath (gem);
+            g.setColour (withA (own, k * (0.55f + 0.45f * glow))); g.strokePath (gem, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved));
+            break;
+        }
+        case Refract::Soap:
+        {
+            // a film round the node, its colours turning as the sweep goes through the overtones
+            const float k = a * level * dim * (0.35f + 0.65f * vv.w[(size_t) i]), r = 5.f + 4.5f * a + 1.5f * glow;
+            const float u = 0.08f + 0.62f * glow, turn = 0.6f * (float) host.now() + (float) i;
+            const juce::Point<float> d (std::cos (turn) * r, std::sin (turn) * r);
+            juce::ColourGradient cg (withA (rainbow (u), 0.95f * k), p.x - d.x, p.y - d.y, withA (rainbow (u + 0.3f), 0.95f * k), p.x + d.x, p.y + d.y, false);
+            g.setGradientFill (cg); g.drawEllipse (p.x - r, p.y - r, r * 2.f, r * 2.f, 1.6f);
+            dot (p, r, rainbow (u), 0.09f * k);
+            break;
+        }
+        case Refract::Prism:
+        {
+            // the light spread between the two halves: warm where the low one stays, violet where the high one leaves
+            const float k = a * level * dim, len = p.getDistanceFrom (q);
+            if (len > 1.f)
+            {
+                const juce::Point<float> n ((p.y - q.y) / len, (q.x - p.x) / len);
+                const int rays = crowded ? 3 : 6;
+                for (int j = 0; j < rays; ++j)
+                {
+                    const float wide01 = 5.f / (float) (rays - 1), off = ((float) j * wide01 - 2.5f) * (0.5f + 3.2f * a);
+                    juce::Path ray;
+                    const auto far = q + n * off, wide = n * (1.6f * a + 0.2f) * wide01;
+                    ray.addTriangle (p.x, p.y, far.x - wide.x, far.y - wide.y, far.x + wide.x, far.y + wide.y);
+                    const auto c = rainbow ((float) j / (float) (rays - 1));
+                    if (crowded) g.setColour (withA (c, 0.26f * k));
+                    else g.setGradientFill (juce::ColourGradient (withA (c, 0.55f * k), p, withA (c, 0.10f * k), q, false));
+                    g.fillPath (ray);
+                }
+            }
+            dot (p, 3.f + 3.5f * a, C::amber, 0.22f * k);
+            const float r = 1.6f + 1.3f * glow;
+            dot (q, r * 2.6f, rainbow (0.72f), 0.20f * k * glow);
+            dot (q, r, mixC (hue, juce::Colour (0xffD6E4FF), 0.65f), k * (0.45f + 0.55f * glow));
+            break;
+        }
+        case Refract::Mirrors:
+        {
+            // a trail of ever smaller copies, each as bright as it sounds
+            auto last = p;
+            for (int j = 0; j < kGlints; ++j)
+            {
+                const float lit = clamp01 (vv.glint[(size_t) j][(size_t) i]) * level * dim;
+                if (lit < 0.01f) continue;
+                const auto c = toPx (vv.gx[(size_t) j][(size_t) i], vv.gy[(size_t) j][(size_t) i]);
+                if (! crowded) { g.setColour (withA (hue, 0.12f * lit)); g.drawLine (last.x, last.y, c.x, c.y, 0.8f); }
+                last = c;
+                const auto col = mixC (own, juce::Colours::white, 0.35f + 0.12f * (float) j);
+                const float r = 2.3f - 0.35f * (float) j;
+                if (! crowded) dot (c, r * 2.2f, own, 0.14f * lit);
+                if (lit > (crowded ? 0.6f : 0.45f)) star (c, (2.5f + 6.f * (lit - 0.45f)) * (1.1f - 0.1f * (float) j), col, 0.9f * (lit - 0.35f));
+                dot (c, r, col, std::min (1.f, 0.2f + lit));
+            }
+            break;
+        }
+    }
+    juce::ignoreUnused (voice);
 }
 
 void FieldView::paint (juce::Graphics& g)
@@ -453,7 +603,7 @@ void FieldView::paint (juce::Graphics& g)
     const float net = liveNorm (P::Net);
     const int netMode = (int) pr.value (P::NetMode);
     const juce::Colour netCol = netMode == 1 ? Pl.cyan : (netMode == 2 ? Pl.coral : (netMode == 3 ? Pl.mint : C::cream));
-    auto drawSwarm = [&] (int vi, const float* xs, const float* ys, const float* ws, const float* hitsV, const float* there, int N, float ampAll, bool isIdle)
+    auto drawSwarm = [&] (int vi, const float* xs, const float* ys, const float* ws, const float* hitsV, const float* there, int N, float ampAll, bool isIdle, const VoiceView& vv)
     {
         if (net > 0.01f && ! isIdle)
         {
@@ -504,6 +654,7 @@ void FieldView::paint (juce::Graphics& g)
                 g.setColour (withA (hue, 0.14f * lvl));
                 g.strokePath (tp, juce::PathStrokeType (1.2f));
             }
+            if (vv.refKind >= 0) drawSplit (g, vi, vv, i, p, hue, isIdle ? 1.f : lvl, isIdle);
             const float rad = isIdle ? 1.6f : 2.4f + 1.8f * heard + 1.5f * flash;
             if (! isIdle && (heard > 0.25f || flash > 0.f))
             {
@@ -515,18 +666,20 @@ void FieldView::paint (juce::Graphics& g)
             g.fillEllipse (p.x - rad, p.y - rad, rad * 2.f, rad * 2.f);
         }
     };
+    splitsShown = 0;
+    for (const auto& vv : v.voices) if (vv.note >= 0 && vv.refKind >= 0) for (int i = 0; i < vv.nodes; ++i) splitsShown += vv.split[(size_t) i] > 0.004f;
     if (v.nVoices == 0)
     {
         const int N = (int) pr.value (P::Nodes);
         float xs[kMaxNodes], ys[kMaxNodes], ws[kMaxNodes];
         for (int i = 0; i < N; ++i) { xs[i] = idle.n[(size_t) i].sx; ys[i] = idle.n[(size_t) i].sy; ws[i] = idle.n[(size_t) i].w; }
-        drawSwarm (0, xs, ys, ws, nullptr, nullptr, N, 0.2f, true);
+        drawSwarm (0, xs, ys, ws, nullptr, nullptr, N, 0.2f, true, idleSplit);
     }
     for (int vi = 0; vi < kMaxVoices; ++vi)
     {
         const auto& vv = v.voices[(size_t) vi];
         if (vv.note < 0) continue;
-        drawSwarm (vi, vv.x.data(), vv.y.data(), vv.w.data(), vv.hit.data(), vv.alive.data(), vv.nodes, std::min (1.f, vv.amp * 1.2f), false);
+        drawSwarm (vi, vv.x.data(), vv.y.data(), vv.w.data(), vv.hit.data(), vv.alive.data(), vv.nodes, std::min (1.f, vv.amp * 1.2f), false, vv);
     }
     // the node the lane points at
     if (highlight >= 0 && v.newest >= 0 && highlight < v.voices[(size_t) v.newest].nodes)
@@ -776,7 +929,7 @@ void PitchView::paint (juce::Graphics& g)
             {
                 const float y = 6.f + ((float) i / (float) std::max (1, vv.nodes - 1)) * (h - 12.f);
                 g.setColour (withA (host.nodeColour (v.newest, i), 0.45f + 0.55f * vv.w[(size_t) i]));
-                g.fillEllipse (X (vv.pitch[(size_t) i]) - 2.2f, y - 2.2f, 4.4f, 4.4f);
+                g.fillEllipse (X (vv.pitch[(size_t) i] + vv.spring[(size_t) i]) - 2.2f, y - 2.2f, 4.4f, 4.4f);
             }
         }
         return;

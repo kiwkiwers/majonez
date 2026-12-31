@@ -53,8 +53,10 @@ juce::Colour noteColour (int pitchClass);
 juce::Colour voiceColour (int k);
 // quiet to loud
 juce::Colour heatColour (float w);
-// the nine sections: voices, timbre, sample, filter, envelope, field, motion, rhythm, play
-enum Section { SVoices, STimbre, SSample, SFilter, SEnvelope, SField, SMotion, STrigger, SPlay, SNone };
+// a place in the rainbow (0 red .. 1 violet), as pale as light through glass
+juce::Colour rainbow (float u);
+// the ten sections: voices, timbre, sample, filter, envelope, field, motion, refract, rhythm, play
+enum Section { SVoices, STimbre, SSample, SFilter, SEnvelope, SField, SMotion, SRefract, STrigger, SPlay, SNone };
 juce::Colour sectionHue (int section);
 int sectionOf (int param);              // which section a synth parameter lives in (SNone: none)
 juce::String sectionName (int section);

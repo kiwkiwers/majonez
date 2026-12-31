@@ -65,8 +65,18 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
   starts, in octaves, less when you play softly, with its attack, decay, sustain and release. With hits on, each hit
   opens its own node's filter; the cutoff's lane says how much of it each node takes.
 - **Each node its own**: tune (in semitones, on the scale if you like), detune, doppler (pitch bends as a node moves to
-  or from the Observer), level and pan, plus width for the swarm. Spread has two ranges, up and down: at 0 down, the
+  or from the Observer), spring (a new note, a hit or a bounce off the Boundary knocks its pitch off, and it wobbles back at
+  its own pace; harder playing knocks further), level and pan, plus width for the swarm. Spread has two ranges, up and down: at 0 down, the
   nodes that would go down stay on the note, so the swarm only rises.
+- **Refract**: nodes split in two, as light does. The twin slides out of its node, circles it (*distance*, *turn*) and is
+  heard from where it is; the field shows them. *splits*: near the Observer (whole far away, split as they come into its
+  reach) or everywhere. How far each is split can be drawn on the lane and linked. Five kinds: *pool*, the twin is one pure
+  overtone of its node that flares up and turns into others as it goes round (*overtones*: about where they ring); *stones*, it
+  sings a clean interval above (*crystal* none, *water* a fourth, *glass* a fifth, *diamond* an octave and a minor third; on the
+  scale with that snap); *soap*, no twin but a slow *sweep* through the node's overtones, the whole swarm nearly together;
+  *prism*, the high half of the sound leaves the low half (*cut*: where, in overtones above the note); *mirrors*, a trail of
+  soft copies from C5 up, each later and further out, flickering like stars with *twinkle* up. Only split nodes cost
+  anything, at most about what the node itself does.
 - **Snap**: *free*, *intervals* (the nodes land on the intervals you pick from the note: harmonic, the default, is
   octaves and the fifth over the octave, as before; or octaves, fifths, a major or minor chord, or any you click in the
   voices picture) or *scale* (any scale, or your own). The voices picture is a keyboard: one octave for a scale (its
@@ -107,7 +117,8 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
   speed; right-click one to keep it free. The arrow beside it holds the feel (straight, triplets, dotted), swing (it
   moves the lanes, the sequencer and hits) and where hits land. Sounds from before keep their timing (their own syncs
   become in time).
-- **Modulation**: 31 sources (swarm, shapes, playing, controllers), among them drift (smooth random per node), a
+- **Modulation**: 33 sources (swarm, shapes, playing, controllers), among them rush (how fast each node comes at the
+  Observer or flies from it: what the doppler hears, for any knob), flight (how fast it goes), drift (smooth random per node), a
   16-step sequencer (one for all, per note, or per node a step apart), an envelope follower and two MIDI CCs of your
   choice. Every link has a range with two ends and its own response curve (shapes or drawn). Drag a source onto any
   knob, the effects' knobs too: there a per-note source follows the newest note, a per-node one the whole swarm (its
@@ -134,8 +145,8 @@ recording of yours, or both, with its own fm, network coupling, fold and filter.
 - **Effect presets**: every effect has its own presets, with a bar on its panel (previous, the list, next, save):
   173 factory presets from świeżo plus 7 for rain, and yours, saved to `Documents\majonez\Effect Presets` (świeżo's
   preset files load too). A star marks a preset you have changed.
-- **One calm screen**: the field is the big thing, the node lane under it; nine sections on the right (voices,
-  timbre, sample, filter, envelope, field, motion, rhythm, play), one line each with its main value, one open at a time (click
+- **One calm screen**: the field is the big thing, the node lane under it; ten sections on the right (voices,
+  timbre, sample, filter, envelope, field, motion, refract, rhythm, play), one line each with its main value, one open at a time (click
   it again to close it) with its picture and its values as bars; a bar that does nothing in the present setting is not
   shown. The sources live in a row under them, moving; the keys under that; one line at the
   bottom says what you are pointing at.

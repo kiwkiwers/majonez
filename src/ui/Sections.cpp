@@ -321,6 +321,101 @@ void MotionView::paint (juce::Graphics& g)
     }
 }
 
+// ---------------------------------------------------------------- refract: the five kinds
+void RefractView::paint (juce::Graphics& g)
+{
+    auto& pr = host.proc();
+    const int kind = (int) pr.value (P::RefKind);
+    const auto t = (float) host.now();
+    static const char* names[kKinds] = { "pool", "stones", "soap", "prism", "mirrors" };
+    for (int k = 0; k < kKinds; ++k)
+    {
+        const auto r = cell (k);
+        const bool on = k == kind, lit = on || k == hoverK;
+        const float a = on ? 1.f : (lit ? 0.75f : 0.42f), live = on ? t : 0.f;
+        if (lit) { g.setColour (withA (accent, on ? 0.10f : 0.05f)); g.fillRoundedRectangle (r, 9.f); }
+        if (on) { g.setColour (withA (accent, 0.55f)); g.drawRoundedRectangle (r.reduced (0.5f), 9.f, 1.f); }
+        const float cx = r.getCentreX(), cy = r.getY() + 17.f;
+        g.setColour (withA (accent, a));
+        switch ((Refract) k)
+        {
+            case Refract::Pool:
+            {
+                // ripples, and a point where the light gathers
+                for (int j = 0; j < 3; ++j)
+                {
+                    const float u = std::fmod (live * 0.35f + (float) j / 3.f + 0.2f, 1.f), rr = 4.f + u * 20.f;
+                    g.setColour (withA (accent, a * (0.75f - 0.65f * u))); g.drawEllipse (cx - rr, cy - rr * 0.48f, rr * 2.f, rr * 0.96f, 1.1f);
+                }
+                g.setColour (withA (C::cream, a)); g.fillEllipse (cx - 2.f, cy - 2.f, 4.f, 4.f);
+                break;
+            }
+            case Refract::Stones:
+            {
+                juce::Path p; p.addPolygon ({ cx, cy }, 6, 10.f, 0.15f * std::sin (live * 0.9f));
+                g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved));
+                juce::Path q; q.addPolygon ({ cx, cy }, 3, 5.f, live * 0.4f);
+                g.setColour (withA (accent, a * 0.55f)); g.strokePath (q, juce::PathStrokeType (1.f, juce::PathStrokeType::curved));
+                break;
+            }
+            case Refract::Soap:
+            {
+                const float s = 0.5f + 0.5f * std::sin (kTwoPi * (on ? pr.engine.synth.soapPhase() : 0.1f));
+                for (int j = 0; j < 2; ++j)
+                {
+                    const float rr = j == 0 ? 10.5f : 5.5f, x = cx + (j == 0 ? -5.f : 11.f), y = cy + (j == 0 ? 0.f : 4.f);
+                    juce::ColourGradient cg (withA (rainbow (std::fmod (0.15f + 0.6f * s + 0.2f * (float) j, 1.f)), a), x - rr, y - rr, withA (rainbow (std::fmod (0.6f + 0.6f * s, 1.f)), a), x + rr, y + rr, false);
+                    g.setGradientFill (cg); g.drawEllipse (x - rr, y - rr, rr * 2.f, rr * 2.f, 1.5f);
+                }
+                break;
+            }
+            case Refract::Prism:
+            {
+                g.drawLine (cx - 27.f, cy + 7.f, cx - 5.f, cy + 1.f, 1.2f);
+                for (int j = 0; j < 5; ++j) { g.setColour (withA (rainbow ((float) j / 4.f), a * 0.9f)); g.drawLine (cx + 4.f, cy, cx + 27.f, cy - 6.f + (float) j * 4.f, 1.3f); }
+                juce::Path p; p.addTriangle (cx, cy - 10.f, cx + 10.f, cy + 8.f, cx - 10.f, cy + 8.f);
+                g.setColour (C::win); g.fillPath (p);
+                g.setColour (withA (accent, a)); g.strokePath (p, juce::PathStrokeType (1.2f, juce::PathStrokeType::curved));
+                break;
+            }
+            case Refract::Mirrors:
+            {
+                const float tw = pr.value (P::Twinkle);
+                for (int j = 0; j < 5; ++j)
+                {
+                    const float fl = on && j > 0 ? 1.f - tw * (0.5f + 0.5f * std::sin (live * (5.f + 1.3f * (float) j) + (float) j * 2.f)) : 1.f;
+                    const float x = cx - 22.f + (float) j * 11.f, rr = 4.6f - 0.8f * (float) j;
+                    g.setColour (withA (j == 0 ? C::cream : accent, a * fl * (1.f - 0.15f * (float) j))); g.fillEllipse (x - rr, cy + 3.f - 2.2f * (float) j - rr, rr * 2.f, rr * 2.f);
+                }
+                break;
+            }
+        }
+        g.setFont (sans (10.5f, on ? 500 : 400)); g.setColour (on ? accent : (lit ? C::cream : C::quiet));
+        g.drawText (names[k], r.withTop (r.getBottom() - 16.f), juce::Justification::centredTop, false);
+    }
+}
+
+void RefractView::mouseMove (const juce::MouseEvent& e)
+{
+    const int k = cellAt (e.position);
+    if (k == hoverK) return;
+    hoverK = k;
+    static const char* what[kKinds] = { "pool: the twin is one pure overtone of its node, ringing out as the light gathers and turning into others as it goes round",
+                                        "stones: the twin sings a clean interval above its node: none, a fourth, a fifth, or more than an octave, by the stone",
+                                        "soap: a film round each node sweeps slowly through its overtones, the whole swarm together",
+                                        "prism: the high half of a node's sound leaves the low half and flies somewhere else",
+                                        "mirrors: a trail of soft copies, high above, each later and further out; with twinkle up, they flicker like stars" };
+    if (k >= 0) host.showHelpIn (what[k], accent);
+}
+
+void RefractView::mouseUp (const juce::MouseEvent& e)
+{
+    const int k = cellAt (e.position);
+    if (k < 0) return;
+    if (auto* p = host.proc().param (P::RefKind)) { p->beginChangeGesture(); host.proc().setValue (P::RefKind, (float) k); p->endChangeGesture(); }
+    repaint();
+}
+
 // ---------------------------------------------------------------- the hits
 void TriggerView::paint (juce::Graphics& g)
 {
@@ -360,7 +455,7 @@ namespace
 {
 // two controls that share one cell, half each: the first, the second
 constexpr int kPairs[][2] = { { P::Spread, P::SpreadDn }, { P::ObsX, P::ObsY }, { P::Beam, P::BeamSweep },
-                              { P::SmpTune, P::SmpFine }, { P::SmpStart, P::SmpEnd }, { P::SmpLoopA, P::SmpLoopB }, { P::SmpSpot, P::SmpPlace }, { P::SmpGrain, P::SmpDensity },
+                              { P::SmpTune, P::SmpFine }, { P::SmpStart, P::SmpEnd }, { P::SmpLoopA, P::SmpLoopB }, { P::SmpSpot, P::SmpPlace }, { P::SmpGrain, P::SmpDensity }, { P::Doppler, P::Spring },
                               { P::NodeStart, P::StartBy }, { P::Ratio, P::FmSoft }, { P::Fold, P::Anchor }, { P::FEnvAmt, P::FEnvVel }, { P::FEnvA, P::FEnvD }, { P::FEnvS, P::FEnvR } };
 }
 
@@ -380,13 +475,14 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
     amp = std::make_unique<AmpView> (h, "the amp envelope. each dot is a note you hold, in its colour, travelling along it");
     reach = std::make_unique<ReachView> (h, "how much the Observer hears at each distance: reach is how far, focus how much less the far ones get. each dot is a node");
     motion = std::make_unique<MotionView> (h, "the path the nodes take, at their speed. chaos shakes them; strobe holds them still between frames");
+    refract = std::make_unique<RefractView> (h);
     trigger = std::make_unique<TriggerView> (h, field);
     trigger->onLanes = [this] { if (onLanes) onLanes(); };
     play = std::make_unique<PlayView> (h);
     play->onLegato = [this] { if (onLegato) onLegato(); };
     struct Def { int id; std::vector<int> params; Canvas* viz; const char* glyph; };
     const Def defs[] = {
-        { SVoices, { P::Nodes, P::Snap, P::Spread, P::SpreadDn, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
+        { SVoices, { P::Nodes, P::Snap, P::Spread, P::SpreadDn, P::Tune, P::Detune, P::Octave, P::Fine, P::Doppler, P::Spring, P::Pan, P::Width }, pitch.get(), "M8 14V12M21 14V8.8M34 14V6.4M47 14V2.4" },
         { STimbre, { P::Table, P::Position, P::Table2, P::Lean, P::Fm, P::Ratio, P::FmSoft, P::FmFade, P::Fold, P::Anchor, P::Net, P::NetMode }, frames.get(), "M4 12L16 3L16 12L28 3L28 12L40 3L40 12L52 3" },
         { SSample, { P::SmpMix, P::SmpMode, P::SmpRoot, P::SmpTune, P::SmpFine, P::SmpTrack, P::SmpLoop, P::SmpSpot, P::SmpPlace, P::SmpSpeed, P::SmpGrain, P::SmpDensity, P::SmpJitter,
                      P::SmpStart, P::SmpEnd, P::SmpLoopA, P::SmpLoopB, P::SmpFade, P::SmpStagger }, sample.get(), "M4 8V8.1M9 5V11M14 2V14M19 6V10M24 3V13M29 6.5V9.5M34 5V11M39 7V9M44 6V10M49 7.5V8.5M53 8V8.1" },
@@ -394,6 +490,7 @@ Sections::Sections (UiHost& h, FieldView& field) : host (h)
         { SEnvelope, { P::Att, P::Dec, P::Sus, P::Rel, P::NodeAtt, P::NodeRel, P::NodeLen, P::NodeStart, P::StartBy, P::VelSens, P::Level }, amp.get(), "M2 14L8 2L18 8H40L54 14" },
         { SField, { P::ObsX, P::ObsY, P::Reach, P::Focus, P::ObsMove, P::ObsPace, P::Beam, P::BeamSweep, P::Bound, P::Shape, P::Scale, P::Spin }, reach.get(), "" },
         { SMotion, { P::Speed, P::Chaos, P::Impact, P::Path, P::Orbit, P::Scatter, P::Gravity, P::Repel, P::Strobe }, motion.get(), "M4 8C12 -2 20 18 28 8S44 -2 52 8" },
+        { SRefract, { P::Refr, P::RefNear, P::RefDist, P::RefTurn, P::PoolHz, P::Stone, P::SoapRate, P::PrismCut, P::Twinkle }, refract.get(), "M2 14L22 8M22 8L52 2M22 8L54 7M22 8L54 12" },
         { STrigger, { P::Trig, P::Sees, P::RytmOn, P::RytmDiv, P::RytmTuning, P::RytmFold, P::RytmLen, P::RytmDepth }, trigger.get(), "M4 14V8M11 14V12M18 14V4M25 14V12M32 14V8M39 14V12M46 14V4M53 14V12" },
         { SPlay, { P::Mode, P::Voices, P::Glide, P::GlideFinger, P::SwarmMode, P::SeedLock, P::LegStyle, P::LegTime, P::LegXfade, P::LegWindow }, play.get(),
           "M4 12H16C24 12 26 4 34 4H52" } };
@@ -447,6 +544,13 @@ bool Sections::shown (int p) const
     if (p == P::StartBy) return pr.uses (P::NodeStart);                                          // (the nodes start together: no first)
     if (p == P::Voices) return mode == 0 || mode == 3;                                           // (mono and legato: one voice)
     if (p == P::LegStyle || p == P::LegTime || p == P::LegXfade || p == P::LegWindow) return mode == 3;
+    if (p >= P::RefDist && p <= P::Twinkle)
+    {
+        // refract: each kind its own control; the soap's film stays round its node
+        const auto kind = (Refract) (int) pr.value (P::RefKind);
+        if (p == P::RefDist || p == P::RefTurn) return kind != Refract::Soap;
+        return p == (kind == Refract::Pool ? P::PoolHz : kind == Refract::Stones ? P::Stone : kind == Refract::Soap ? P::SoapRate : kind == Refract::Prism ? P::PrismCut : P::Twinkle);
+    }
     if (p >= P::SmpMix && p <= P::SmpJitter)
     {
         // the recording: none, no controls; else what its way of playing uses
@@ -651,6 +755,7 @@ juce::String Sections::mainValue (int k) const
                                                          : "reach " + fmt (P::Reach);
         case SMotion: return "speed " + (pr.value (P::InTime) > 0.5f && pr.value (P::SpeedFree) < 0.5f
                                          ? gridName ((int) pr.value (P::SpeedGrid), (int) pr.value (P::Feel)) : fmt (P::Speed));
+        case SRefract: return pr.uses (P::Refr) ? fmt (P::RefKind) + (pr.value (P::Refr) > 0.004f ? juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + fmt (P::Refr) : juce::String()) : juce::String ("off");
         case STrigger:
         {
             juce::StringArray on;
@@ -723,6 +828,7 @@ void Sections::mouseMove (const juce::MouseEvent& e)
             static const char* what[] = { "how many nodes, and how each is tuned", "the wavetable, fm, the network and the fold",
                                           "a recording of your own, beside the wave or in its place: in keys, in grains, or its overtones", "the filter on every node: its mode, character and steps, and its own envelope", "how each note starts and ends",
                                           "the Observer and the Boundary", "how the nodes move, and the forces on them",
+                                          "each node splits in two near the Observer, as light does in water, glass or soap; the twin has a place, a pitch and a sound of its own",
                                           "hits (from the walls or the rhythm lanes), what the Observer sees, and rytmikon (each note pulses, the chord's ratios as rhythm)",
                                           "how notes play: many at once or one, gliding or not, taking over from each other (poly legato), one swarm each or one for all" };
             host.showHelpIn (sectionName (id) + ": " + what[id] + ". every control of the " + sectionName (id) + " wears this colour, wherever you meet it", sectionHue (id));

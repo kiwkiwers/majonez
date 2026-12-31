@@ -171,22 +171,24 @@ juce::Colour heatColour (float w)
 juce::Colour sectionHue (int s)
 {
     static const juce::Colour c[] = { juce::Colour (0xff9DB4FF), juce::Colour (0xffFFB892), juce::Colour (0xff6FC8F2), juce::Colour (0xff86E0D0), juce::Colour (0xffC7B3FF),
-                                      juce::Colour (0xffFFD60A), juce::Colour (0xffFF9FCF), juce::Colour (0xffC6E98A), juce::Colour (0xffFF8F7A),
+                                      juce::Colour (0xffFFD60A), juce::Colour (0xffFF9FCF), juce::Colour (0xffC4F4FF), juce::Colour (0xffC6E98A), juce::Colour (0xffFF8F7A),
                                       juce::Colour (0xffAEB1C9) };
-    return c[juce::jlimit (0, 9, s)];
+    return c[juce::jlimit (0, 10, s)];
 }
+
+juce::Colour rainbow (float u) { return juce::Colour::fromHSL (0.80f * juce::jlimit (0.f, 1.f, u), 0.9f, 0.72f, 1.f); }
 
 juce::String sectionName (int s)
 {
-    static const char* n[] = { "voices", "timbre", "sample", "filter", "envelope", "field", "motion", "rhythm", "play", "" };
-    return n[juce::jlimit (0, 9, s)];
+    static const char* n[] = { "voices", "timbre", "sample", "filter", "envelope", "field", "motion", "refract", "rhythm", "play", "" };
+    return n[juce::jlimit (0, 10, s)];
 }
 
 int sectionOf (int p)
 {
     switch (p)
     {
-        case P::Nodes: case P::Spread: case P::SpreadDn: case P::Snap: case P::Tune: case P::Detune: case P::Octave: case P::Fine: case P::Doppler:
+        case P::Nodes: case P::Spread: case P::SpreadDn: case P::Snap: case P::Tune: case P::Detune: case P::Octave: case P::Fine: case P::Doppler: case P::Spring:
         case P::Pan: case P::Width: case P::Root: case P::ScaleType: return SVoices;
         case P::Table: case P::Position: case P::Table2: case P::Lean: case P::Fm: case P::Ratio: case P::FmSoft: case P::FmFade: case P::FmFirst: case P::Net: case P::NetMode: case P::NetFirst: case P::RingFirst: case P::DriveFirst: case P::Fold: case P::Anchor: return STimbre;
         case P::SmpMix: case P::SmpMode: case P::SmpRoot: case P::SmpTune: case P::SmpFine: case P::SmpTrack: case P::SmpStart: case P::SmpEnd:
@@ -198,6 +200,7 @@ int sectionOf (int p)
         case P::ObsX: case P::ObsY: case P::Reach: case P::Focus: case P::Shape: case P::Scale: case P::Spin: case P::Warp: case P::Bound: case P::SpinGrid: case P::SpinFree:
         case P::ObsMove: case P::ObsPace: case P::ObsGrid: case P::ObsFree: case P::Beam: case P::BeamSweep: return SField;
         case P::Speed: case P::Chaos: case P::Impact: case P::Path: case P::Orbit: case P::Scatter: case P::Gravity: case P::Repel: case P::Strobe: case P::SpeedGrid: case P::SpeedFree: return SMotion;
+        case P::Refr: case P::RefKind: case P::RefNear: case P::RefDist: case P::RefTurn: case P::PoolHz: case P::Stone: case P::SoapRate: case P::PrismCut: case P::Twinkle: return SRefract;
         case P::Trig: case P::Sees: case P::HitsGrid: case P::HitsFree:
         case P::RytmOn: case P::RytmDiv: case P::RytmTuning: case P::RytmFold: case P::RytmLen: case P::RytmDepth: return STrigger;
         case P::Mode: case P::Voices: case P::Glide: case P::GlideFinger: case P::SwarmMode: case P::SeedLock:
@@ -213,6 +216,8 @@ juce::Colour srcColour (int s)
     switch (s)
     {
         case Src::Field: return P.amber;
+        case Src::Rush: return P.sky;
+        case Src::Flight: return juce::Colour (0xffC3EE82);
         case Src::NodeX: return P.peach;
         case Src::NodeY: return P.coral;
         case Src::NodeRnd: return P.lav;

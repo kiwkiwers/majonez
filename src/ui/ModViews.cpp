@@ -10,6 +10,8 @@ juce::String srcHelp (int s)
     switch (s)
     {
         case Src::Field:   return "field: the swarm itself. each node gets its own amount, more the closer it is to the Observer. on an effect: how much it hears overall";
+        case Src::Rush:    return "rush: how fast each node comes at the Observer (up to +1) or flies away from it (down to -1): what the doppler follows, for any knob. on an effect: the swarm as a whole";
+        case Src::Flight:  return "flight: how fast each node flies, whichever way: 0 when it is still. on an effect: the swarm on average";
         case Src::NodeX:   return "node x: where each node is, left (-1) to right (+1) across the Boundary. on an effect: where the swarm's centre is";
         case Src::NodeY:   return "node y: where each node is, top (-1) to bottom (+1). on an effect: where the swarm's centre is";
         case Src::NodeRnd: return "node random: a fixed random number for every node. spreads any knob across the swarm (not on effects: there it would never move)";
@@ -101,13 +103,21 @@ void Chip::drawMini (juce::Graphics& g, juce::Rectangle<float> r)
             }
             break;
         }
-        case Src::Drift: case Src::NodeSeq:
+        case Src::Rush: case Src::Flight: case Src::Drift: case Src::NodeSeq:
         {
             const int n = 10;
             for (int i = 0; i < n; ++i)
             {
                 float val = 0.f;
-                if (vv != nullptr && i < vv->nodes) val = src == Src::Drift ? vv->drift[(size_t) i] : vv->nseq[(size_t) i];
+                if (src == Src::Rush || src == Src::Flight)
+                {
+                    // (a tail behind each: up, as it comes closer or flies faster)
+                    val = vv != nullptr && i < vv->nodes ? (src == Src::Rush ? vv->rush[(size_t) i] : 2.f * vv->flight[(size_t) i] - 1.f)
+                                                         : (src == Src::Rush ? 0.8f : 0.6f) * std::sin (t * (0.9f + 0.17f * (float) i) + (float) i * 1.9f);
+                    const float x = 2.f + (float) i * (w - 4.f) / (float) n, y0 = src == Src::Rush ? h * 0.5f : h - 3.f, y = h * 0.5f - val * (h * 0.5f - 3.f);
+                    g.setColour (withA (col, 0.35f)); g.fillRect (x - 0.5f, std::min (y0, y), 1.f, std::abs (y - y0));
+                }
+                else if (vv != nullptr && i < vv->nodes) val = src == Src::Drift ? vv->drift[(size_t) i] : vv->nseq[(size_t) i];
                 else val = src == Src::Drift ? std::sin (t * (0.7f + 0.13f * (float) i) + (float) i * 2.1f) : host.proc().seqSteps[(size_t) ((i + (int) (t * 4.f)) % kSeqSteps)];
                 const float x = 2.f + (float) i * (w - 4.f) / (float) n, y = h * 0.5f - val * (h * 0.5f - 3.f);
                 g.setColour (withA (col, 0.85f));
@@ -205,15 +215,23 @@ void Chip::paint (juce::Graphics& g)
         const juce::Colour col = srcColour (src);
         g.setColour (lit ? mixC (C::win, col, 0.14f) : withA (C::sub, 0.05f)); g.fillRoundedRectangle (r, 9.f);
         g.setColour (lit ? col : mixC (C::win, col, 0.35f)); g.drawRoundedRectangle (r, 9.f, 1.f);
-        drawMini (g, { 8.f, (r.getHeight() - 18.f) * 0.5f, 34.f, 18.f });
+        const bool tight = getWidth() < 116;                  // (nine in a row: the picture gives way to the name)
+        if (tight)
+        {
+            const juce::Graphics::ScopedSaveState keep (g);
+            g.addTransform (juce::AffineTransform::scale (0.8f, 0.8f, 6.f, r.getHeight() * 0.5f));
+            drawMini (g, { 6.f, (r.getHeight() - 18.f) * 0.5f, 34.f, 18.f });
+        }
+        else drawMini (g, { 8.f, (r.getHeight() - 18.f) * 0.5f, 34.f, 18.f });
+        const float tx = tight ? 39.f : 48.f;
         int n = 0;
         for (const auto& l : host.proc().links) if (l.src == src) ++n;
         g.setFont (sans (11.5f, 400)); g.setColour (lit ? col : C::cream);
-        g.drawText (srcLabel (src), juce::Rectangle<float> (48.f, n > 0 ? 3.f : 0.f, r.getWidth() - 50.f, n > 0 ? 15.f : r.getHeight()), juce::Justification::centredLeft, true);
+        g.drawFittedText (srcLabel (src), juce::Rectangle<float> (tx, n > 0 ? 3.f : 0.f, r.getWidth() - tx - 2.f, n > 0 ? 15.f : r.getHeight()).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         if (n > 0)
         {
             g.setFont (mono (9.5f, 400)); g.setColour (C::quiet);
-            g.drawText (juce::String (n) + (n == 1 ? " link" : " links"), juce::Rectangle<float> (48.f, 17.f, r.getWidth() - 50.f, 12.f), juce::Justification::centredLeft, false);
+            g.drawText (juce::String (n) + (n == 1 ? " link" : " links"), juce::Rectangle<float> (tx, 17.f, r.getWidth() - tx - 2.f, 12.f), juce::Justification::centredLeft, false);
         }
         return;
     }

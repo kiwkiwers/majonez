@@ -26,6 +26,9 @@ public:
         float grain = 0.08f, density = 2.f, jitter = 0.f;   // seconds; grains at once; seconds either way
         // fm on the recording: each lane's bend of the read position, cycles of its note ([sample * stride + lane]; nullptr: none)
         const float* bend = nullptr;
+        // the twins of split nodes: lanes from kTwin0 on, each with its node (-1: none there)
+        const int8_t* twinOf = nullptr;
+        int twins = 0;
     };
     SamplePlayer();
     // (no recording: remember that, so one loaded under a held note starts at once)
@@ -33,6 +36,8 @@ public:
     void begin (const SampleRegion& r, uint32_t seed, float staggerSec, float srInt, bool wasSounding) noexcept;
     // a hit: this node from its start, now
     void strike (int lane) noexcept;
+    // a node splits: its twin reads on from where it is
+    void copyLane (int from, int to) noexcept { l[(size_t) to] = l[(size_t) from]; }
     // poly legato: carry on where another note was
     void carryOn (const SamplePlayer& o) noexcept { l = o.l; seen = o.seen; modeSeen = o.modeSeen; }
     // adds nothing: writes every lane's samples into out ([sample * stride + lane])
@@ -61,7 +66,7 @@ private:
     void again (Lane& a, float wait, bool fadeOld) noexcept;
     void keys (Lane& a, int i, const Block& b, float* out) noexcept;
     void grains (Lane& a, int i, const Block& b, float* out) noexcept;
-    void partial (Lane& a, int i, const Block& b, float* out) noexcept;
+    void partial (Lane& a, int i, int node, const Block& b, float* out) noexcept;
     bool moveOn (Lane& a, int i, const Block& b, double& where) const noexcept;
 };
 } // namespace mz

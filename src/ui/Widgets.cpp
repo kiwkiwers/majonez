@@ -452,6 +452,8 @@ void Knob::paint (juce::Graphics& g)
                     switch (l.src)
                     {
                         case Src::Field: s = vv.w[(size_t) i]; break;
+                        case Src::Rush: s = vv.rush[(size_t) i]; break;
+                        case Src::Flight: s = vv.flight[(size_t) i]; break;
                         case Src::NodeX: s = clampf (vv.x[(size_t) i] / sc, -1.f, 1.f); break;
                         case Src::NodeY: s = clampf (vv.y[(size_t) i] / sc, -1.f, 1.f); break;
                         case Src::Hit: s = vv.hit[(size_t) i]; break;

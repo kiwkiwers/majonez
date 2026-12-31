@@ -579,6 +579,9 @@ void Synth::fillCtx (int m) noexcept
     }
     ctx.tuneSteps = rv[P::TuneSteps] > 0.5f; ctx.ratioSteps = rv[P::RatioSteps] > 0.5f; ctx.posSteps = rv[P::PosSteps] > 0.5f; ctx.fmFirst = rv[P::FmFirst] > 0.5f; ctx.netFirst = rv[P::NetFirst] > 0.5f; ctx.ringFirst = rv[P::RingFirst] > 0.5f; ctx.driveFirst = rv[P::DriveFirst] > 0.5f;
     ctx.startBy = (int) rv[P::StartBy];
+    ctx.refKind = (int) rv[P::RefKind]; ctx.refNear = (int) rv[P::RefNear] == 0; ctx.stone = juce::jlimit (0, 3, (int) rv[P::Stone]);
+    soapPh += ctx.dt / soapSec (rv[P::SoapRate]); soapPh -= std::floor (soapPh);
+    ctx.soapPh = soapPh; uiSoapPh.store (soapPh, std::memory_order_relaxed);
     ctx.legXfade = rv[P::LegXfade]; ctx.legRelFade = rv[P::LegRelFade]; ctx.legAtkFade = rv[P::LegAtkFade]; ctx.legNode = rv[P::LegNode];
     ctx.legWindow = rv[P::LegWindow];
     filterOf ((int) rv[P::FMode], (int) rv[P::FModel], ctx.fType, ctx.fSub);
@@ -865,7 +868,7 @@ void Synth::render (float* L, float* R, int n, const juce::MidiBuffer& midi, con
         }
         gsrc[Src::Env2] = e2; gsrc[Src::Env3] = e3; gsrc[Src::Hit] = hits;
         if (nw != nullptr) nw->forEffects (gsrc.data());
-        else gsrc[Src::Field] = 0.f;          // (the rest keep the last note's values)
+        else gsrc[Src::Field] = gsrc[Src::Rush] = gsrc[Src::Flight] = 0.f;          // (the rest keep the last note's values)
         gsrc[Src::NodeRnd] = 0.f;
     }
 

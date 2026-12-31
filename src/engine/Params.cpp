@@ -178,6 +178,8 @@ std::vector<ParamInfo> build()
          "detune: how far each node is pulled off the note, each its own way. a little is a chorus, a lot is a cluster");
     b.f ("doppler", "doppler", "pitch", 0.f, 1.f, 0.f, Scope::Node, pct,
          "doppler: nodes rise in pitch as they rush towards the Observer and fall as they fly away, like a passing siren");
+    b.f ("spring", "spring", "pitch", 0.f, 1.f, 0.f, Scope::Node, [] (float v) { const float c = 100.f * springSemis (v); return v < 0.005f ? juce::String ("off") : juce::String (juce::CharPointer_UTF8 ("\xc2\xb1")) + (c < 9.95f ? juce::String (c, 1) : juce::String (juce::roundToInt (c))) + " ct"; },
+         "spring: a new note, a hit or a bounce off the Boundary knocks each node's pitch off by up to this much, and it wobbles back, each at its own pace. harder playing knocks it further");
     b.f ("level", "level", "mix", 0.f, 1.f, 1.f, Scope::Node, pct, "level: how loud each node is. draw it across the nodes to quiet some and bring others forward");
     b.f ("pan", "pan", "mix", -1.f, 1.f, 0.f, Scope::Node,
          [] (float v) { const int p = juce::roundToInt (v * 100.f); return p == 0 ? juce::String ("centre") : (p < 0 ? "L " + juce::String (-p) : "R " + juce::String (p)); },
@@ -204,6 +206,25 @@ std::vector<ParamInfo> build()
          "anchor: a steady oscillator right on the note, under the swarm, that the field never moves");
 
     const auto cents = [] (float v) { const int c = juce::roundToInt (v); return (c > 0 ? "+" : "") + juce::String (c) + " ct"; };
+    b.f ("refract", "refract", "refract", 0.f, 1.f, 0.f, Scope::Node, pct,
+         "refract: each node splits in two, the further up the more. the twin slides out of it to its own place in the field, and is heard from there. draw it across the nodes, or link it");
+    b.c ("refKind", "kind", "refract", { "pool", "stones", "soap", "prism", "mirrors" }, 0,
+         "kind of refraction. pool: the twin is one pure overtone, lighting up and changing. stones: a clean interval above. soap: a slow sweep through the overtones. prism: the high half leaves the low half. mirrors: soft high copies, up to a twinkle");
+    b.c ("refNear", "splits", "refract", { "near the Observer", "everywhere" }, 0,
+         "splits: near the Observer, nodes are whole far away and split as they come into its reach, as in a lens; everywhere, all of them, wherever they are");
+    b.f ("refDist", "distance", "refract", 0.f, 1.f, 0.45f, Scope::Voice, pct, "distance: how far a twin goes from its node (all the way up: the Boundary's radius)");
+    b.f ("refTurn", "turn", "refract", 0.f, 1.f, 0.35f, Scope::Voice, [] (float v) { return v < 0.02f ? juce::String ("still") : timeText (1.f / turnHz (v)); },
+         "turn: how long a twin takes to circle its node (each a little faster or slower, half of them the other way)");
+    b.f ("poolHz", "overtones", "refract", 0.f, 1.f, 0.5f, Scope::Voice, [] (float v) { return hzText (poolHz (v)); },
+         "overtones: about where the pool's overtones ring. each twin picks the overtones of its own note nearest to it, an octave either way by its angle to the Observer");
+    b.c ("stone", "stone", "refract", { "crystal", "water", "glass", "diamond" }, 2,
+         "stone: how strongly it bends, heard as a clean interval. crystal: the same note; water: a fourth up; glass: a fifth; diamond: an octave and a minor third. with the scale snap on, the nearest note of the scale");
+    b.f ("soapRate", "sweep", "refract", 0.f, 1.f, 0.295f, Scope::None, [] (float v) { return timeText (soapSec (v)); },
+         "sweep: how long the soap takes to sweep through the overtones and back. all the nodes nearly together");
+    b.f ("prismCut", "cut", "refract", 0.f, 1.f, 0.41f, Scope::Voice, [] (float v) { return juce::String (prismCut (v), 1) + juce::String (juce::CharPointer_UTF8 ("\xc3\x97")); },
+         "cut: where the prism cuts a node's sound in two, in overtones above its note: below, what stays; above, what leaves with the twin");
+    b.f ("twinkle", "twinkle", "refract", 0.f, 1.f, 0.f, Scope::Voice, [] (float v) { return v < 0.005f ? juce::String ("steady") : pctText (v); },
+         "twinkle: the mirrors' copies flicker like stars. none: they glow steadily");
     b.f ("smpMix", "blend", "sample", 0.f, 1.f, 0.f, Scope::Node, [] (float v) { return v < 0.005f ? juce::String ("synth only") : v > 0.995f ? juce::String ("sample only") : pctText (v); },
          "blend: how much of each node is your recording and how much the wave. draw it across the nodes and some play one, some the other");
     b.c ("smpMode", "played as", "sample", { "keys", "grains", "partials" }, 0,
@@ -428,11 +449,11 @@ Scope targetScope (int p) noexcept
 // ---------------------------------------------------------------- sources
 namespace
 {
-const char* kSrcIds[] = { "field", "nodex", "nodey", "noderand", "hit", "drift", "nodeseq",
+const char* kSrcIds[] = { "field", "rush", "flight", "nodex", "nodey", "noderand", "hit", "drift", "nodeseq",
                           "env2", "env3", "lfo1", "lfo2", "lfo3", "seq", "follow",
                           "vel", "lift", "key", "press", "slide", "bend", "noterand", "pulse",
                           "wheel", "at", "expr", "cca", "ccb", "mac1", "mac2", "mac3", "mac4" };
-const char* kSrcLabels[] = { "field", "node x", "node y", "node random", "hit", "drift", "node seq",
+const char* kSrcLabels[] = { "field", "rush", "flight", "node x", "node y", "node random", "hit", "drift", "node seq",
                              "env 2", "env 3", "lfo 1", "lfo 2", "lfo 3", "sequencer", "follower",
                              "velocity", "lift", "key", "pressure", "slide", "bend", "note random", "pulse",
                              "mod wheel", "aftertouch", "expression", "cc A", "cc B", "macro 1", "macro 2", "macro 3", "macro 4" };

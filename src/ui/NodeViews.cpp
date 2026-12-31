@@ -185,7 +185,7 @@ LaneEditor::LaneEditor (UiHost& h, bool w) : host (h), wide (w)
             auto& pr = host.proc();
             m.addSectionHeader ("which control the lane draws");
             // in the order of the panels: motion, timbre, pitch, mix, filter
-            const int order[] = { NT::Tune, NT::Detune, NT::Doppler, NT::Spread, NT::SpreadDn, NT::Fine, NT::Level, NT::Pan, NT::Len, NT::Start, NT::Pos, NT::Lean, NT::Fm, NT::Ratio, NT::FmSoft,
+            const int order[] = { NT::Tune, NT::Detune, NT::Doppler, NT::Spring, NT::Refr, NT::Spread, NT::SpreadDn, NT::Fine, NT::Level, NT::Pan, NT::Len, NT::Start, NT::Pos, NT::Lean, NT::Fm, NT::Ratio, NT::FmSoft,
                                   NT::Net, NT::Fold, NT::SmpMix, NT::SmpSpot, NT::Cut, NT::Res, NT::Noise, NT::Speed, NT::Chaos };
             for (int t : order)
             {

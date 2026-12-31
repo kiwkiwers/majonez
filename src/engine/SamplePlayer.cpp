@@ -109,8 +109,10 @@ void SamplePlayer::render (const Block& b, float* out) noexcept
         }
         seen = b.r.sample; modeSeen = b.r.mode;
     }
-    for (int i = 0; i < b.lanes; ++i)
+    for (int k = 0; k < b.lanes + b.twins; ++k)
     {
+        const int i = k < b.lanes ? k : kTwin0 + k - b.lanes, who = k < b.lanes ? k : (int) b.twinOf[k - b.lanes];
+        if (who < 0) { for (int n = 0; n < b.nS; ++n) out[n * b.stride + i] = 0.f; continue; }
         auto& a = l[(size_t) i];
         if (a.fresh)
         {
@@ -122,7 +124,7 @@ void SamplePlayer::render (const Block& b, float* out) noexcept
         switch (b.r.mode)
         {
             case 1: grains (a, i, b, out + i); break;
-            case 2: partial (a, i, b, out + i); break;
+            case 2: partial (a, i, who, b, out + i); break;
             default: keys (a, i, b, out + i); break;
         }
     }
@@ -359,14 +361,14 @@ void SamplePlayer::grains (Lane& a, int i, const Block& b, float* out) noexcept
 }
 
 // ---------------------------------------------------------------- partials
-void SamplePlayer::partial (Lane& a, int i, const Block& b, float* out) noexcept
+void SamplePlayer::partial (Lane& a, int i, int node, const Block& b, float* out) noexcept
 {
     using namespace simd;
     const Sample& s = *b.r.sample;
     const auto& p = s.partials;
     const int st = b.stride, N = juce::jlimit (1, Sample::kPartials, b.nodes);
     const bool anchor = b.anchor && i == b.lanes - 1;
-    const int k = p.order[(size_t) (anchor ? 1 : N)][(size_t) (anchor ? 0 : std::min (i, Sample::kPartials - 1))];
+    const int k = p.order[(size_t) (anchor ? 1 : N)][(size_t) (anchor ? 0 : std::min (node, Sample::kPartials - 1))];
     double where = 0.0;
     bool go = a.on;
     if (go && a.wait > 0.f) { a.wait -= (float) b.nS; go = false; }
@@ -381,7 +383,7 @@ void SamplePlayer::partial (Lane& a, int i, const Block& b, float* out) noexcept
         target = p.amp[q0] + (p.amp[q1] - p.amp[q0]) * t;
         dev = p.dev[q0] + (p.dev[q1] - p.dev[q0]) * t;
         // more nodes than partials: they share
-        if (N > p.count && ! anchor) target /= std::sqrt ((float) ((N - 1 - i % p.count) / p.count + 1));
+        if (N > p.count && ! anchor) target /= std::sqrt ((float) ((N - 1 - node % p.count) / p.count + 1));
     }
     const float hz = midiHz (s.rootMidi) * p.ratio[(size_t) k] * std::exp2 ((b.semi[i] + dev) / 12.f);
     if (hz > 0.45f * b.srInt) target = 0.f;

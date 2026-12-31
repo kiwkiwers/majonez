@@ -245,7 +245,7 @@ MajonezEditor::MajonezEditor (MajonezProcessor& p) : AudioProcessorEditor (p), p
     rhythmEd = std::make_unique<RhythmEditor> (*this);
     rhythmEd->onClose = [this] { setRhythmEditor (false); };
     content.addChildComponent (*rhythmEd);
-    // the seven sections
+    // the ten sections
     sections = std::make_unique<Sections> (*this, *field);
     soundPage.addAndMakeVisible (*sections);
     sections->setBounds (774, 64, 402, 500);
