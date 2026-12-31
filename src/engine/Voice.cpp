@@ -1466,7 +1466,7 @@ void Voice::render (const BlockCtx& c, float* outL, float* outR, float* farL, fl
         for (int i = g * 4; i < g * 4 + 4; ++i)
         {
             const int who = nodeOf[(size_t) (i - kTwin0)];
-            some = some || who >= 0;
+            some = some || (who >= 0 && who < N);              // (fewer nodes from here on: the twins of the rest stop as they do)
             L->nb[i] = who < 0 || who >= N || L->nb[who] == who ? i : L->nb[who];
         }
         if (some) gs[nG++] = g;

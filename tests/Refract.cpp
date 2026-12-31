@@ -325,7 +325,8 @@ void togetherTests()
             auto p = plain (s);
             const auto x = run (*p, 2.0, evs, [&] (double t) { if (f) f (*p, t); });
             const double l = level (x, 0.1, 1.0);
-            if (! sound (x) || l < -70.0 || l > 0.0) { good = false; bads << " " << name << " (" << kKind[k] << " " << db (l) << ")"; }
+            // (the engine silences a block that isn't a number, so a fault hides: it counts them)
+            if (! sound (x) || p->engine.nanCount.load() > 0 || l < -70.0 || l > 0.0) { good = false; bads << " " << name << " (" << kKind[k] << " " << db (l) << ")"; }
         }
     };
     tryOut ("hits", { { P::Trig, 1.f }, { P::Sus, 0.2f } });
@@ -335,6 +336,8 @@ void togetherTests()
     for (float m : { 0.f, 1.f, 2.f, 3.f }) tryOut ("network", { { P::Net, 0.7f }, { P::NetMode, m } });
     tryOut ("fm, fold, soft, second table, noise", { { P::Fm, 0.6f }, { P::Fold, 0.6f }, { P::FmSoft, 0.4f }, { P::Lean, 0.5f }, { P::Noise, 0.3f } });
     tryOut ("fewer and more nodes", {}, [] (MajonezProcessor& p, double t) { p.setValue (P::Nodes, 4.f + 44.f * (float) (0.5 + 0.5 * std::sin (t * 9.0))); });
+    // (nearly all of them gone in the same moment as the filter becomes another)
+    tryOut ("one node left, another filter", { { P::Res, 0.9f }, { P::RefNear, 1.f }, { P::Net, 0.3f }, { P::NetMode, 1.f } }, [] (MajonezProcessor& p, double t) { const int k = (int) (t * 187.5); p.setValue (P::Nodes, k % 12 < 6 ? 48.f : 1.f); p.setValue (P::FMode, (float) ((k + 6) / 12 % 4)); p.setValue (P::FModel, (float) ((k + 6) / 48 % 4)); });
     tryOut ("poly legato", { { P::Mode, 3.f }, { P::RefNear, 1.f } });
     tryOut ("mono", { { P::Mode, 1.f }, { P::Glide, 0.3f } });
     tryOut ("two voices", { { P::Voices, 2.f }, { P::RefNear, 1.f } });

@@ -132,8 +132,11 @@ bool fuzzSettings (double secondsPerRate, int cores)
     bool allOk = true;
     const double rates[] = { 22050.0, 44100.0, 48000.0, 96000.0, 192000.0 };
     int seed = 1;
+    // MAJONEZ_RATE=<rate>: only that one (each has its own settings, the same every time)
+    const double only = juce::SystemStats::getEnvironmentVariable ("MAJONEZ_RATE", "0").getDoubleValue();
     for (double sr : rates)
     {
+        if (only > 0.0 && only != sr) { ++seed; continue; }
         auto pOwner = std::make_unique<MajonezProcessor>();
         auto& p = *pOwner;
         const int maxBlock = 2048;
