@@ -361,7 +361,8 @@ void togetherTests()
     for (double sr : { 44100.0, 96000.0, 192000.0 })
         for (int k = 0; k < 5; ++k)
         {
-            MajonezProcessor p; p.setRateAndBufferSizeDetails (sr, 333); p.prepareToPlay (sr, 333); p.setCores (1); p.loadPreset (0);
+            // (on the heap: it is bigger than the whole stack a Windows program has)
+            const auto owned = std::make_unique<MajonezProcessor>(); auto& p = *owned; p.setRateAndBufferSizeDetails (sr, 333); p.prepareToPlay (sr, 333); p.setCores (1); p.loadPreset (0);
             p.setValue (P::Refr, 1.f); p.setValue (P::RefKind, (float) k); p.setValue (P::RefNear, 1.f); p.setValue (P::Spring, 0.5f); p.setValue (P::Twinkle, 0.5f);
             juce::AudioBuffer<float> b (2, 333); double e = 0.0; bool fine = true;
             for (int i = 0; i < 100; ++i) { juce::MidiBuffer m; if (i == 0) for (int n : { 24, 60, 100 }) m.addEvent (juce::MidiMessage::noteOn (1, n, (juce::uint8) 100), 3); b.clear(); p.processBlock (b, m); for (int j = 0; j < 333; ++j) { const float v = b.getSample (0, j); fine = fine && std::isfinite (v) && std::abs (v) < 4.f; e += v * v; } }
